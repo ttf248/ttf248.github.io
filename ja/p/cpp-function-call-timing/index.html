@@ -1,18 +1,18 @@
 <!DOCTYPE html>
 <html lang="ja" dir="ltr" data-theme="editorial" data-code-copy="コードをコピー" data-code-copied="コピーしました" data-code-expand="すべて展開" data-code-collapse="コードを折りたたむ">
 <head><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="設計行情 SDK、針對不同的回呼函數實現方式，進行了一次耗時的測試。近期在看 C++ 函數編程，當函數變成了一等公民，在程式內部流轉，耗時有什么不同？\n前文連結：编译器、回调函数、性能测试 leimao 大佬刚好也做了类似的測試，借代码一用。\n">
-<title>C&#43;&#43;関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題</title>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="相場データ SDK の設計にあたって、コールバック関数の実装方式ごとに所要時間のテストを行いました。最近は C++ の関数型プログラミングを勉強していて、関数が第一級市民となってプログラムの中を渡り歩くとき、所要時間にどんな違いが出るのか気になっています。\n前回の記事：コンパイラ、コールバック関数、パフォーマンステスト\nleimao さんもちょうど同様のテストを行っていたようなので、そのコードを借ります。\n">
+<title>C&#43;&#43; 関数呼び出しの所要時間</title>
 
 <link rel='canonical' href='https://ttf248.life/ja/p/cpp-function-call-timing/'>
 
-<link rel="stylesheet" href="/scss/style.min.99c9e3fd50b5ada7c31b28cdf87ea14da468e6356f814b8ab870c123941bf209.css"><meta property='og:title' content="C++関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題">
-<meta property='og:description' content="設計行情 SDK、針對不同的回呼函數實現方式，進行了一次耗時的測試。近期在看 C++ 函數編程，當函數變成了一等公民，在程式內部流轉，耗時有什么不同？\n前文連結：编译器、回调函数、性能测试 leimao 大佬刚好也做了类似的測試，借代码一用。\n">
+<link rel="stylesheet" href="/scss/style.min.99c9e3fd50b5ada7c31b28cdf87ea14da468e6356f814b8ab870c123941bf209.css"><meta property='og:title' content="C++ 関数呼び出しの所要時間">
+<meta property='og:description' content="相場データ SDK の設計にあたって、コールバック関数の実装方式ごとに所要時間のテストを行いました。最近は C++ の関数型プログラミングを勉強していて、関数が第一級市民となってプログラムの中を渡り歩くとき、所要時間にどんな違いが出るのか気になっています。\n前回の記事：コンパイラ、コールバック関数、パフォーマンステスト\nleimao さんもちょうど同様のテストを行っていたようなので、そのコードを借ります。\n">
 <meta property='og:url' content='https://ttf248.life/ja/p/cpp-function-call-timing/'>
 <meta property='og:site_name' content='向叔の手帳'>
-<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='c&#43;&#43;' /><meta property='article:published_time' content='2024-01-24T14:11:33&#43;08:00'/><meta property='article:modified_time' content='2025-06-02T20:54:02&#43;08:00'/>
-<meta name="twitter:title" content="C++関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題">
-<meta name="twitter:description" content="設計行情 SDK、針對不同的回呼函數實現方式，進行了一次耗時的測試。近期在看 C++ 函數編程，當函數變成了一等公民，在程式內部流轉，耗時有什么不同？\n前文連結：编译器、回调函数、性能测试 leimao 大佬刚好也做了类似的測試，借代码一用。\n">
+<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='c&#43;&#43;' /><meta property='article:tag' content='パフォーマンステスト' /><meta property='article:tag' content='lambda' /><meta property='article:tag' content='std::function' /><meta property='article:tag' content='関数ポインタ' /><meta property='article:tag' content='所要時間分析' /><meta property='article:tag' content='コンパイラ最適化' /><meta property='article:published_time' content='2024-01-24T14:11:33&#43;08:00'/><meta property='article:modified_time' content='2026-12-08T20:34:18&#43;08:00'/>
+<meta name="twitter:title" content="C++ 関数呼び出しの所要時間">
+<meta name="twitter:description" content="相場データ SDK の設計にあたって、コールバック関数の実装方式ごとに所要時間のテストを行いました。最近は C++ の関数型プログラミングを勉強していて、関数が第一級市民となってプログラムの中を渡り歩くとき、所要時間にどんな違いが出るのか気になっています。\n前回の記事：コンパイラ、コールバック関数、パフォーマンステスト\nleimao さんもちょうど同様のテストを行っていたようなので、そのコードを借ります。\n">
     <link rel="shortcut icon" href="/favicon-16x16.png" />
 
       <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
@@ -28,7 +28,7 @@
           gtag('js', new Date());
           gtag('config', 'G-73CVP7MPC8');
         }
-      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/cpp-function-call-timing/","name":"C++関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2025-06-02T20:54:02+08:00","datePublished":"2024-01-24T14:11:33+08:00","headline":"C++関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/cpp-function-call-timing/"}</script></head>
+      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/cpp-function-call-timing/","name":"C++ 関数呼び出しの所要時間","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2026-12-08T20:34:18+08:00","datePublished":"2024-01-24T14:11:33+08:00","headline":"C++ 関数呼び出しの所要時間","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/cpp-function-call-timing/"}</script></head>
 <body class="
     article-page">
     <script>
@@ -232,18 +232,18 @@
         <nav id="article-toc-navigation">
   <ol>
     <li><a href="#本文">本文</a></li>
-    <li><a href="#参考文献">参考文献</a></li>
+    <li><a href="#参考資料">参考資料</a></li>
   </ol>
 </nav>
     </section>
 </aside>
 
-<article class="main-article" data-reading-minutes="3">
+<article class="main-article has-lead" data-reading-minutes="3">
     <header class="article-header">
     <div class="article-details">
     <div class="article-title-wrapper">
         
-            <h1 class="article-title">C&#43;&#43;関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題</h1>
+            <h1 class="article-title">C&#43;&#43; 関数呼び出しの所要時間</h1>
         
     
         
@@ -280,7 +280,7 @@
 
 
 
-                    <time class="article-time--reading">読了時間: 5分</time>
+                    <time class="article-time--reading">読了時間: 4分</time>
                     
                 </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
                     <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
@@ -324,7 +324,7 @@
     
         
     <details id="post-archive-versions" class="post-archive-versions">
-        <summary>版の履歴 · 4</summary>
+        <summary>版の履歴 · 6</summary>
         
             
     <button type="button" class="post-review-button" data-review-open hidden
@@ -346,6 +346,12 @@
                         <option value="current" data-url="/ja/p/cpp-function-call-timing/">現在の版</option>
                         
                             
+                            <option value="507c9b6bc380e47d3abed7e29e7d16f7bb6a0359" data-url="/ja/post-history/837c2ea7f59e6f0301b2/507c9b6bc380e47d3abed7e29e7d16f7bb6a0359/">2026年12月08日 16:22 · 507c9b6b</option>
+                        
+                            
+                            <option value="06bbd1cc1a8afbb0cb89d749adb803c14649ecce" data-url="/ja/post-history/837c2ea7f59e6f0301b2/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/">2025年06月02日 20:54 · 06bbd1cc</option>
+                        
+                            
                             <option value="014d98495108316899811ac3b7d474801fcc23a9" data-url="/ja/post-history/837c2ea7f59e6f0301b2/014d98495108316899811ac3b7d474801fcc23a9/">2025年06月02日 19:00 · 014d9849</option>
                         
                             
@@ -363,6 +369,12 @@
                 <label class="post-review__choice"><span id="post-review-label-1">比較先</span>
                     <select aria-labelledby="post-review-label-1">
                         <option value="current" data-url="/ja/p/cpp-function-call-timing/">現在の版</option>
+                        
+                            
+                            <option value="507c9b6bc380e47d3abed7e29e7d16f7bb6a0359" data-url="/ja/post-history/837c2ea7f59e6f0301b2/507c9b6bc380e47d3abed7e29e7d16f7bb6a0359/">2026年12月08日 16:22 · 507c9b6b</option>
+                        
+                            
+                            <option value="06bbd1cc1a8afbb0cb89d749adb803c14649ecce" data-url="/ja/post-history/837c2ea7f59e6f0301b2/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/">2025年06月02日 20:54 · 06bbd1cc</option>
                         
                             
                             <option value="014d98495108316899811ac3b7d474801fcc23a9" data-url="/ja/post-history/837c2ea7f59e6f0301b2/014d98495108316899811ac3b7d474801fcc23a9/">2025年06月02日 19:00 · 014d9849</option>
@@ -395,6 +407,28 @@
         
         
             <ul class="post-archive-list">
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/837c2ea7f59e6f0301b2/507c9b6bc380e47d3abed7e29e7d16f7bb6a0359/">C&#43;&#43;関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-12-08T16:22:46&#43;08:00">2026年12月08日 16:22</time>
+
+                            <code>507c9b6b</code>
+                        </span>
+                    </li>
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/837c2ea7f59e6f0301b2/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/">C&#43;&#43;関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2025-06-02T20:54:02&#43;08:00">2025年06月02日 20:54</time>
+
+                            <code>06bbd1cc</code>
+                        </span>
+                    </li>
                 
                     <li>
                         
@@ -447,6 +481,12 @@
     
 
     
+    <div class="article-lead article-prose">
+        <p>相場データ SDK の設計にあたって、コールバック関数の実装方式ごとに所要時間のテストを行いました。最近は C++ の関数型プログラミングを勉強していて、関数が第一級市民となってプログラムの中を渡り歩くとき、所要時間にどんな違いが出るのか気になっています。</p>
+<p>前回の記事：<a class="link" href="/ja/p/compiler-callback-performance-testing/" >コンパイラ、コールバック関数、パフォーマンステスト</a></p>
+<p><code>leimao</code> さんもちょうど同様のテストを行っていたようなので、そのコードを借ります。</p>
+    </div>
+    
 </div>
 
 </header>
@@ -458,7 +498,7 @@
         <nav id="TableOfContents">
   <ol>
     <li><a href="#本文">本文</a></li>
-    <li><a href="#参考文献">参考文献</a></li>
+    <li><a href="#参考資料">参考資料</a></li>
   </ol>
 </nav>
     </details>
@@ -467,12 +507,9 @@
     <section class="article-content">
     
     
-    <p>設計行情 SDK、針對不同的回呼函數實現方式，進行了一次耗時的測試。近期在看 C++ 函數編程，當函數變成了一等公民，在程式內部流轉，耗時有什么不同？</p>
-<p>前文連結：<a class="link" href="/ja/p/compiler-callback-performance-testing/" >编译器、回调函数、性能测试</a>
-<code>leimao</code> 大佬刚好也做了类似的測試，借代码一用。</p>
-<h2 id="本文">本文
-</h2><p>実行プラットフォームは引き続き、当社の旧友である <a class="link" href="https://wandbox.org/"  target="_blank" rel="noopener"
-    >https://wandbox.org/</a> です。</p>
+    <h2 id="本文">本文
+</h2><p>実行プラットフォームはいつもの仲間、<a class="link" href="https://wandbox.org/"  target="_blank" rel="noopener"
+    >https://wandbox.org/</a></p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;cassert&gt;</span><span class="cp">
 </span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;chrono&gt;</span><span class="cp">
 </span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;functional&gt;</span><span class="cp">
@@ -573,125 +610,128 @@
 </span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass Vanilla: &#34;</span> <span class="o">&lt;&lt;</span> <span class="n">latency_vanilla</span> <span class="o">&lt;&lt;</span> <span class="s">&#34; ns&#34;</span>
 </span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">    <span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl">    <span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span>
+</span></span><span class="line"><span class="cl">    <span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="cp">## 正文
-</span></span></span><span class="line"><span class="cl"><span class="c1">// 時々、コンパイル時に呼び出す関数を知らない場合があります。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// `std::function` を使用して、関数を引数として渡すことができます。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// この場合は、`std::function` を値で渡します。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// `std::function` のサイズが 32 バイトであるため、値を渡すと多くのコピーが発生し、パフォーマンスが悪くなります。
-</span></span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
-</span></span><span class="line"><span class="cl">    <span class="n">time_start_pass_by_std_function_value</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">num_elements</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">unitary_function_pass_by_std_function_value</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">output_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">input_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">std_function_add_one</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
-</span></span><span class="line"><span class="cl">    <span class="n">time_end_pass_by_std_function_value</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="k">const</span> <span class="n">time_elapsed_pass_by_std_function_value</span><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">duration_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">nanoseconds</span><span class="o">&gt;</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">time_end_pass_by_std_function_value</span> <span class="o">-</span>
-</span></span><span class="line"><span class="cl">        <span class="n">time_start_pass_by_std_function_value</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">        <span class="p">.</span><span class="n">count</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="kt">float</span> <span class="k">const</span> <span class="n">latency_pass_by_std_function_value</span><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">time_elapsed_pass_by_std_function_value</span> <span class="o">/</span>
-</span></span><span class="line"><span class="cl">    <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">float</span><span class="o">&gt;</span><span class="p">(</span><span class="n">num_elements</span><span class="p">)};</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Std Function Value: &#34;</span>
-</span></span><span class="line"><span class="cl">          <span class="o">&lt;&lt;</span> <span class="n">latency_pass_by_std_function_value</span> <span class="o">&lt;&lt;</span> <span class="s">&#34; ns&#34;</span> <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl"><span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// Sometimes, we don&#39;t know what function to call at compile time.
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// We can use std::function to pass a function as an argument.
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// In this case, we pass the std::function by value.
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// Because the size of a std::function is 32 bytes, passing by value
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// results in a lot of copying and bad performance.
+</span></span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_start_pass_by_std_function_value</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">num_elements</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">    <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">unitary_function_pass_by_std_function_value</span><span class="p">(</span>
+</span></span><span class="line"><span class="cl">            <span class="n">output_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">input_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">std_function_add_one</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_end_pass_by_std_function_value</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="k">const</span> <span class="n">time_elapsed_pass_by_std_function_value</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">duration_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">nanoseconds</span><span class="o">&gt;</span><span class="p">(</span>
+</span></span><span class="line"><span class="cl">            <span class="n">time_end_pass_by_std_function_value</span> <span class="o">-</span>
+</span></span><span class="line"><span class="cl">            <span class="n">time_start_pass_by_std_function_value</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">count</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">float</span> <span class="k">const</span> <span class="n">latency_pass_by_std_function_value</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_elapsed_pass_by_std_function_value</span> <span class="o">/</span>
+</span></span><span class="line"><span class="cl">        <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">float</span><span class="o">&gt;</span><span class="p">(</span><span class="n">num_elements</span><span class="p">)};</span>
+</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Std Function Value: &#34;</span>
+</span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="n">latency_pass_by_std_function_value</span> <span class="o">&lt;&lt;</span> <span class="s">&#34; ns&#34;</span> <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// `std::function` を値で渡す代わりに、参照（ポインタ）で渡すこともできます。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// この場合、オブジェクトのコピーは排除されます。パフォーマンスは、`std::function` を値で渡した場合よりも優れています。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// ただし、ワイルドな方法ほどではありません。
-</span></span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
-</span></span><span class="line"><span class="cl">    <span class="n">time_start_pass_by_std_function_reference</span><span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">num_elements</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">unitary_function_pass_by_std_function_reference</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">output_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">input_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">std_function_add_one</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
-</span></span><span class="line"><span class="cl">    <span class="n">time_end_pass_by_std_function_reference</span><span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="k">const</span> <span class="n">time_elapsed_pass_by_std_function_reference</span><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">duration_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">nanoseconds</span><span class="o">&gt;</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">time_end_pass_by_std_function_reference</span> <span class="o">-</span>
-</span></span><span class="line"><span class="cl">        <span class="n">time_start_pass_by_std_function_reference</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">        <span class="p">.</span><span class="n">count</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="kt">float</span> <span class="k">const</span> <span class="n">latency_pass_by_std_function_reference</span><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">time_elapsed_pass_by_std_function_reference</span> <span class="o">/</span>
-</span></span><span class="line"><span class="cl">    <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">float</span><span class="o">&gt;</span><span class="p">(</span><span class="n">num_elements</span><span class="p">)};</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Std Function Reference: &#34;</span>
-</span></span><span class="line"><span class="cl">          <span class="o">&lt;&lt;</span> <span class="n">latency_pass_by_std_function_reference</span> <span class="o">&lt;&lt;</span> <span class="s">&#34; ns&#34;</span> <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl"><span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// Instead of passing the std::function by value, we can pass it by
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// reference (pointer). In this case, object copying is eliminated. The
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// performance is better than passing the std::function by value. However,
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// the performance is still not as good as the vanilla way.
+</span></span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_start_pass_by_std_function_reference</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">num_elements</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">    <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">unitary_function_pass_by_std_function_reference</span><span class="p">(</span>
+</span></span><span class="line"><span class="cl">            <span class="n">output_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">input_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">std_function_add_one</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_end_pass_by_std_function_reference</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="k">const</span> <span class="n">time_elapsed_pass_by_std_function_reference</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">duration_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">nanoseconds</span><span class="o">&gt;</span><span class="p">(</span>
+</span></span><span class="line"><span class="cl">            <span class="n">time_end_pass_by_std_function_reference</span> <span class="o">-</span>
+</span></span><span class="line"><span class="cl">            <span class="n">time_start_pass_by_std_function_reference</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">count</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">float</span> <span class="k">const</span> <span class="n">latency_pass_by_std_function_reference</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_elapsed_pass_by_std_function_reference</span> <span class="o">/</span>
+</span></span><span class="line"><span class="cl">        <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">float</span><span class="o">&gt;</span><span class="p">(</span><span class="n">num_elements</span><span class="p">)};</span>
+</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Std Function Reference: &#34;</span>
+</span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="n">latency_pass_by_std_function_reference</span> <span class="o">&lt;&lt;</span> <span class="s">&#34; ns&#34;</span> <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="cp">## 本文
-</span></span></span><span class="line"><span class="cl"><span class="c1">// `std::function` は、関数ポインタ、呼び出し可能オブジェクト、ラムダ関数をラップする汎用的なものです。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// 汎用性があるため、関数ポインタほど効率的ではありません。この場合は、関数ポインタを関数に渡します。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// `std::function` を参照で渡すよりもパフォーマンスが優れています。
-</span></span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span> <span class="n">time_start_pass_by_function_pointer</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">num_elements</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">unitary_function_pass_by_function_pointer</span><span class="p">(</span><span class="n">output_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// std::function is a general purpose wrapper for function pointers,
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// callable objects, and lambda functions. Because it&#39;s general purpose,
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// it&#39;s not as efficient as a function pointer. In this case, we pass a
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// function pointer to a function. The performance is better than passing
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// the std::function by reference.
+</span></span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_start_pass_by_function_pointer</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">num_elements</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">    <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">unitary_function_pass_by_function_pointer</span><span class="p">(</span><span class="n">output_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span>
 </span></span><span class="line"><span class="cl">                                                  <span class="n">input_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="o">&amp;</span><span class="n">add_one</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span> <span class="n">time_end_pass_by_function_pointer</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="k">const</span> <span class="n">time_elapsed_pass_by_function_pointer</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_end_pass_by_function_pointer</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="k">const</span> <span class="n">time_elapsed_pass_by_function_pointer</span><span class="p">{</span>
 </span></span><span class="line"><span class="cl">        <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">duration_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">nanoseconds</span><span class="o">&gt;</span><span class="p">(</span>
 </span></span><span class="line"><span class="cl">            <span class="n">time_end_pass_by_function_pointer</span> <span class="o">-</span>
 </span></span><span class="line"><span class="cl">            <span class="n">time_start_pass_by_function_pointer</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">count</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="kt">float</span> <span class="k">const</span> <span class="n">latency_pass_by_function_pointer</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">float</span> <span class="k">const</span> <span class="n">latency_pass_by_function_pointer</span><span class="p">{</span>
 </span></span><span class="line"><span class="cl">        <span class="n">time_elapsed_pass_by_function_pointer</span> <span class="o">/</span>
 </span></span><span class="line"><span class="cl">        <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">float</span><span class="o">&gt;</span><span class="p">(</span><span class="n">num_elements</span><span class="p">)};</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Function Pointer: &#34;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Function Pointer: &#34;</span>
 </span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="n">latency_pass_by_function_pointer</span> <span class="o">&lt;&lt;</span> <span class="s">&#34; ns&#34;</span> <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl"><span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// ラムダ関数を関数に渡すこともできます。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// コンパイラは、コンパイル時に呼び出す関数を知っており、コードを最適化できます。
-</span></span></span><span class="line"><span class="cl"><span class="c1">// `std::function` を参照で渡すよりもパフォーマンスも優れています。
-</span></span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span> <span class="n">time_start_pass_by_lambda_function</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">num_elements</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">unitary_function_pass_by_lambda_function</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">output_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">input_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">lambda_function_add_one</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span> <span class="n">time_end_pass_by_lambda_function</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="k">const</span> <span class="n">time_elapsed_pass_by_lambda_function</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// We can also pass a lambda function to a function.
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// The compiler knows what function to call at compile time and can optimize
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// the code. The performance is also better than passing the std::function
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// by reference.
+</span></span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_start_pass_by_lambda_function</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">num_elements</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">    <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">unitary_function_pass_by_lambda_function</span><span class="p">(</span>
+</span></span><span class="line"><span class="cl">            <span class="n">output_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">input_vector</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">),</span> <span class="n">lambda_function_add_one</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">time_point</span> <span class="k">const</span>
+</span></span><span class="line"><span class="cl">        <span class="n">time_end_pass_by_lambda_function</span><span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">steady_clock</span><span class="o">::</span><span class="n">now</span><span class="p">()};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="k">const</span> <span class="n">time_elapsed_pass_by_lambda_function</span><span class="p">{</span>
 </span></span><span class="line"><span class="cl">        <span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">duration_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">chrono</span><span class="o">::</span><span class="n">nanoseconds</span><span class="o">&gt;</span><span class="p">(</span>
 </span></span><span class="line"><span class="cl">            <span class="n">time_end_pass_by_lambda_function</span> <span class="o">-</span>
 </span></span><span class="line"><span class="cl">            <span class="n">time_start_pass_by_lambda_function</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">count</span><span class="p">()};</span>
-</span></span><span class="line"><span class="cl"><span class="kt">float</span> <span class="k">const</span> <span class="n">latency_pass_by_lambda_function</span><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">float</span> <span class="k">const</span> <span class="n">latency_pass_by_lambda_function</span><span class="p">{</span>
 </span></span><span class="line"><span class="cl">        <span class="n">time_elapsed_pass_by_lambda_function</span> <span class="o">/</span>
 </span></span><span class="line"><span class="cl">        <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">float</span><span class="o">&gt;</span><span class="p">(</span><span class="n">num_elements</span><span class="p">)};</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Lambda Function: &#34;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Lambda Function: &#34;</span>
 </span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="n">latency_pass_by_lambda_function</span> <span class="o">&lt;&lt;</span> <span class="s">&#34; ns&#34;</span> <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl"><span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="cp">## 本文
-</span></span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="err">```</span><span class="n">shell</span>
-</span></span><span class="line"><span class="cl"><span class="cp"># チーム全体の最適化 (O2) を有効にし、コンパイルには gcc13 を選択しました。gcc のバージョンが異なる場合、性能と時間の違いはわずかに異なりますが、バージョンが高いほど lambda の効果が良いです。
-</span></span></span><span class="line"><span class="cl"><span class="err">関数のポインタのサイズ</span><span class="o">:</span> <span class="mi">8</span> <span class="err">バイト</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">function</span> <span class="err">ポインタのサイズ</span><span class="o">:</span> <span class="mi">8</span> <span class="err">バイト</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">function</span> <span class="err">オブジェクトのサイズ</span><span class="o">:</span> <span class="mi">32</span> <span class="err">バイト</span>
-</span></span><span class="line"><span class="cl"><span class="n">Vanilla</span> <span class="err">パスのレイテンシ</span><span class="o">:</span> <span class="mf">0.418</span> <span class="n">ns</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">function</span> <span class="err">値でパスするレイテンシ</span><span class="o">:</span> <span class="mf">3.47</span> <span class="n">ns</span>
-</span></span><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">function</span> <span class="err">リファレンスでパスするレイテンシ</span><span class="o">:</span> <span class="mf">1.36</span> <span class="n">ns</span>
-</span></span><span class="line"><span class="cl"><span class="err">ポインタで関数をパスするレイテンシ</span><span class="o">:</span> <span class="mf">0.396</span> <span class="n">ns</span>
-</span></span><span class="line"><span class="cl"><span class="err">ラムダ関数でパスするレイテンシ</span><span class="o">:</span> <span class="mf">0.44</span> <span class="n">ns</span>
-</span></span></code></pre></div><h2 id="参考文献">参考文献
+</span></span><span class="line"><span class="cl">    <span class="n">assert</span><span class="p">(</span><span class="n">validate_vector_add_one</span><span class="p">(</span><span class="n">input_vector</span><span class="p">,</span> <span class="n">output_vector</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="n">reset_vector</span><span class="p">(</span><span class="n">output_vector</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-shell" data-lang="shell"><span class="line"><span class="cl"><span class="c1"># 通常は O2 最適化を有効にしており、コンパイルには gcc13 を使いました。gcc のバージョンによって性能と所要時間は多少異なりますが、バージョンが高いほど lambda の効果が良くなります。</span>
+</span></span><span class="line"><span class="cl">The size of a <span class="k">function</span> pointer: <span class="m">8</span>
+</span></span><span class="line"><span class="cl">The size of a std::function pointer: <span class="m">8</span>
+</span></span><span class="line"><span class="cl">The size of a std::function: <span class="m">32</span>
+</span></span><span class="line"><span class="cl">Latency Pass Vanilla: 0.418 ns
+</span></span><span class="line"><span class="cl">Latency Pass By Std Function Value: 3.47 ns
+</span></span><span class="line"><span class="cl">Latency Pass By Std Function Reference: 1.36 ns
+</span></span><span class="line"><span class="cl">Latency Pass By Function Pointer: 0.396 ns
+</span></span><span class="line"><span class="cl">Latency Pass By Lambda Function: 0.44 ns
+</span></span></code></pre></div><h2 id="参考資料">参考資料
 </h2><p><a class="link" href="https://leimao.github.io/blog/CPP-Function-Call-Performance/"  target="_blank" rel="noopener"
     >https://leimao.github.io/blog/CPP-Function-Call-Performance/</a></p>
-
 </section>
 
 
@@ -702,6 +742,18 @@
     <section class="article-footer-tags" aria-label="タグ">
         
             <a class="article-tag article-tag--category" href="/ja/tags/c/">C&#43;&#43;</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%83%91%E3%83%95%E3%82%A9%E3%83%BC%E3%83%9E%E3%83%B3%E3%82%B9%E3%83%86%E3%82%B9%E3%83%88/">パフォーマンステスト</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/lambda/">Lambda</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/stdfunction/">Std::function</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E9%96%A2%E6%95%B0%E3%83%9D%E3%82%A4%E3%83%B3%E3%82%BF/">関数ポインタ</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E6%89%80%E8%A6%81%E6%99%82%E9%96%93%E5%88%86%E6%9E%90/">所要時間分析</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%82%B3%E3%83%B3%E3%83%91%E3%82%A4%E3%83%A9%E6%9C%80%E9%81%A9%E5%8C%96/">コンパイラ最適化</a>
         
     </section>
 
@@ -733,8 +785,18 @@
     <ol class="related-content__list">
             
                 <li class="related-content__item">
-                    <a href="/ja/p/c23-introduces-new-features-enumerate-and-ranges/" class="related-content__link">
+                    <a href="/ja/p/cpp-lambda-parameter-lifetime/" class="related-content__link">
                         <span class="related-content__index">01</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">C&#43;&#43;におけるラムダ式のパラメータのライフタイムについて</h3>
+                            <time class="related-content__date" datetime='2024-11-13T19:23:02&#43;08:00'>2024年11月13日</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/c23-introduces-new-features-enumerate-and-ranges/" class="related-content__link">
+                        <span class="related-content__index">02</span>
                         <div class="related-content__body">
                             <h3 class="related-content__title">C&#43;&#43;23 で導入された新機能である enumerate と ranges</h3>
                             <time class="related-content__date" datetime='2025-10-09T19:08:07&#43;08:00'>2025年10月09日</time>
@@ -744,9 +806,9 @@
             
                 <li class="related-content__item">
                     <a href="/ja/p/cross-machine-computation-time-difference/" class="related-content__link">
-                        <span class="related-content__index">02</span>
+                        <span class="related-content__index">03</span>
                         <div class="related-content__body">
-                            <h3 class="related-content__title">マシン間計算の時間差 (Mashinkan tenkiho no jikanusa)</h3>
+                            <h3 class="related-content__title">マシン間で計算された時間の差</h3>
                             <time class="related-content__date" datetime='2025-06-19T09:45:36&#43;08:00'>2025年06月19日</time>
                         </div>
                     </a>
@@ -754,7 +816,7 @@
             
                 <li class="related-content__item">
                     <a href="/ja/p/memory-layout-and-binary-compatibility/" class="related-content__link">
-                        <span class="related-content__index">03</span>
+                        <span class="related-content__index">04</span>
                         <div class="related-content__body">
                             <h3 class="related-content__title">メモリレイアウトとバイナリ互換性</h3>
                             <time class="related-content__date" datetime='2025-06-10T18:53:02&#43;08:00'>2025年06月10日</time>
@@ -764,20 +826,10 @@
             
                 <li class="related-content__item">
                     <a href="/ja/p/cpp-bitwise-operations-flags/" class="related-content__link">
-                        <span class="related-content__index">04</span>
+                        <span class="related-content__index">05</span>
                         <div class="related-content__body">
                             <h3 class="related-content__title">C&#43;&#43; ビット演算の基礎：ビットごとのANDとフラグ設定</h3>
                             <time class="related-content__date" datetime='2025-01-17T02:23:56&#43;08:00'>2025年01月17日</time>
-                        </div>
-                    </a>
-                </li>
-            
-                <li class="related-content__item">
-                    <a href="/ja/p/linux-backend-slow-string-processing/" class="related-content__link">
-                        <span class="related-content__index">05</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">Linuxバックエンドサービスの大量文字列データの処理 - 効率が悪い</h3>
-                            <time class="related-content__date" datetime='2024-11-13T19:42:59&#43;08:00'>2024年11月13日</time>
                         </div>
                     </a>
                 </li>

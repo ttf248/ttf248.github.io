@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+    <channel>
+        <title>HTTP on Uncle Xiang&#39;s Notebook</title>
+        <link>https://ttf248.life/en/tags/http/</link>
+        <description>Recent content in HTTP on Uncle Xiang&#39;s Notebook</description>
+        <generator>Hugo -- gohugo.io</generator>
+        <language>en</language>
+        <lastBuildDate>Tue, 08 Dec 2026 15:58:09 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/http/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>HTTP Load Testing: wrk or JMeter?</title>
+        <link>https://ttf248.life/en/p/wrk-vs-jmeter-deep-benchmarking/</link>
+        <pubDate>Fri, 19 Dec 2025 01:14:49 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/wrk-vs-jmeter-deep-benchmarking/</guid>
+        <description>&lt;p&gt;When you load test an HTTP service, the two tools engineering teams run into most often are &lt;strong&gt;wrk&lt;/strong&gt; and &lt;strong&gt;JMeter&lt;/strong&gt;.&lt;/p&gt;
+&lt;p&gt;Most people&amp;rsquo;s impression of them is fairly intuitive: &lt;code&gt;wrk&lt;/code&gt; tends to hammer an interface with one thread driving many connections, while &lt;code&gt;JMeter&lt;/code&gt; more often shows up in short-connection testing — though it can be configured to use long connections too. That intuition catches the surface, but once you get to architecture choices and to tracking down where the load generator is bottlenecking, what actually decides the behavioral differences between the two is the &lt;strong&gt;underlying concurrency model&lt;/strong&gt; and the &lt;strong&gt;design goals&lt;/strong&gt;.&lt;/p&gt;
+&lt;h2 id=&#34;underlying-architecture-event-driven-multiplexing-vs-one-thread-per-user&#34;&gt;Underlying Architecture: Event-Driven Multiplexing vs One Thread Per User
+&lt;/h2&gt;&lt;p&gt;Why can &lt;code&gt;wrk&lt;/code&gt; saturate the NIC of the server under test with just 4 threads, while &lt;code&gt;JMeter&lt;/code&gt; with a few thousand concurrent users often drives the load generator&amp;rsquo;s own CPU into the red or even into an out-of-memory? The root cause lies in the different concurrency models.&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;wrk (C + LuaJIT + event-driven)&lt;/strong&gt;: it uses non-blocking I/O multiplexing similar to Nginx (&lt;code&gt;epoll&lt;/code&gt; on Linux, &lt;code&gt;kqueue&lt;/code&gt; on macOS/BSD). It only needs a small number of threads, roughly matching the number of CPU cores, and each thread manages hundreds or thousands of TCP sockets simultaneously through an event loop. There is almost no thread context-switching overhead, so the load generator&amp;rsquo;s computing power goes almost entirely into sending and receiving packets.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;JMeter (Java + the traditional multi-threaded model)&lt;/strong&gt;: it uses a blocking model where &amp;ldquo;one virtual user corresponds to one JVM thread.&amp;rdquo; Simulating 2000 concurrent users means creating 2000 operating system threads. Thread stacks eat up a lot of memory, and high-frequency context switching stacked on JVM GC pauses pushes the throughput ceiling of a single load generator far below &lt;code&gt;wrk&lt;/code&gt;&amp;rsquo;s.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;long-connections-or-short-connections-first-break-down-a-common-misunderstanding&#34;&gt;Long Connections or Short Connections? First, Break Down a Common Misunderstanding
+&lt;/h2&gt;&lt;p&gt;Strictly speaking, &lt;strong&gt;JMeter is not forced onto short connections by default&lt;/strong&gt;.&lt;/p&gt;
+&lt;p&gt;In JMeter&amp;rsquo;s &lt;code&gt;HTTP Request&lt;/code&gt; sampler, &lt;strong&gt;&lt;code&gt;Use KeepAlive&lt;/code&gt; is checked by default&lt;/strong&gt;. As long as the server doesn&amp;rsquo;t disconnect on its own, the same thread will reuse the connection by default when it loops through requests.&lt;/p&gt;
+&lt;p&gt;The reason many people feel in practice that &amp;ldquo;JMeter runs like short connections&amp;rdquo; usually comes down to three situations:&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;High thread count, low loop count&lt;/strong&gt;: many threads are opened, but each thread only runs one or two rounds before finishing, or a long think time in between trips the server&amp;rsquo;s &lt;code&gt;keepalive_timeout&lt;/code&gt;, so the practical effect becomes high-frequency TCP connection setup.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Deliberately turning off &lt;code&gt;Use KeepAlive&lt;/code&gt;&lt;/strong&gt;: when testing a gateway&amp;rsquo;s or a load balancer&amp;rsquo;s new-connection-per-second (CPS) capacity, KeepAlive is switched off on purpose to simulate a storm of short connections from a huge number of independent users.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;The load generator runs out of ports&lt;/strong&gt;: once you move into high-frequency short-connection testing, the Linux client&amp;rsquo;s ephemeral ports are quickly filled up by a large number of &lt;code&gt;TIME_WAIT&lt;/code&gt; connections, and before the server even buckles, the load generator starts throwing errors itself.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;&lt;code&gt;wrk&lt;/code&gt;, by contrast, was born to be &lt;strong&gt;a machine for extreme HTTP/1.1 Keep-Alive connection reuse&lt;/strong&gt;: it opens &lt;code&gt;-c&lt;/code&gt; connections at startup and reuses them rigidly for the whole run, which measures the pure processing ceiling of the interface under test in an ideal connection state.&lt;/p&gt;
+&lt;h2 id=&#34;the-core-dimension-comparison&#34;&gt;The Core Dimension Comparison
+&lt;/h2&gt;&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;Dimension&lt;/th&gt;
+					&lt;th&gt;wrk&lt;/th&gt;
+					&lt;th&gt;JMeter&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Underlying implementation&lt;/td&gt;
+					&lt;td&gt;C + LuaJIT (&lt;code&gt;epoll&lt;/code&gt; / &lt;code&gt;kqueue&lt;/code&gt; event-driven)&lt;/td&gt;
+					&lt;td&gt;Java (JVM multi-threading, one thread per virtual user)&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Single-machine load capacity&lt;/td&gt;
+					&lt;td&gt;Extremely high; a single box easily reaches tens of thousands to hundreds of thousands of QPS&lt;/td&gt;
+					&lt;td&gt;Relatively low; high concurrency needs multi-machine distributed testing (Master/Slave)&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Connection model preference&lt;/td&gt;
+					&lt;td&gt;Extreme long-connection reuse by nature (Keep-Alive)&lt;/td&gt;
+					&lt;td&gt;Keep-Alive by default, and can switch to short connections to simulate a connection storm&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Business orchestration ability&lt;/td&gt;
+					&lt;td&gt;Weak; relies on Lua scripts for lightweight dynamic parameterization&lt;/td&gt;
+					&lt;td&gt;Very strong; supports login and auth, correlation extraction, conditional branching, and complex assertions&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Protocol ecosystem&lt;/td&gt;
+					&lt;td&gt;Focused on HTTP / HTTPS&lt;/td&gt;
+					&lt;td&gt;HTTP, WebSocket, JDBC, TCP, Kafka, gRPC and more&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Report output&lt;/td&gt;
+					&lt;td&gt;A concise terminal summary (QPS, average latency, percentiles)&lt;/td&gt;
+					&lt;td&gt;Full HTML reports, trend curves and monitoring plugins&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id=&#34;how-to-make-the-choice-each-tool-has-its-own-job&#34;&gt;How to Make the Choice: Each Tool Has Its Own Job
+&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;Scenarios where you should reach for wrk&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Baseline the limit of a single interface&lt;/strong&gt;: the pure QPS ceiling of a gateway, a cache layer, or a stateless microservice.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Quick performance regression&lt;/strong&gt;: compare latency and throughput before and after a code change or a connection-pool tuning.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Limited resources&lt;/strong&gt;: you have only one ordinary load generator and don&amp;rsquo;t want to build a complicated distributed testing cluster.&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;Scenarios where you should reach for JMeter&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Complex business chains&lt;/strong&gt;: a serial flow of logging in to get a token → checking the balance → placing an order → validating the status.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Fine-grained result verification&lt;/strong&gt;: strict assertions on response JSON, business error codes, even on what actually landed in the database.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Realistic traffic simulation&lt;/strong&gt;: needs think time, stepped ramp-up, or large numbers of unfamiliar users opening short connections.&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;the-two-pitfalls-you-are-most-likely-to-fall-into-when-load-testing&#34;&gt;The Two Pitfalls You Are Most Likely to Fall Into When Load Testing
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Mistaking the load generator&amp;rsquo;s bottleneck for the server&amp;rsquo;s ceiling&lt;/strong&gt;: when QPS won&amp;rsquo;t go up, first check the load generator&amp;rsquo;s own CPU, memory, NIC and &lt;code&gt;TIME_WAIT&lt;/code&gt; state. When generating load formally with JMeter, always switch to &lt;strong&gt;non-GUI command-line mode (&lt;code&gt;-n -t ... -l ...&lt;/code&gt;)&lt;/strong&gt; — running a load test with the GUI open burns a lot of the machine&amp;rsquo;s own resources.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Ignoring &amp;ldquo;coordinated omission&amp;rdquo;&lt;/strong&gt;: when the server suddenly stalls (a Full GC or lock wait, for example), the original &lt;code&gt;wrk&lt;/code&gt; thread waits for the previous request to return before sending the next one, so the P99 latency in the report is far more optimistic than what real users feel. If you are highly sensitive to long-tail latency, use &lt;code&gt;wrk2&lt;/code&gt; or &lt;code&gt;k6&lt;/code&gt;, which generate load at a constant throughput rate.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The purpose of load testing was never to brush out a good-looking peak number. It is to surface hidden concurrency weaknesses — a connection pool running dry, a thread pool starving, or faults like &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/en/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/&#34; &gt;the MySQL gap-lock deadlock&lt;/a&gt; that simply cannot be reproduced at low concurrency — before they go to production. Treat &lt;code&gt;wrk&lt;/code&gt; as a scalpel for measuring a single point&amp;rsquo;s ceiling, and &lt;code&gt;JMeter&lt;/code&gt; as a sandbox for rehearsing a full business flow; using them together is the most reliable approach.&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;Writing Notes&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;original-prompt-and-rewriting-notes&#34;&gt;Original Prompt and Rewriting Notes
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;Original prompt:
+&lt;blockquote&gt;
+&lt;p&gt;Organize the core ideas and write an explainer article: http stress-testing tools, what&amp;rsquo;s the difference between wrk and Jmeter? From what I know, wrk tends to use one thread with multiple connects for testing, while Jmeter relies more on short-connection mode, and can be adjusted to long connections through configuration.&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;/li&gt;
+&lt;li&gt;Rewriting notes: this time it was rewritten with &lt;code&gt;blog-writer-free v1.2.0&lt;/code&gt;, correcting the common misconception that &amp;ldquo;JMeter defaults to short connections&amp;rdquo; and explaining why it so often behaves as if it were using short connections in practice, and adding the two key engineering details of non-GUI load testing and &amp;ldquo;coordinated omission.&amp;rdquo;&lt;/li&gt;
+&lt;/ul&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        
+    </channel>
+</rss>

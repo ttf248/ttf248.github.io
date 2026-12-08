@@ -6,7 +6,7 @@
         <description>Recent content in Architecture Design on Uncle Xiang&#39;s Notebook</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>en</language>
-        <lastBuildDate>Sun, 26 Jul 2026 22:50:29 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/architecture-design/index.xml" rel="self" type="application/rss+xml" /><item>
+        <lastBuildDate>Tue, 08 Dec 2026 16:16:57 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/architecture-design/index.xml" rel="self" type="application/rss+xml" /><item>
         <title>What is this process of layering folders and then wrapping them in a namespace called?</title>
         <link>https://ttf248.life/en/p/cpp-folder-namespace-what-is-it-called/</link>
         <pubDate>Thu, 09 Apr 2026 02:31:07 +0800</pubDate>
@@ -131,6 +131,99 @@
 &lt;li&gt;The focus is on &amp;ldquo;using structure to carry semantics,&amp;rdquo; rather than remaining at a superficial explanation like &amp;ldquo;avoiding name collisions.&amp;rdquo;&lt;/li&gt;
 &lt;li&gt;Added reference links for &lt;code&gt;namespace&lt;/code&gt;, &lt;code&gt;package by feature&lt;/code&gt;, and &lt;code&gt;bounded context&lt;/code&gt; to facilitate further development.&lt;/li&gt;
 &lt;/ul&gt;</description>
+        </item>
+        <item>
+        <title>A Data Sync Deadlock Finally Made MySQL Gap Locks Click</title>
+        <link>https://ttf248.life/en/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/</link>
+        <pubDate>Tue, 18 Nov 2025 22:29:25 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/</guid>
+        <description>&lt;p&gt;We recently rolled out a round of changes to the data sync between our system services, and as soon as the traffic on one interface picked up, deadlocks started showing up constantly. A colleague pulled the InnoDB logs to dig in and found the culprit wasn&amp;rsquo;t the usual mismatch in row-lock ordering, but &lt;strong&gt;MySQL&amp;rsquo;s gap lock (Gap Lock)&lt;/strong&gt;.&lt;/p&gt;
+&lt;p&gt;We don&amp;rsquo;t often get to write MySQL tuning directly into day-to-day business code, so while we&amp;rsquo;re already elbow-deep in this production investigation, let&amp;rsquo;s straighten everything out in one go: the mechanics underneath gap locks, why mainstream companies have largely switched to RC mode, and what the choice should actually look like for our financial/brokerage system.&lt;/p&gt;
+&lt;h2 id=&#34;what-does-a-gap-lock-actually-lock&#34;&gt;What Does a Gap Lock Actually Lock?
+&lt;/h2&gt;&lt;p&gt;Under InnoDB&amp;rsquo;s default isolation level, &lt;strong&gt;RR (Repeatable Read)&lt;/strong&gt;, a row lock doesn&amp;rsquo;t just lock the records that already exist in the table.&lt;/p&gt;
+&lt;p&gt;Suppose a table&amp;rsquo;s primary key or secondary index currently holds only &lt;code&gt;id = 10&lt;/code&gt; and &lt;code&gt;id = 20&lt;/code&gt;. The open interval &lt;code&gt;(10, 20)&lt;/code&gt; between them is, of course, empty. If you run a range current read under RR mode (say &lt;code&gt;WHERE id &amp;gt; 10 AND id &amp;lt; 20 FOR UPDATE&lt;/code&gt;), or take a lock on a record that &lt;strong&gt;doesn&amp;rsquo;t exist at all&lt;/strong&gt; (say &lt;code&gt;WHERE id = 15 FOR UPDATE&lt;/code&gt;), InnoDB locks that empty stretch &lt;code&gt;(10, 20)&lt;/code&gt; — that&amp;rsquo;s the &lt;strong&gt;gap lock (Gap Lock)&lt;/strong&gt;.&lt;/p&gt;
+&lt;p&gt;When a row lock (Record Lock) fuses with the gap lock in front of it and forms the half-open range &lt;code&gt;(10, 20]&lt;/code&gt;, that&amp;rsquo;s the well-known &lt;strong&gt;Next-Key Lock&lt;/strong&gt;.&lt;/p&gt;
+&lt;h2 id=&#34;why-does-data-sync-deadlock-as-soon-as-concurrency-rises&#34;&gt;Why Does Data Sync Deadlock as Soon as Concurrency Rises?
+&lt;/h2&gt;&lt;p&gt;The most counter-intuitive rule about gap locks is this: &lt;strong&gt;gap locks are mutually compatible.&lt;/strong&gt; Two transactions can both take the gap lock on &lt;code&gt;(10, 20)&lt;/code&gt; without blocking each other — because the only purpose of a gap lock is to &amp;ldquo;stop other people from inserting a new record into this gap,&amp;rdquo; not to stop other people from guarding the same gap.&lt;/p&gt;
+&lt;p&gt;But in the most common data sync pattern — &amp;ldquo;look up the record first, and if it isn&amp;rsquo;t there, insert it&amp;rdquo; — this compatibility directly manufactures the classic circular wait:&lt;/p&gt;
+&lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;sequenceDiagram
+    participant T1 as Transaction A
+    participant DB as InnoDB gap (10,20)
+    participant T2 as Transaction B
+
+    T1-&amp;gt;&amp;gt;DB: SELECT id=15 FOR UPDATE (does not exist)
+    Note right of DB: Acquires gap lock (10,20)
+    T2-&amp;gt;&amp;gt;DB: SELECT id=15 FOR UPDATE (does not exist)
+    Note right of DB: Acquires the same gap lock (10,20) (compatible)
+    T1-&amp;gt;&amp;gt;DB: INSERT id=15 (requests insert intention lock)
+    Note right of DB: Blocked by T2&amp;#39;s gap lock
+    T2-&amp;gt;&amp;gt;DB: INSERT id=15 (requests insert intention lock)
+    Note right of DB: Blocked by T1&amp;#39;s gap lock, deadlock triggered
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;At low concurrency, two sync jobs rarely land in the same millisecond inside the same empty interval; once batch sync traffic ramps up, deadlocks start arriving in clusters.&lt;/p&gt;
+&lt;h2 id=&#34;why-did-mysql-design-such-an-awkward-lock&#34;&gt;Why Did MySQL Design Such an Awkward Lock?
+&lt;/h2&gt;&lt;p&gt;If gap locks are so good at provoking deadlocks, why does InnoDB enable them by default under RR? There are two core reasons:&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;Guarding current reads against phantom reads:&lt;/strong&gt; An ordinary &lt;code&gt;SELECT&lt;/code&gt; (a snapshot read) reads historical versions through MVCC and isn&amp;rsquo;t disturbed by newly inserted rows; but &lt;code&gt;SELECT ... FOR UPDATE&lt;/code&gt;, &lt;code&gt;UPDATE&lt;/code&gt; and &lt;code&gt;DELETE&lt;/code&gt; are current reads and have to read the latest committed data. If you don&amp;rsquo;t lock the gap, then between transaction A&amp;rsquo;s two range updates inside the same transaction, transaction B can quietly insert a new row that satisfies the condition, and transaction A will see a &amp;ldquo;phantom row&amp;rdquo; appear out of nowhere.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Historical Statement-format binlog consistency between master and replica:&lt;/strong&gt; Early MySQL replication defaulted to Statement format (recording the original SQL). If the master ran a range update without locking the gap, and a concurrently inserted row committed first and got written into the binlog, then replaying it on the replica would modify that new row as well, leaving master and replica inconsistent.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id=&#34;how-do-you-turn-gap-locks-off-and-why-do-mainstream-companies-prefer-rc&#34;&gt;How Do You Turn Gap Locks Off? And Why Do Mainstream Companies Prefer RC?
+&lt;/h2&gt;&lt;p&gt;The most thorough way to turn gap locks off is to move the transaction isolation level from &lt;strong&gt;RR down to RC (Read Committed)&lt;/strong&gt;, together with &lt;code&gt;binlog_format = ROW&lt;/code&gt; (the modern MySQL default).&lt;/p&gt;
+&lt;p&gt;After switching to RC, three key things change:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;InnoDB drops gap locks from ordinary reads and updates (they survive only in a very small number of cases, such as foreign key checks and unique index conflict validation), and the probability of deadlocks under concurrent writes falls off a cliff;&lt;/li&gt;
+&lt;li&gt;During a scan, record locks on rows that don&amp;rsquo;t satisfy the &lt;code&gt;WHERE&lt;/code&gt; condition are released as soon as possible, instead of being held until the whole transaction ends;&lt;/li&gt;
+&lt;li&gt;A &lt;code&gt;ROW&lt;/code&gt;-format binlog records the actual per-row change result, so replication no longer depends on gap locks to preserve ordering.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;That&amp;rsquo;s why the default convention in the business databases of the vast majority of high-concurrency internet companies in China is &lt;strong&gt;RC + ROW Binlog&lt;/strong&gt; — most short-transaction interfaces simply don&amp;rsquo;t need to read the full snapshot twice inside the same transaction, and trading away &amp;ldquo;repeatable read&amp;rdquo; for high concurrency and few deadlocks is a very good deal.&lt;/p&gt;
+&lt;h2 id=&#34;financial-and-brokerage-systems-choose-link-by-link-not-one-size-fits-all&#34;&gt;Financial and Brokerage Systems: Choose Link by Link, Not One Size Fits All
+&lt;/h2&gt;&lt;p&gt;But when you come back to financial systems like a brokerage, architectural choices can&amp;rsquo;t simply copy the internet&amp;rsquo;s &amp;ldquo;everyone uses RC&amp;rdquo; rule. You should split things apart according to what each business link genuinely needs in terms of consistency:&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;High-concurrency trading / funds / data sync links&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Recommended setup:&lt;/strong&gt; &lt;strong&gt;RC + ROW Binlog&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Safeguards:&lt;/strong&gt; precise primary key / unique index + pessimistic row lock or optimistic lock (CAS version number) + a unique key for idempotent de-duplication.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Why:&lt;/strong&gt; funds deduction and sync writes fear deadlocks and concurrent overselling the most; precise row locks and conditional updates (e.g. &lt;code&gt;balance &amp;gt;= amount&lt;/code&gt;) are safer than gap locks and also get higher throughput.&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;End-of-day clearing / reconciliation / risk-control reporting links&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Recommended setup:&lt;/strong&gt; &lt;strong&gt;RR (isolated onto a read-only replica or a dedicated snapshot database)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Safeguards:&lt;/strong&gt; consistent snapshot reads, physically isolated from the online trading write path.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Why:&lt;/strong&gt; clearing and reconciliation need the results of repeated roll-ups within a single batch to be strictly identical; you can&amp;rsquo;t finish the ledger and then pull the detail only to find the numbers don&amp;rsquo;t add up because new transactions were inserted midway.&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;practical-guardrails-for-production-debugging-and-remediation&#34;&gt;Practical Guardrails for Production Debugging and Remediation
+&lt;/h2&gt;&lt;p&gt;If you&amp;rsquo;re handling a similar data sync deadlock, there are four engineering moves you can put in place immediately, before deciding whether to switch to RC globally:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Eliminate locking empty ranges:&lt;/strong&gt; if a single idempotent statement will do (or you shard by primary key routing first, so a given batch of keys is only handled in order by a fixed consumer), don&amp;rsquo;t run a concurrent &amp;ldquo;look up the empty, then insert&amp;rdquo; dance.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Move non-database work out of the transaction:&lt;/strong&gt; RPC calls, serialization and external interface validation all belong outside the transaction, so the window during which locks are held gets shorter.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Check the execution plan:&lt;/strong&gt; use &lt;code&gt;EXPLAIN&lt;/code&gt; to confirm the sync SQL hits the index precisely, so that a failed index doesn&amp;rsquo;t escalate the locks into whole-table gap locks.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Add load testing and retries:&lt;/strong&gt; lock contention under high concurrency is hard to see fully through code review, so before going to production it&amp;rsquo;s best to bring the contention out with a load-testing tool (for the connection model and the tool choice, see &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/en/p/wrk-vs-jmeter-deep-benchmarking/&#34; &gt;wrk vs. JMeter: how to choose&lt;/a&gt;), and at the same time configure a bounded number of deadlock backoff retries for idempotent sync jobs.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;Writing Notes&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;original-background-and-prompt&#34;&gt;Original Background and Prompt
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;Original note: after the data volume of the data sync interface between system services went up, deadlocks occurred frequently; the investigation traced it to MySQL InnoDB gap locks.&lt;/li&gt;
+&lt;li&gt;Original prompt:
+&lt;blockquote&gt;
+&lt;p&gt;mysql gap locks, background, principles, how to turn gap locks off and what problems that causes; you are a senior database DBA, extend the analysis and fill in the gaps for my question. What is a phantom read? Do mainstream companies choose RC or RR mode? I work in the financial industry, in a brokerage system — what scheme do you recommend? Organize the questions above and output a document.&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;/li&gt;
+&lt;li&gt;Rewriting notes: this round was rewritten under &lt;code&gt;blog-writer-free v1.2.0&lt;/code&gt;, adding a Mermaid sequence diagram of the &amp;ldquo;look up the empty, then insert&amp;rdquo; deadlock that gap locks trigger, and turning the original&amp;rsquo;s scattered question-and-answer format into a coherent engineering note that runs from the failure scene all the way to per-link financial selection.&lt;/li&gt;
+&lt;/ul&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
         </item>
         
     </channel>

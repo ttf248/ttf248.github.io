@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+    <channel>
+        <title>Blog-Writer on 向叔の手帳</title>
+        <link>https://ttf248.life/ja/tags/blog-writer/</link>
+        <description>Recent content in Blog-Writer on 向叔の手帳</description>
+        <generator>Hugo -- gohugo.io</generator>
+        <language>ja</language>
+        <lastBuildDate>Tue, 08 Dec 2026 14:31:04 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/blog-writer/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>AI にブログを書かせるという作業も、最後はエンジニアリングになる</title>
+        <link>https://ttf248.life/ja/p/why-blog-writer-had-to-exist/</link>
+        <pubDate>Fri, 03 Apr 2026 20:58:02 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/why-blog-writer-had-to-exist/</guid>
+        <description>&lt;p&gt;去年は AI 執筆用の原稿をかなり書いた。いちばん泥臭いやり方は、まず自分でアウトラインを立て、チャットに本文を吐かせ、手でローカルの Markdown に貼り付け、&lt;code&gt;title&lt;/code&gt;、&lt;code&gt;date&lt;/code&gt;、&lt;code&gt;slug&lt;/code&gt;、&lt;code&gt;tags&lt;/code&gt;、`&lt;/p&gt;
+&lt;p&gt;` と参考資料を 1 つずつ足していく——という作業だった。&lt;/p&gt;
+&lt;p&gt;本当につらいのは本文を書くことではなく、本文の外側を囲む機械的な繰り返し作業のほうだ。コマンドラインで動くコーディング Agent がリポジトリのファイルを直接読み書きできるようになった現在（インタラクションの移行は&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/command-line-ai-coding-interaction/&#34; &gt;コマンドラインベースの AI コーディングのインタラクション&lt;/a&gt;を参照）、ブログ執筆がまだ「Web からのコピペ」のままなら、ツールの足は実は自分で縛っていることになる。&lt;/p&gt;
+&lt;!--more--&gt;
+&lt;p&gt;これまでブログエンジニアリングの進化を 3 本に分けて書いていたが、今は 1 本の完全な振り返りにまとめ直す：&lt;strong&gt;&lt;code&gt;blog-writer&lt;/code&gt; で公開契約を固定し、&lt;code&gt;blog-style-suite&lt;/code&gt; でスタイル学習とトークンコストを切り離し、ローカルモデルとオンラインモデルを工程ごとに分担させ、最終的により軽量な &lt;code&gt;blog-writer-free&lt;/code&gt; に到達する。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;一最初の一歩は文体の学習ではなく公開契約の固定だ&#34;&gt;一、最初の一歩は文体の学習ではなく、公開契約の固定だ
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;blog-writer&lt;/code&gt; が最初に生まれたとき、その中核価値は「AI が私の文体を覚えた」ことにはなく、&lt;strong&gt;原稿執筆を玄学的なプロンプトから、繰り返し実行できる固定工序に変えた&lt;/strong&gt;ことにあった：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;入力には明確な問いと事実のアンカーがあること；&lt;/li&gt;
+&lt;li&gt;出力は完全な frontmatter、&lt;code&gt;&amp;lt;!--more--&amp;gt;&lt;/code&gt;、参考資料、元のプロンプトを付記した Hugo の完成稿で、そのまま &lt;code&gt;content/post/&lt;/code&gt; に書き出されること；&lt;/li&gt;
+&lt;li&gt;シリーズ記事はタイムスタンプの連番と &lt;code&gt;relref&lt;/code&gt; によるサイト内移動を自動で処理すること。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;プロンプトはもともと揺らぐ。Skill の契約と検証スクリプトに落とし込んだところで、ようやくメタ情報・書式・追跡可能性は人眼に頼らずに済むようになった。&lt;/p&gt;
+&lt;h2 id=&#34;二消費側と生産側を分離する呼び出しを-2000-回から-5-回へ&#34;&gt;二、消費側と生産側を分離する：呼び出しを 2000 回から 5 回へ
+&lt;/h2&gt;&lt;p&gt;自動化が回り始めると、すぐに 2 つ目の壁に当たった——&lt;strong&gt;トークンの壁&lt;/strong&gt;だ。モデルに自分の過去の書き方を覚えさせる最も手抜きな方法は、原稿を書くたびに数十本の過去記事をコンテキストへ詰め込むこと。単体は通るが、長期的には必ず炸裂する。トークン費が直線的に跳ね上がり、ノイズが注意力を希釈し、原稿執筆とスタイル保守が完全に絡み合ってしまう。&lt;/p&gt;
+&lt;p&gt;解法は古典的なソフトウェアアーキテクチャに似ている：&lt;strong&gt;「スタイルの生産側（&lt;code&gt;blog-style-suite&lt;/code&gt;）」と「原稿執筆の消費側（&lt;code&gt;blog-writer&lt;/code&gt;）」を徹底的に切り離すことだ。&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;生産側は独立した Python パイプライン（&lt;code&gt;scanner.py&lt;/code&gt; / &lt;code&gt;builder.py&lt;/code&gt; / &lt;code&gt;compressor.py&lt;/code&gt;）として作る：まず純粋なヒューリスティックでスキャンと採点（AI 呼び出し 0 回）を行い、次に &lt;code&gt;technical / finance / essay / tooling&lt;/code&gt; の 4 トラックで一括して精選と圧縮し、冷起動の AI 呼び出しを約 &lt;code&gt;2000&lt;/code&gt; 回から provider あたり最大 &lt;code&gt;5&lt;/code&gt; 回まで思い切って詰め、繰り返し発火による無駄な課金を防ぐ指紋キャッシュも足す；&lt;/li&gt;
+&lt;li&gt;消費側は最終的に公開された軽量な &lt;code&gt;published.runtime.json&lt;/code&gt; を読むだけで、いまの 1 本をうまく書くことに集中する。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;三ローカルオンライン複数-provider-の分担フラッグシップモデルに汚い作業をさせるな&#34;&gt;三、ローカル・オンライン・複数 Provider の分担：フラッグシップモデルに汚い作業をさせるな
+&lt;/h2&gt;&lt;p&gt;パイプラインを分けたあと、モデル分担は自然と姿が見えてきた（&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/weaker-models-shouldnt-do-frontier-work/&#34; &gt;低コストモデルが受け持つべき仕事&lt;/a&gt;と同じ論理だ）：&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;ローカルモデル：生産側の体力戦層&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;例えば LM Studio で &lt;code&gt;Gemma 4 26B A4B&lt;/code&gt; を動かす（実測は&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/gemma-4-series-local-test-on-rtx-3060/&#34; &gt;Gemma 4 のローカル展開&lt;/a&gt;を参照）。&lt;/li&gt;
+&lt;li&gt;繰り返しのスキャン、多ラウンドのスタイル圧縮の試行錯誤、設定の再計算を担当する。回せるし、回したくなる。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;オンライン上位モデル：消費側の仕上げ層&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;ネットによる事実確認、長いコンテキストでの推論、最終稿の仕上げを担当する。&lt;/li&gt;
+&lt;li&gt;複数の Provider が同じ公開契約を通り、単一のベンダーに縛られないようにする。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;四その後の進化モデルが強くなったあとエンジニアリングも引き算を覚える必要がある&#34;&gt;四、その後の進化：モデルが強くなったあと、エンジニアリングも引き算を覚える必要がある
+&lt;/h2&gt;&lt;p&gt;2026 年の終わりにかけて、このエンジニアリングはさらに一歩進んだ：新世代のモデル自体の推論と執筆能力が大幅に伸びた結果、過度に煩雑な機械的パイプラインのほうが逆に記事の中身を「型にはまったテンプレ」っぽくしてしまう。于是より軽量な &lt;code&gt;blog-writer-free&lt;/code&gt; がまた生まれてきた——&lt;strong&gt;執筆中は手足を解き放ち、本物の問いと個人の判断だけに集中し、完成稿のあとで軽量な整形、サイト内リンク、Hugo のビルド検証を走らせる。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;これは&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/ai-evolution-workflows-agents/&#34; &gt;大規模モデルが進化したあと、AI にワークフローを描いてやるのは誰か&lt;/a&gt;の判断をそのまま裏づけるものだった：エンジニアリングとはフローを次々に複雑にしていくことではなく、固めるべき汚い作業をスクリプトへ閉じ込め、思考と表現に残すべき余白をモデルと人へ返すことである。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;執筆メモ&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;統合の説明と元の背景&#34;&gt;統合の説明と元の背景
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;本稿は、以前同じ日に分割して書いた 3 本のシリーズ旧稿（原 &lt;code&gt;AI 博客工程（一）（二）（三）&lt;/code&gt;）を 1 本へ統合して書き直したもので、第 2・第 3 の旧稿および古びた多言語訳は削除済み。&lt;/li&gt;
+&lt;li&gt;進化の系譜：初期の手動 Markdown コピーから、&lt;code&gt;blog-writer&lt;/code&gt; の公開契約、&lt;code&gt;blog-style-suite&lt;/code&gt; による生産／消費の分離とローカル＋オンラインのモデル分担、さらに現在の軽量で判断を重視する &lt;code&gt;blog-writer-free v1.2.0&lt;/code&gt; へ。&lt;/li&gt;
+&lt;/ul&gt;
+
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        
+    </channel>
+</rss>

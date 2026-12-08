@@ -6,7 +6,7 @@
         <description>Recent content in ネットワーク on 向叔の手帳</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>ja</language>
-        <lastBuildDate>Sun, 26 Jul 2026 22:50:29 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/%E3%83%8D%E3%83%83%E3%83%88%E3%83%AF%E3%83%BC%E3%82%AF/index.xml" rel="self" type="application/rss+xml" /><item>
+        <lastBuildDate>Tue, 08 Dec 2026 16:22:46 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/%E3%83%8D%E3%83%83%E3%83%88%E3%83%AF%E3%83%BC%E3%82%AF/index.xml" rel="self" type="application/rss+xml" /><item>
         <title>聯通に引っ越してから、アメリカのノードが急にそれほど良くなくなった。</title>
         <link>https://ttf248.life/ja/p/us-nodes-not-as-good-after-switching-to-china-unicom/</link>
         <pubDate>Thu, 16 Apr 2026 01:56:14 +0800</pubDate>
@@ -73,12 +73,83 @@
 &lt;/ul&gt;</description>
         </item>
         <item>
+        <title>マシン間で計算された時間の差</title>
+        <link>https://ttf248.life/ja/p/cross-machine-computation-time-difference/</link>
+        <pubDate>Thu, 19 Jun 2025 09:45:36 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/cross-machine-computation-time-difference/</guid>
+        <description>&lt;p&gt;既存のグループ内通信プロトコルでは &lt;code&gt;steady_clock&lt;/code&gt; をタイムスタンプとして使い、個々のノードの所要時間を計算しています。特定の特殊なシーンでは、メッセージパケットが自前のタイムスタンプを使うことがあり、その&lt;strong&gt;自前の&lt;/strong&gt;タイムスタンプは他のマシンから来たものだったため、計算された所要時間が異常になってしまいました。&lt;/p&gt;
+&lt;p&gt;余談：Gemini2.5 Pro には GPT-4 を完全に追い越す可能性があります。&lt;/p&gt;
+&lt;h2 id=&#34;問題の切り分け&#34;&gt;問題の切り分け
+&lt;/h2&gt;&lt;p&gt;最初から底层のタイムスタンプ計算の問題には気づいておらず、すべてのサービスを停止して、ローカルからの接続だけでログを解析しようとした。あるサービスが一向に停止せず、業務データを送信し続けているため、策がなく、通信ポートでパケットキャプチャをしてマシンの位置を特定した。&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;sudo tcpdump -nni any -B &lt;span class=&#34;m&#34;&gt;4096&lt;/span&gt; -s &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt; -w tmp.pcap port &lt;span class=&#34;m&#34;&gt;13100&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;内部ネットワークの構成は複雑で、メッセージはプロキシを経由して転送されていたため、まずサービス本体で &lt;code&gt;tcpdump&lt;/code&gt; を使ってポート 13100 のパケットをキャプチャした。次にプロキシサーバーへ切り替えて、ポート 13100 のパケットをキャプチャした。&lt;/p&gt;
+&lt;p&gt;解析の結果、所要時間が異常だったリクエストはすべて深圳オフィスからのもので、切り分けの対象だったサービスはすべて上海オフィスにデプロイされていた。&lt;/p&gt;
+&lt;h2 id=&#34;steady_clock-と-system_clock-の違い&#34;&gt;steady_clock と system_clock の違い
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;std::steady_clock&lt;/code&gt; と &lt;code&gt;std::system_clock&lt;/code&gt; は、C++ で時間を扱うための主なクロックです。主な違いは以下のとおりです。&lt;/p&gt;
+&lt;h3 id=&#34;stdsystem_clock&#34;&gt;std::system_clock
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;「壁時計時間」 (Wall Clock Time) を表す&lt;/strong&gt;：これはシステム全体で的现实世界の時間を指し、オペレーティングシステムが表示している時間と一致しています。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;調整できる&lt;/strong&gt;：このクロックの時刻は、ユーザーやシステムサービス（NTP ネットワークタイムプロトコルなど）によって前後に調整できます。たとえば手動でシステム時刻を変更したり、システムをタイムサーバーと同期させたりすると、&lt;code&gt;system_clock&lt;/code&gt; の値が跳ね返ります。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;時間間隔の測定には不向き&lt;/strong&gt;：後方に巻き戻る可能性があるため、2 つの時点の差を計算すると、負の値や不正確な結果が得られることがあります。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;主な用途&lt;/strong&gt;：現在の日付と時刻を取得し、現実世界の時間に対応する場面（例：ログ記録用のタイムスタンプ）で使われる。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;stdsteady_clock&#34;&gt;std::steady_clock
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;単調増加クロック (Monotonic Clock)&lt;/strong&gt;：このクロックはある始点から常に安定して前進し、決して減少することはありません。そのレートは固定されている場合もあれば、そうでない場合もあります（ただし通常は固定されています）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;調整できない&lt;/strong&gt;：&lt;code&gt;steady_clock&lt;/code&gt; はシステム時刻の変更の影響を受けません。ユーザーがシステム時刻を変更しても、安定した前進を続けます。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;時間間隔の測定に最適&lt;/strong&gt;：単調性があるため、コードの実行時間の測定やタイムアウト待ちなどの場面では最良の選択となり、結果の正確さを保証できます。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;始点は不確実&lt;/strong&gt;：始点（epoch）は通常システム起動時のものそうですが、標準によって保証されているわけではありません。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;異なるマシンで-steady_clock-は同じですか&#34;&gt;異なるマシンで &lt;code&gt;steady_clock&lt;/code&gt; は同じですか？
+&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;違います。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;steady_clock&lt;/code&gt; の値は、マシンが違っても&lt;strong&gt;比較できません&lt;/strong&gt;。同じマシンでも、2回起動したときの値は比較できません。&lt;/p&gt;
+&lt;p&gt;そもそも設計意図は&lt;strong&gt;1 回のプログラム実行の中で&lt;/strong&gt;時間間隔を正確に測ることにあり、絶対的な時点を表すことではないからです。始点（epoch）は未定義であり、異なるシステムや異なる起動セッションではほぼ確実に異なります。&lt;/p&gt;
+&lt;h3 id=&#34;まとめ&#34;&gt;まとめ
+&lt;/h3&gt;&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;特性&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;&lt;code&gt;system_clock&lt;/code&gt;&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;&lt;code&gt;steady_clock&lt;/code&gt;&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;種類&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;壁時計&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;単調クロック&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;調整可能か&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;はい、前後に跳ね返る&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;いいえ、前進のみ&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;主な用途&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;現在の日付と時刻の取得&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;時間間隔の測定、タイムアウト&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;複数マシン／再起動での比較&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;可能（同期後）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;不可能&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;strong&gt;簡単に言うと&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;「今、何時ですか？」を知りたいなら &lt;code&gt;system_clock&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;「このコードは実行にどれくらいかかりましたか？」を知りたいなら &lt;code&gt;steady_clock&lt;/code&gt;。&lt;/li&gt;
+&lt;/ul&gt;</description>
+        </item>
+        <item>
         <title>10.243.52.68 はローカルエリアネットワークにも属します。</title>
         <link>https://ttf248.life/ja/p/102435268-also-belongs-to-the-local-area-network/</link>
         <pubDate>Fri, 06 Jun 2025 18:46:55 +0800</pubDate>
         
         <guid>https://ttf248.life/ja/p/102435268-also-belongs-to-the-local-area-network/</guid>
-        <description>&lt;p&gt;先前的讨论继续，今天我们将探讨局域网的 IP 地址。上次为了同步代码，服务器配置了代理，服务器和家里的台式机通过网络连接了起来，在一个局域网内，代理程序部署在台式机上，服务器通过代理访问外网。同步代码速度很慢，所以就没再理会它，过了半个月，到服务器验证代码时，发现 &lt;code&gt;Git&lt;/code&gt; 代码同步失败，出现了网络错误，也没太在意，仔细查看了报错信息。&lt;/p&gt;
+        <description>&lt;p&gt;先ほどの議論の続きで、今日はローカルネットワークの IP アドレスの話です。前回コードを同期しようとしたときにサーバー側にプロキシを設定し、サーバーと自宅のデスクトップPCを同じネットワーク上につなぎ、ローカルネットワークの中にプロキシのプログラムをデスクトップPC側に置いて、サーバーからプロキシ経由でインターネットへアクセスする形にしていました。コードの同期が大変遅かったためそのまま放置していたところ、半月ほど経ってサーバー側でコードを検証すると、&lt;code&gt;Git&lt;/code&gt; のコード同期が失敗してネットワークエラーが発生していました。頭では何も考えずに，仔细にエラーメッセージを見てみました。&lt;/p&gt;
 &lt;h2 id=&#34;ローカルリポジトリ&#34;&gt;ローカルリポジトリ
 &lt;/h2&gt;&lt;blockquote&gt;
 &lt;p&gt;fatal: unable to access &amp;lsquo;&lt;a class=&#34;link&#34; href=&#34;https://cnb.cool/ttf248/learn/cpp.git/%27&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -336,7 +407,7 @@
         <pubDate>Sat, 11 Mar 2023 01:42:05 +0800</pubDate>
         
         <guid>https://ttf248.life/ja/p/office-move-server-inaccessible/</guid>
-        <description>&lt;p&gt;行政通知、オフィス配置の変更（元の2階から15階への移動）、通常の事務室の移転&lt;/p&gt;
+        <description>&lt;p&gt;行政通知、オフィス配置の変更（元の2階から15階への移動）、通常の事務室の移転。&lt;/p&gt;
 &lt;h2 id=&#34;デザインセンス&#34;&gt;デザインセンス
 &lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/office-move-server-inaccessible/20230311014537.png&#34;
 	width=&#34;511&#34;
@@ -365,8 +436,7 @@
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;サービスを再起動し、新しいネットワークに切り替えると、サーバーが正常にアクセスできるようになりました。&lt;/p&gt;
 &lt;h2 id=&#34;参考文献&#34;&gt;参考文献
 &lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://yeasy.gitbook.io/docker_practice/advanced_network/docker0&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
-    &gt;Docker入門から実践 - docker0&lt;/a&gt;&lt;/p&gt;
-</description>
+    &gt;Docker入門から実践 - docker0&lt;/a&gt;&lt;/p&gt;</description>
         </item>
         
     </channel>

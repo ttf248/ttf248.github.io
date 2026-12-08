@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="ja" dir="ltr" data-theme="editorial" data-code-copy="コードをコピー" data-code-copied="コピーしました" data-code-expand="すべて展開" data-code-collapse="コードを折りたたむ">
+<head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="2026 年 4 月 2 日に谷歌が Gemma 4 を発表した日、そもそも Gemma 3 に対応するアップグレード版を見つけて落として動かすつもりだっただけだった。結果、モデル一覧を開いて一瞬、面食らった：いつもの 4B / 12B / 27B は消え、代わりに現れたのは E2B、E4B、26B A4B と 31B だった。\nこれまでモデル名とライセンス、3060 12GB の実測、メモリの断崖を 3 本に無理やり分けていたが、今は 1 本の密度の高い実測帳にまとめ直す。結論はきわめて明確だ：今回の更新で最も価値があったのは Apache 2.0 である。コンシューマー向けの 12GB グラフィックスカードでは、31B はランキングを見る価値があり、26B A4B こそが毎日使える主力になる。そしてローカル体験の生死を左右するのは，从来演算性能ではなく、メモリに収まるかどうかだった。\n">
+<title>3060 12GB で Gemma 4 を動かすとき、なぜ 26B A4B を残したのか</title>
+
+<link rel='canonical' href='https://ttf248.life/ja/p/gemma-4-series-local-test-on-rtx-3060/'>
+
+<link rel="stylesheet" href="/scss/style.min.99c9e3fd50b5ada7c31b28cdf87ea14da468e6356f814b8ab870c123941bf209.css"><meta property='og:title' content="3060 12GB で Gemma 4 を動かすとき、なぜ 26B A4B を残したのか">
+<meta property='og:description' content="2026 年 4 月 2 日に谷歌が Gemma 4 を発表した日、そもそも Gemma 3 に対応するアップグレード版を見つけて落として動かすつもりだっただけだった。結果、モデル一覧を開いて一瞬、面食らった：いつもの 4B / 12B / 27B は消え、代わりに現れたのは E2B、E4B、26B A4B と 31B だった。\nこれまでモデル名とライセンス、3060 12GB の実測、メモリの断崖を 3 本に無理やり分けていたが、今は 1 本の密度の高い実測帳にまとめ直す。結論はきわめて明確だ：今回の更新で最も価値があったのは Apache 2.0 である。コンシューマー向けの 12GB グラフィックスカードでは、31B はランキングを見る価値があり、26B A4B こそが毎日使える主力になる。そしてローカル体験の生死を左右するのは，从来演算性能ではなく、メモリに収まるかどうかだった。\n">
+<meta property='og:url' content='https://ttf248.life/ja/p/gemma-4-series-local-test-on-rtx-3060/'>
+<meta property='og:site_name' content='向叔の手帳'>
+<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='AI' /><meta property='article:tag' content='Gemma' /><meta property='article:tag' content='Google' /><meta property='article:tag' content='3060' /><meta property='article:tag' content='VRAM' /><meta property='article:tag' content='ローカル展開' /><meta property='article:published_time' content='2026-04-08T23:52:20&#43;08:00'/><meta property='article:modified_time' content='2026-12-08T14:31:04&#43;08:00'/>
+<meta name="twitter:title" content="3060 12GB で Gemma 4 を動かすとき、なぜ 26B A4B を残したのか">
+<meta name="twitter:description" content="2026 年 4 月 2 日に谷歌が Gemma 4 を発表した日、そもそも Gemma 3 に対応するアップグレード版を見つけて落として動かすつもりだっただけだった。結果、モデル一覧を開いて一瞬、面食らった：いつもの 4B / 12B / 27B は消え、代わりに現れたのは E2B、E4B、26B A4B と 31B だった。\nこれまでモデル名とライセンス、3060 12GB の実測、メモリの断崖を 3 本に無理やり分けていたが、今は 1 本の密度の高い実測帳にまとめ直す。結論はきわめて明確だ：今回の更新で最も価値があったのは Apache 2.0 である。コンシューマー向けの 12GB グラフィックスカードでは、31B はランキングを見る価値があり、26B A4B こそが毎日使える主力になる。そしてローカル体験の生死を左右するのは，从来演算性能ではなく、メモリに収まるかどうかだった。\n">
+    <link rel="shortcut icon" href="/favicon-16x16.png" />
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-73CVP7MPC8');
+        }
+      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/gemma-4-series-local-test-on-rtx-3060/","name":"3060 12GB で Gemma 4 を動かすとき、なぜ 26B A4B を残したのか","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-08T14:31:04+08:00","datePublished":"2026-04-08T23:52:20+08:00","headline":"3060 12GB で Gemma 4 を動かすとき、なぜ 26B A4B を残したのか","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/gemma-4-series-local-test-on-rtx-3060/"}</script></head>
+<body class="
+    article-page">
+    <script>
+        (function() {
+            const colorSchemeKey = 'StackColorScheme';
+            if(!localStorage.getItem(colorSchemeKey)){
+                localStorage.setItem(colorSchemeKey, "auto");
+            }
+        })();
+    </script><script>
+    (function() {
+        const colorSchemeKey = 'StackColorScheme';
+        const colorSchemeItem = localStorage.getItem(colorSchemeKey);
+        const supportDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
+
+        if (colorSchemeItem == 'dark' || colorSchemeItem === 'auto' && supportDarkMode) {
+            
+
+            document.documentElement.dataset.scheme = 'dark';
+        } else {
+            document.documentElement.dataset.scheme = 'light';
+        }
+    })();
+</script>
+
+    <a class="skip-link" href="#main-content">メインコンテンツへ移動</a><header class="site-header">
+    <div class="site-header__inner" data-mobile-header>
+        <a class="site-header__brand" href="/ja/" aria-label="向叔の手帳 ホーム">
+            <span class="site-header__title">向叔の手帳</span>
+            <span class="site-header__subtitle">時を集め、歳月に痕跡を残す</span>
+        </a>
+<nav class="site-header__nav" aria-label="ナビゲーション">
+            <div class="site-header__nav-group" role="group" aria-label="閲覧">
+                <a href="/ja/">ホーム</a>
+                <a href="/ja/archives/">アーカイブ</a>
+                <a href="/ja/trash/">ごみ箱</a>
+                <a href="/ja/categories/">カテゴリー</a>
+                <a href="/ja/tags/">タグ</a>
+                <a href="/ja/search/">検索</a>
+            </div>
+            
+            
+            <a class="site-header__nav-area" href="/ja/projects/" aria-label="プロジェクト">
+                <svg class="site-header__nav-area-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                </svg>
+                <span>プロジェクト</span>
+            </a>
+            
+            <div class="site-header__source-toggle" data-source-toggle><button
+                    type="button"
+                    class="site-header__source-toggle-button"
+                    aria-haspopup="true"
+                    aria-expanded="false"
+                    aria-controls="site-header-source-menu"
+                    aria-label="執筆ソースを切り替え"
+                    data-source-toggle-button>
+                    著者執筆
+                    <span class="site-header__source-toggle-caret" aria-hidden="true">▾</span>
+                </button>
+                <ul class="site-header__source-toggle-menu" id="site-header-source-menu" role="menu" hidden data-source-toggle-menu>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/ja/writing/author/"
+                            class="site-header__source-toggle-option">
+                            著者執筆
+                            
+                        </a>
+                    </li>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/ja/writing/ai/"
+                            class="site-header__source-toggle-option">
+                            AI 執筆
+                            
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </nav>
+        <div class="site-header__tools">
+            
+                <select class="site-header__language" aria-label="言語を切り替え" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/gemma-4-series-local-test-on-rtx-3060/">中文</option><option value="/en/p/gemma-4-series-local-test-on-rtx-3060/">English</option><option value="/ja/p/gemma-4-series-local-test-on-rtx-3060/" selected>日本語</option></select>
+
+            
+            
+                <button class="site-header__theme" id="dark-mode-toggle" type="button" aria-label="カラーモードを切り替え">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-left" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="8" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-right" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="16" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                </button>
+            
+            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="ナビゲーションメニューを開く">
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+            </button>
+        </div>
+    </div>
+
+</header>
+
+<div class="mobile-navigation" id="mobile-navigation" hidden>
+    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
+    <nav class="mobile-navigation__panel" aria-label="ナビゲーション">
+        <div class="mobile-navigation__header">
+            <span>ナビゲーション</span>
+            <button type="button" class="mobile-navigation__close" data-mobile-menu-close aria-label="ナビゲーションメニューを閉じる">×</button>
+        </div>
+        <div class="mobile-navigation__links">
+            <div class="mobile-navigation__group" role="group" aria-label="閲覧">
+                <div class="mobile-navigation__group-label">閲覧</div>
+                <a href="/ja/">ホーム</a>
+                <a href="/ja/archives/">アーカイブ</a>
+                <a href="/ja/trash/">ごみ箱</a>
+                <a href="/ja/categories/">カテゴリー</a>
+                <a href="/ja/tags/">タグ</a>
+                <a href="/ja/search/">検索</a>
+            </div>
+            
+            
+            <div class="mobile-navigation__group mobile-navigation__group--area" role="group" aria-label="プロジェクト">
+                <div class="mobile-navigation__group-label">プロジェクト</div>
+                <a class="mobile-navigation__area" href="/ja/projects/">
+                    <svg class="mobile-navigation__area-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    </svg>
+                    <span>プロジェクト</span>
+                </a>
+            </div>
+            
+            <div class="mobile-navigation__group" role="group" aria-label="執筆">
+                <div class="mobile-navigation__group-label">執筆</div>
+                <a href="/ja/writing/author/">著者執筆</a>
+                <a href="/ja/writing/ai/">AI 執筆</a>
+            </div>
+        </div>
+        
+            <label class="mobile-navigation__language">
+                <span>言語</span>
+                <select aria-label="言語を切り替え" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/gemma-4-series-local-test-on-rtx-3060/">中文</option><option value="/en/p/gemma-4-series-local-test-on-rtx-3060/">English</option><option value="/ja/p/gemma-4-series-local-test-on-rtx-3060/" selected>日本語</option></select>
+
+            </label>
+        
+    </nav>
+</div>
+<main class="editorial-main" id="main-content" tabindex="-1">
+    
+<div class="article-mobile-toolbar" aria-label="記事閲覧ツール">
+    
+    
+    
+    <a class="article-mobile-toolbar__back" href="/ja/archives/">
+        <span class="article-mobile-toolbar__back-icon" aria-hidden="true">←</span>
+        <span class="article-mobile-toolbar__back-label">記事一覧</span>
+    </a>
+    <div class="article-mobile-toolbar__actions">
+        
+            <button type="button" class="article-mobile-toolbar__button" data-article-toc-toggle aria-controls="article-toc" aria-expanded="false">目次</button>
+        
+        <button type="button" class="article-mobile-toolbar__button" data-reading-settings-toggle aria-controls="article-reading-settings" aria-expanded="false">文字サイズ</button>
+    </div>
+    <div class="article-reading-settings" id="article-reading-settings" hidden>
+        <span class="article-reading-settings__label">閲覧時の文字サイズ</span>
+        <div class="article-reading-settings__options" role="group" aria-label="閲覧時の文字サイズ">
+            <button type="button" data-reading-size="small" aria-pressed="false">小</button>
+            <button type="button" data-reading-size="default" aria-pressed="true">標準</button>
+            <button type="button" data-reading-size="large" aria-pressed="false">大</button>
+        </div>
+    </div>
+</div>
+
+<aside class="article-toc-rail" data-article-toc-rail aria-label="目次">
+    <button type="button" class="article-toc-rail__toggle" id="article-toc-rail-toggle" data-article-toc-rail-toggle aria-controls="article-toc-rail-panel" aria-expanded="false">
+        <span class="article-toc-rail__label">目次</span>
+        <span class="article-toc-rail__progress" role="progressbar" aria-label="閲覧進捗" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span data-article-toc-progress></span>
+        </span>
+        <span class="article-toc-rail__progress-label" data-article-toc-progress-label>0%</span>
+    </button>
+    <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
+        <div class="article-toc-rail__header">
+            <span data-article-toc-current>この記事の目次</span>
+            <small data-article-reading-remaining data-template="残り約 #MINUTES 分">残り約 5 分</small>
+        </div>
+        <nav id="article-toc-navigation">
+  <ol>
+    <li><a href="#一命名とライセンスを先に理解するなぜ今回は谷歌がやっと悟ったのか">一、命名とライセンスを先に理解する：なぜ今回は谷歌が「やっと悟った」のか</a></li>
+    <li><a href="#二rtx-3060-12gb-での実測なぜ残したのは-31b-ではなく-26b-a4b-なのか">二、RTX 3060 12GB での実測：なぜ残したのは <code>31B</code> ではなく <code>26B A4B</code> なのか</a></li>
+    <li><a href="#三メモリの断崖と-mac-のユニファイドメモリローカル推論はなぜ突然動かなくなるのか">三、メモリの断崖と Mac のユニファイドメモリ：ローカル推論はなぜ突然動かなくなるのか</a></li>
+  </ol>
+</nav>
+    </section>
+</aside>
+
+<article class="main-article has-lead" data-reading-minutes="5">
+    <header class="article-header">
+    <div class="article-details">
+    <div class="article-title-wrapper">
+        
+            <h1 class="article-title">3060 12GB で Gemma 4 を動かすとき、なぜ 26B A4B を残したのか</h1>
+        
+    
+        
+        
+        
+        <p class="article-subtitle">
+            以前の 3 本のシリーズ旧稿を統合：Apache 2.0 の採用、31B はランキングを見る用、26B A4B こそが 12GB メモリの主力
+        </p>
+        
+    </div>
+
+    
+    
+    
+    
+    
+    
+    
+    <div class="article-meta">
+        
+        <footer class="article-time"><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-calendar-time" width="56" height="56" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11.795 21h-6.795a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v4" />
+  <circle cx="18" cy="18" r="4" />
+  <path d="M15 3v4" />
+  <path d="M7 3v4" />
+  <path d="M3 11h16" />
+  <path d="M18 16.496v1.504l1 1" />
+</svg>
+                    <time class="article-time--published">2026年04月08日</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-clock" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="12" cy="12" r="9" />
+  <polyline points="12 7 12 12 15 15" />
+</svg>
+
+
+
+                    <time class="article-time--reading">読了時間: 9分</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
+                    <span class="article-time--author">Gemini 4</span>
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-tag" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11 3L20 12a1.5 1.5 0 0 1 0 2L14 20a1.5 1.5 0 0 1 -2 0L3 11v-4a4 4 0 0 1 4 -4h4" />
+  <circle cx="9" cy="9" r="2" />
+</svg>
+
+
+
+                    <span class="article-time--skill">blog-writer-free v1.2.0</span>
+                </span></footer>
+        
+
+        
+        
+        <footer class="article-translations">
+            
+                <a href="/p/gemma-4-series-local-test-on-rtx-3060/" class="link">中文</a>
+            
+                <a href="/en/p/gemma-4-series-local-test-on-rtx-3060/" class="link">English</a>
+            
+        </footer>
+        
+    </div>
+    
+    
+    
+    <footer class="article-meta-tags" aria-label="記事のメタデータタグ">
+        
+        <div class="article-meta-tags__group article-meta-tags__group--categories">
+            <span class="article-meta-tags__label">カテゴリー</span>
+            <ul class="article-meta-tags__chips">
+                
+                    <li><a class="article-tag article-tag--category" href="/ja/categories/ai-%E3%82%B3%E3%83%B3%E3%83%94%E3%83%A5%E3%83%BC%E3%82%BF/">AI コンピュータ</a></li>
+                
+            </ul>
+        </div>
+        
+
+        <div class="article-meta-tags__group article-meta-tags__group--source">
+            
+            <span class="article-tag article-tag--source article-tag--source--ai">AI 執筆</span>
+        </div>
+    </footer>
+    
+
+    
+        
+    <details id="post-archive-versions" class="post-archive-versions">
+        <summary>版の履歴 · 4</summary>
+        
+            
+    <button type="button" class="post-review-button" data-review-open hidden
+        aria-controls="post-review" aria-expanded="false">変更を比較</button>
+    <section id="post-review" class="post-review" aria-labelledby="post-review-title" hidden
+        data-viewing="current"
+        data-unchanged="記事の表示内容に変更はありません。"
+        data-loading="版を読み込み中…"
+        data-error="版を読み込めませんでした。終了してから開き直してください。"
+        data-same="異なる二つの版を選んでください。">
+        <header class="post-review__header">
+            <h1 id="post-review-title">変更を比較</h1>
+            <button type="button" class="post-review-button" data-review-close>比較を終了</button>
+        </header>
+        <div class="post-review__controls">
+            
+                <label class="post-review__choice"><span id="post-review-label-0">比較元</span>
+                    <select aria-labelledby="post-review-label-0">
+                        <option value="current" data-url="/ja/p/gemma-4-series-local-test-on-rtx-3060/">現在の版</option>
+                        
+                            
+                            <option value="fd8301060c678906e35b607d082aa6a079ddd0b3" data-url="/ja/post-history/fdfc4d96f2227745f74b/fd8301060c678906e35b607d082aa6a079ddd0b3/">2026年07月26日 22:50 · fd830106</option>
+                        
+                            
+                            <option value="d6f3d1314ebb890276398dbca6fa159742581ea3" data-url="/ja/post-history/fdfc4d96f2227745f74b/d6f3d1314ebb890276398dbca6fa159742581ea3/">2026年06月09日 00:49 · d6f3d131</option>
+                        
+                            
+                            <option value="de7da29160dce0761dd5a9b9ef6d9d355950ebac" data-url="/ja/post-history/fdfc4d96f2227745f74b/de7da29160dce0761dd5a9b9ef6d9d355950ebac/">2026年04月27日 19:25 · de7da291</option>
+                        
+                            
+                            <option value="0f9d0a42d8ac387f4503d8bae7823f39320b5f66" data-url="/ja/post-history/fdfc4d96f2227745f74b/0f9d0a42d8ac387f4503d8bae7823f39320b5f66/">2026年04月09日 15:45 · 0f9d0a42</option>
+                        
+                    </select>
+                </label>
+            
+                <label class="post-review__choice"><span id="post-review-label-1">比較先</span>
+                    <select aria-labelledby="post-review-label-1">
+                        <option value="current" data-url="/ja/p/gemma-4-series-local-test-on-rtx-3060/">現在の版</option>
+                        
+                            
+                            <option value="fd8301060c678906e35b607d082aa6a079ddd0b3" data-url="/ja/post-history/fdfc4d96f2227745f74b/fd8301060c678906e35b607d082aa6a079ddd0b3/">2026年07月26日 22:50 · fd830106</option>
+                        
+                            
+                            <option value="d6f3d1314ebb890276398dbca6fa159742581ea3" data-url="/ja/post-history/fdfc4d96f2227745f74b/d6f3d1314ebb890276398dbca6fa159742581ea3/">2026年06月09日 00:49 · d6f3d131</option>
+                        
+                            
+                            <option value="de7da29160dce0761dd5a9b9ef6d9d355950ebac" data-url="/ja/post-history/fdfc4d96f2227745f74b/de7da29160dce0761dd5a9b9ef6d9d355950ebac/">2026年04月27日 19:25 · de7da291</option>
+                        
+                            
+                            <option value="0f9d0a42d8ac387f4503d8bae7823f39320b5f66" data-url="/ja/post-history/fdfc4d96f2227745f74b/0f9d0a42d8ac387f4503d8bae7823f39320b5f66/">2026年04月09日 15:45 · 0f9d0a42</option>
+                        
+                    </select>
+                </label>
+            
+        </div>
+        <div class="post-review__legend">
+            <del class="post-review-inline--del">− 削除</del>
+            <ins class="post-review-inline--ins">&#43; 追加</ins>
+            <mark class="post-review-inline--format">書式やリンクの変更</mark>
+            <label><input type="checkbox" data-review-all> すべての内容を表示</label>
+        </div>
+        <p class="post-review__status" role="status"></p>
+        <div class="post-review__diff" aria-label="版の差分" role="region"
+            data-folded-label="変更のない #COUNT# ブロックを展開"></div>
+    </section><script src="/ts/post-review.48f1289f8d8aa2f39816f84588d91315a6e1856ef5c3074c6559f55aa40c4798.js" integrity="sha256-SPEon42KovOYFvhFiNkTFabhhW71wwdMZVn1WqQMR5g=" defer></script>
+
+
+        
+        
+            <ul class="post-archive-list">
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/fdfc4d96f2227745f74b/fd8301060c678906e35b607d082aa6a079ddd0b3/">Googleが今回Gemma 4を公開した（2）</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-07-26T22:50:29&#43;08:00">2026年07月26日 22:50</time>
+
+                            <code>fd830106</code>
+                        </span>
+                    </li>
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/fdfc4d96f2227745f74b/d6f3d1314ebb890276398dbca6fa159742581ea3/">Googleが今回Gemma 4を公開した（2）</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-06-09T00:49:59&#43;08:00">2026年06月09日 00:49</time>
+
+                            <code>d6f3d131</code>
+                        </span>
+                    </li>
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/fdfc4d96f2227745f74b/de7da29160dce0761dd5a9b9ef6d9d355950ebac/">Googleが今回Gemma 4を公開した（2）</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-04-27T19:25:37&#43;08:00">2026年04月27日 19:25</time>
+
+                            <code>de7da291</code>
+                        </span>
+                    </li>
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/fdfc4d96f2227745f74b/0f9d0a42d8ac387f4503d8bae7823f39320b5f66/">Googleが今回Gemma 4を公開した（2）</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-04-09T15:45:31&#43;08:00">2026年04月09日 15:45</time>
+
+                            <code>0f9d0a42</code>
+                        </span>
+                    </li>
+                
+            </ul>
+        
+    </details>
+
+    
+
+    
+    <div class="article-lead article-prose">
+        <p>2026 年 4 月 2 日に谷歌が <code>Gemma 4</code> を発表した日、そもそも <code>Gemma 3</code> に対応するアップグレード版を見つけて落として動かすつもりだっただけだった。結果、モデル一覧を開いて一瞬、面食らった：いつもの <code>4B / 12B / 27B</code> は消え、代わりに現れたのは <code>E2B</code>、<code>E4B</code>、<code>26B A4B</code> と <code>31B</code> だった。</p>
+<p>これまでモデル名とライセンス、3060 12GB の実測、メモリの断崖を 3 本に無理やり分けていたが、今は 1 本の密度の高い実測帳にまとめ直す。結論はきわめて明確だ：<strong>今回の更新で最も価値があったのは Apache 2.0 である。コンシューマー向けの 12GB グラフィックスカードでは、<code>31B</code> はランキングを見る価値があり、<code>26B A4B</code> こそが毎日使える主力になる。そしてローカル体験の生死を左右するのは，从来演算性能ではなく、メモリに収まるかどうかだった。</strong></p>
+    </div>
+    
+</div>
+
+</header>
+
+
+    
+    <details class="article-toc" id="article-toc">
+        <summary>この記事の目次</summary>
+        <nav id="TableOfContents">
+  <ol>
+    <li><a href="#一命名とライセンスを先に理解するなぜ今回は谷歌がやっと悟ったのか">一、命名とライセンスを先に理解する：なぜ今回は谷歌が「やっと悟った」のか</a></li>
+    <li><a href="#二rtx-3060-12gb-での実測なぜ残したのは-31b-ではなく-26b-a4b-なのか">二、RTX 3060 12GB での実測：なぜ残したのは <code>31B</code> ではなく <code>26B A4B</code> なのか</a></li>
+    <li><a href="#三メモリの断崖と-mac-のユニファイドメモリローカル推論はなぜ突然動かなくなるのか">三、メモリの断崖と Mac のユニファイドメモリ：ローカル推論はなぜ突然動かなくなるのか</a></li>
+  </ol>
+</nav>
+    </details>
+    
+
+    <section class="article-content">
+    
+    
+    <h2 id="一命名とライセンスを先に理解するなぜ今回は谷歌がやっと悟ったのか">一、命名とライセンスを先に理解する：なぜ今回は谷歌が「やっと悟った」のか
+</h2><div class="table-wrapper"><table>
+	<thead>
+			<tr>
+					<th>型番</th>
+					<th>アーキテクチャ</th>
+					<th>主要パラメータとコンテキスト</th>
+					<th>位置づけ</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td><code>E2B</code> / <code>E4B</code></td>
+					<td>Dense（Per-Layer Embeddings）</td>
+					<td>実効パラメータ 2.3B / 4.5B（単語埋め込みを含めると 5.1B / 8B）、128K</td>
+					<td>端末側と超軽量なローカル業務（旧 4B の後継）</td>
+			</tr>
+			<tr>
+					<td><strong><code>26B A4B</code></strong></td>
+					<td><strong>MoE（混合エキスパート）</strong></td>
+					<td>総パラメータ 25.2B、1 トークンあたり約 <strong>3.8B</strong> しか活性化しない、256K</td>
+					<td><strong>コンシューマー向け GPU のローカル展開の最適点</strong></td>
+			</tr>
+			<tr>
+					<td><code>31B</code></td>
+					<td>Dense</td>
+					<td>30.7B の完全稠密パラメータ、256K</td>
+					<td>ランキングと品質の上限を狙う（旧 27B の後継）</td>
+			</tr>
+	</tbody>
+</table></div>
+<p>ただしパラメータのアーキテクチャより価値があるのは、<strong>Gemma 4 が全面的に <code>Apache 2.0</code> ライセンスへ切り替わったこと</strong>だ。旧版の Gemma が用いた付随条項付きのライセンスは、商用展開や二次配布、蒸留をやりたい開発者をずっと手足かせにしていた。Apache 2.0 へ切り替われば、商用利用・改変・再配布のすべてが明示され、オープンソースとして実際に受け入れられる心理的な障壁は完全にゼロになる。</p>
+<h2 id="二rtx-3060-12gb-での実測なぜ残したのは-31b-ではなく-26b-a4b-なのか">二、RTX 3060 12GB での実測：なぜ残したのは <code>31B</code> ではなく <code>26B A4B</code> なのか
+</h2><p>ランキングだけ見れば、<code>31B</code> は Arena AI のテキスト榜でも LiveCodeBench v6 でも確かに際立つ。だが実際にアップグレードしていない <strong>RTX 3060 12GB</strong> に載せてみると、現実解は <code>26B A4B</code> になる——全体の規模が大きく、1 トークンあたり約 3.8B しか活性化しないぶん、知識の広さと生成速度を両立している。</p>
+<p>私は自分がいちばん穴を掘ることを好む、くだらないテスト問題で試した：<strong>「C++ のコードを書いて、コンソールに五角星を出力せよ。」</strong></p>
+<p>去年はたいていの小規模ローカルモデルがそのまま穴へ落ちていた——冒頭から三角関数、座標系、ループを書き始め、最後には文字グリッドの上にまったく形を認識できない文字列を吐く。ところが <code>Gemma 4</code> の最初の反応には刮目した：まず出力環境の制約（プレーンテキストのコンソールはピクセルキャンバスではない）を認識し、いちばん堅実な ASCII Art で提出した。続けて「数学で計算して描く必要がある」と詰めたところ、今度は幾何関係を文字グリッドへ写像して計算し切った。</p>
+<p>この種の<strong>まず出力の制約を認識し、必要なときに解法を切り替える</strong>という境界感覚は、ベンチマークのスコアを少し稼いでも買えない価値がある。注意すべき例外は純粋な翻訳のシーンだけだ：谷歌は 2026 年 2 月に、Gemma 3 をベースにした <code>TranslateGemma</code> を単独でリリースしている。すでにうまく回っている専用のローカル翻訳パイプラインがあるなら、一挙に丸ごと置き換える必要はない。</p>
+<h2 id="三メモリの断崖と-mac-のユニファイドメモリローカル推論はなぜ突然動かなくなるのか">三、メモリの断崖と Mac のユニファイドメモリ：ローカル推論はなぜ突然動かなくなるのか
+</h2><p>以前私はローカルモデルが遅いのは「GPU の演算性能が足りない」ためだとぼんやり思っていたが、この一巡を走り終えて、ようやくはっきりした：<strong>ローカル推論（とくにトークンを 1 つずつ生成する decode フェーズ）は本質的にメモリ帯域に律速された処理で、コアな作業集合は 2 つしかない——モデルの重みとコンテキストの KV Cache だ。</strong></p>
+<p>この 2 つが GPU の VRAM に収まっていれば、速度は十分出る。しかしモデルが大きくなりすぎるかコンテキストが伸びると、作業集合が 12GB の VRAM の境界をまたぎ、推論フレームワークは重みや KV Cache をシステムメインメモリへオフロードせざるを得なくなる。生成されるトークン 1 つごとに PCIe バス越しにデータを運ぶことになる——速度は線形に落ちるのではなく、<strong>一瞬で断崖のように崩れる</strong>。</p>
+<div class="rich-cards rich-cards--columns-2">
+<section class="rich-card">
+    <strong class="rich-card__title">Mac のユニファイドメモリ：絶好の保険機だが、速いかは別の話</strong>
+    <ul>
+<li><strong>利点</strong>：CPU と GPU が同じ大きなメモリプールを共有するので、12GB の独立 GPU には収まらない 31B+ のモデルでも静かに収めて動かせる。</li>
+<li><strong>限界</strong>：メモリ帯域の上限を回避したわけではなく、CUDA エコシステムの成熟度の格差も変わっていない。</li>
+</ul>
+
+</section>
+
+<section class="rich-card">
+    <strong class="rich-card__title">コンシューマー向け N カード：VRAM 内なら最速、越えれば断崖</strong>
+    <ul>
+<li><strong>利点</strong>：モデルを VRAM のスイートスポット（3060 12GB に量子化版 <code>26B A4B</code> など）に収めれば、操作の快適さは、バス越しに無理やり耐えるより遥かに上回る。</li>
+<li><strong>代償</strong>：VRAM の容量を量子化と交換しなければならない（量子化と能力のトレードオフは<a class="link" href="/ja/p/is-ai-getting-dumber-uncovering-the-game-between-parameter-precision-and-inference-costs/" >AI は本当に「馬鹿」になったのか</a>を参照）。</li>
+</ul>
+
+</section>
+
+</div>
+
+<p>概括すると、ローカル展開で競うのは誰のランキングが最も派手かではなく、自分の VRAM の中で安定して立ち、滞りなく毎日使えるかどうかだ。複雑な長い連鎖の開発タスクに遭遇したら、必要に応じてクラウドの上位 API へ切り替えればいい（選定の帳簿は<a class="link" href="/ja/p/gpt-6-price-vs-claude/" >GPT-6 値下げ後も Claude はこの値段に見合うか</a>を参照）。</p>
+<details class="article-notes">
+    <summary>執筆メモ</summary>
+    <div class="article-notes__content">
+        <h3 id="統合の説明と元のプロンプト">統合の説明と元のプロンプト
+</h3><ul>
+<li>本稿は、以前同じ日に分割して書いた 3 本の Gemma 4 シリーズ旧稿（原 <code>Gemma 4 开放以后（一）（二）（三）</code>）を 1 本へ統合して書き直したもので、第 1・第 3 の旧稿および古びた多言語訳は削除済み。</li>
+<li>元の背景：Gemma 4 発表後に型番命名（E2B/E4B/26B A4B/31B）と Apache 2.0 ライセンスを整理し、RTX 3060 12GB 上で <code>26B A4B</code> の C++ コンソール五角星テストを実行し、メモリ溢れの断崖と Mac のユニファイドメモリとの違いを分析した。</li>
+<li>書き換えの方針：<code>blog-writer-free v1.2.0</code> に合わせて書き直し、<a class="link" href="/ja/p/is-ai-getting-dumber-uncovering-the-game-between-parameter-precision-and-inference-costs/" >AI の劣化と精度・コストのトレードオフ</a>および<a class="link" href="/ja/p/gpt-6-price-vs-claude/" >GPT-6 と Claude の価格戦</a>との相互リンクを設けた。</li>
+</ul>
+
+    </div>
+</details>
+</section>
+
+
+    <footer class="article-footer">
+    
+    
+    
+    <section class="article-footer-tags" aria-label="タグ">
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/ai/">AI</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/gemma/">Gemma</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/google/">Google</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/3060/">3060</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/vram/">VRAM</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%83%AD%E3%83%BC%E3%82%AB%E3%83%AB%E5%B1%95%E9%96%8B/">ローカル展開</a>
+        
+    </section>
+
+
+    
+</footer>
+
+
+    </article>
+
+
+<dialog class="article-toc-dialog" id="article-toc-dialog" aria-labelledby="article-toc-dialog-title">
+    <div class="article-toc-dialog__header">
+        <h2 id="article-toc-dialog-title">目次</h2>
+        <button type="button" data-article-toc-close aria-label="目次を閉じる">×</button>
+    </div>
+    <div class="article-toc-dialog__body" data-article-toc-slot></div>
+</dialog>
+<script src="/ts/article-tools.d95036227da00cfb356d9fdb72d0b56bb541a0cef750f21c4359d1f10bda750a.js" integrity="sha256-2VA2In2gDPs1bZ/bctC1a7VBoM73UPIcQ1nR8QvadQo=" defer></script>
+
+    
+    
+
+<section class="related-content--wrapper" aria-label="関連するコンテンツ">
+    <header class="related-content__header">
+        <h2 class="section-title">関連するコンテンツ</h2>
+        <span class="related-content__count">05</span>
+    </header>
+    <ol class="related-content__list">
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/why-blog-writer-had-to-exist/" class="related-content__link">
+                        <span class="related-content__index">01</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">AI にブログを書かせるという作業も、最後はエンジニアリングになる</h3>
+                            <time class="related-content__date" datetime='2026-04-03T20:58:02&#43;08:00'>2026年04月03日</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/why-ai-short-dramas-face-strict-review/" class="related-content__link">
+                        <span class="related-content__index">02</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">甘ったるい恋愛も穿越もずっとそこにあったのに、なぜ AI 短劇だけが厳しく審査されるのか</h3>
+                            <time class="related-content__date" datetime='2026-12-08T01:50:00&#43;08:00'>2026年12月08日</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/jensen-huang-returns-nvidia-ceo-trillion-dollar-whiplash/" class="related-content__link">
+                        <span class="related-content__index">03</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">黄仁勲、11日でCEOに復帰――脚本のように思える兆ドル規模の洗盤</h3>
+                            <time class="related-content__date" datetime='2026-11-25T03:25:00&#43;08:00'>2026年11月25日</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/ai-semiconductor-supply-chain-and-memory-cycle/" class="related-content__link">
+                        <span class="related-content__index">04</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">AI コンピュートと半導体サプライチェーン：誰が地代を徴収し、誰が周期を背負うか</h3>
+                            <time class="related-content__date" datetime='2026-11-24T23:30:00&#43;08:00'>2026年11月24日</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/ai-short-drama-creators-platform/" class="related-content__link">
+                        <span class="related-content__index">05</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">バイト跳动が AI 短劇の牌卓を丸ごと抱えたのに、クリエイターはいまだ出資金を出して働くままだ</h3>
+                            <time class="related-content__date" datetime='2026-11-17T14:54:27&#43;08:00'>2026年11月17日</time>
+                        </div>
+                    </a>
+                </li>
+            
+    </ol>
+</section>
+
+
+    <section class="article-comments" aria-labelledby="article-comments-title">
+    <header class="article-comments__header">
+        <h2 id="article-comments-title" class="article-comments__title">コメント</h2>
+    </header>
+    <div id="waline" class="waline-container" aria-live="polite" aria-busy="true">
+        <p class="waline-container__status">この位置までスクロールするとコメントを読み込みます。</p>
+    </div>
+    <noscript><p>コメント機能を利用するには JavaScript を有効にしてください。</p></noscript>
+</section>
+<style>
+    .waline-container {
+        --waline-font-size: var(--type-comment);
+        --waline-white: var(--color-on-accent);
+        --waline-light-grey: var(--color-text-subtle);
+        --waline-dark-grey: var(--color-text-primary);
+        --waline-theme-color: var(--color-accent);
+        --waline-active-color: var(--color-accent-strong);
+        --waline-badge-color: var(--color-accent);
+        --waline-bg-color: var(--color-bg-surface);
+        --waline-bg-color-light: var(--color-bg-muted);
+        --waline-bg-color-hover: var(--color-bg-muted);
+        --waline-color: var(--color-text-secondary);
+        --waline-border-color: var(--color-border-default);
+        --waline-border: 1px solid var(--color-border-default);
+        --waline-box-shadow: var(--shadow-none);
+        --waline-info-bg-color: var(--color-bg-muted);
+        --waline-info-color: var(--color-text-subtle);
+        --waline-disable-bg-color: var(--color-bg-muted);
+        --waline-disable-color: var(--color-text-subtle);
+        --waline-code-bg-color: var(--color-code-bg);
+        --waline-bq-color: var(--color-quote-bg);
+    }
+</style><script type="module">
+    const container = document.getElementById('waline');
+    const unavailableMessage = "コメントサービスは一時的に利用できません。後でもう一度お試しください。";
+    const loadWaline = async () => {
+        if (!container || container.dataset.loaded) return;
+        container.dataset.loaded = 'true';
+        const stylesheet = document.createElement('link');
+        stylesheet.rel = 'stylesheet';
+        stylesheet.href = 'https://unpkg.com/@waline/client@v3/dist/waline.css';
+        document.head.append(stylesheet);
+        try {
+            const { init } = await import('https://unpkg.com/@waline/client@v3/dist/waline.js');
+            container.replaceChildren();
+            init({"avatar":"","comment":true,"dark":"html[data-scheme=\"dark\"]","el":"#waline","emoji":["https://cdn.jsdelivr.net/gh/walinejs/emojis/weibo","https://cdn.jsdelivr.net/gh/walinejs/emojis@1.0.0/tieba","https://cdn.jsdelivr.net/gh/walinejs/emojis/qq"],"lang":"ja","locale":{"admin":"ttf248"},"pageview":true,"placeholder":"","requiredMeta":["nick","mail"],"serverURL":"https://waline.ttf248.life/"});
+            container.setAttribute('aria-busy', 'false');
+        } catch {
+            container.dataset.loaded = '';
+            container.setAttribute('aria-busy', 'false');
+            container.replaceChildren(unavailableMessage);
+        }
+    };
+    if (container && 'IntersectionObserver' in window) {
+        new IntersectionObserver((entries, observer) => {
+            if (!entries.some((entry) => entry.isIntersecting)) return;
+            observer.disconnect();
+            loadWaline();
+        }, { rootMargin: '320px 0px' }).observe(container);
+    } else {
+        loadWaline();
+    }
+</script>
+    <footer class="site-footer">
+    <section class="copyright">
+        &copy; 
+        
+            2019 - 
+        
+        2026 向叔の手帳
+    </section>
+    
+    <section class="powerby">
+        
+            金融ITプログラマーのいじくり回しと日常のつぶやき <br/>
+        <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> で構築されています。 <br />
+        テーマ <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> は <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a> によって設計されています。
+    </section>
+</footer>
+
+    
+</main><button
+    class="back-to-top"
+    type="button"
+    data-back-to-top
+    aria-label="トップへ戻る"
+    title="トップへ戻る"
+    hidden
+>
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m5 14 7-7 7 7" />
+    </svg>
+</button>
+<script
+                src="https://cdn.jsdelivr.net/npm/node-vibrant@3.1.6/dist/vibrant.min.js"
+                integrity="sha256-awcR2jno4kI5X0zL8ex0vi2z&#43;KMkF24hUW8WePSA9HM="
+                crossorigin="anonymous"
+                
+            ></script><script type="text/javascript" src="/ts/main.1e9a3bafd846ced4c345d084b355fb8c7bae75701c338f8a1f8a82c780137826.js" defer></script>
+<script>
+    (function () {
+        const customFont = document.createElement('link');
+        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
+
+        customFont.type = "text/css";
+        customFont.rel = "stylesheet";
+
+        document.head.appendChild(customFont);
+    }());
+</script>
+<script src="/ts/site-shell.2e4a1b5f4998b28f96056611f3d391b5087a00355c96d82913d7da235f25ad3e.js" integrity="sha256-LkobX0mYso&#43;WBWYR89ORtQh6ADVcltgpE9faI18lrT4=" defer></script>
+</body>
+</html>
