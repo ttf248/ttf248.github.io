@@ -6,110 +6,98 @@
         <description>Recent content in Mysql on 向叔の手帳</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>ja</language>
-        <lastBuildDate>Tue, 08 Dec 2026 14:03:05 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/mysql/index.xml" rel="self" type="application/rss+xml" /><item>
-        <title>MySQL のギャップロックを理解する：原理から金融レベルの選定まで</title>
+        <lastBuildDate>Wed, 09 Dec 2026 20:28:12 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/mysql/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>データ同期のデッドロックで MySQL のギャップロックが腹に落ちた</title>
         <link>https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/</link>
         <pubDate>Tue, 18 Nov 2025 22:29:25 +0800</pubDate>
         
         <guid>https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/</guid>
-        <description>&lt;p&gt;システムサービス間のデータ同期において、最近の変更により特定のインターフェースのデータ量が増加し、頻繁に死鎖が発生しました。同僚による調査の結果、間隙ロックが原因であることが判明しました。MySQL の利用は少ないため、記録として残します。&lt;/p&gt;
-&lt;blockquote&gt;
-&lt;p&gt;MySQL の間隙ロック、背景、原理、間隙ロックを閉じる方法、閉じた際の注意点；あなたは経験豊富なデータベース DBA として、私の問題に対して拡張的な分析と補足情報を提供してください。幻読とは何ですか？ 主流の大手企業は RC モードか RR モードを選択しますか？ 私は金融業界の券商システムを担当しており、あなたはそのようなシステムに最適なソリューションを提案してください。上記の質問を整理し、ドキュメントを作成してください。&lt;/p&gt;
-&lt;/blockquote&gt;
-&lt;p&gt;MySQL において、特に高負荷環境下では、「ロック」を回避することはできません。ギャップロックは InnoDB エンジンにおける重要な特性ですが、同時にパフォーマンスボトルネックや死鎖の根源となることもあります。&lt;/p&gt;
-&lt;p&gt;この記事では、ギャップロックの核心、利点・欠点を迅速に整理し、あなた（特に金融業界）に対して明確なアーキテクチャ選定のアドバイスを提供します。&lt;/p&gt;
-&lt;h2 id=&#34;幻読とギャップロックとは何か&#34;&gt;幻読とギャップロックとは何か？
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;幻読 (Phantom Read):&lt;/strong&gt;
-トランザクション中に、例えば &lt;code&gt;ID &amp;gt; 100&lt;/code&gt; の範囲を最初に検索し、10件のデータを取得する。その後、別のトランザクションが &lt;code&gt;ID=101&lt;/code&gt; を挿入してコミットすると、2回目の検索で11件に増加してしまう。この「幻のような」追加されたデータが、その名も「幻読」と呼ばれる。&lt;/p&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;ギャップロック (Gap Lock):&lt;/strong&gt;
-MySQL は &lt;strong&gt;RR（可繰り返し読み）&lt;/strong&gt; 隔離レベル下において、「幻読」の問題を解決するために発明された。行自体をロックするのではなく、データの間の「隙間」をロックする。&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;作用:&lt;/strong&gt; 他のトランザクションがその「隙間」に &lt;code&gt;INSERT&lt;/code&gt; を実行できないように防止する。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;コスト:&lt;/strong&gt; ロック範囲が広がり、コンカレンシー能力が低下し、死鎖を引き起こす可能性がある。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id=&#34;間隙ロックを閉じる方法&#34;&gt;間隙ロックを「閉じる」方法
-&lt;/h2&gt;&lt;p&gt;最も直接的な方法は、&lt;strong&gt;データベースの分離レベルをRR (Repeatable Read) からRC (Read Committed) に降下させること&lt;/strong&gt;です。&lt;/p&gt;
-&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-sql&#34; data-lang=&#34;sql&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;-- 現在のセッションの分離レベルをRCに設定
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;SET&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;SESSION&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;transaction_isolation&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;o&#34;&gt;=&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;s1&#34;&gt;&amp;#39;READ-COMMITTED&amp;#39;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;&lt;span class=&#34;w&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;w&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;-- 永続的に変更（my.cnf を修正し、mysqld を再起動する必要があります）
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;-- [mysqld]
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;-- transaction-isolation = READ-COMMITTED
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;-关闭の影響即-rc-レベルの特性&#34;&gt;⚠️ 关闭の影響（即 RC レベルの特性）
-&lt;/h3&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;パフォーマンス向上:&lt;/strong&gt; ギャップロックがなくなるため、ロック粒度が細かくなり、同時スループットが大幅に向上します。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;死鎖減少:&lt;/strong&gt; ほとんどのギャップロックによる死鎖は解消されます。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;幻読/不整合な読みが発生する:&lt;/strong&gt; これは RC レベルの「特性」であり、トランザクション内で二回クエリを実行しても結果が一致しない可能性があります。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;【必須要件】ROW形式のBinlogとの併用が必要:&lt;/strong&gt;
-RC レベルを使用する場合、&lt;strong&gt;必ず&lt;/strong&gt; &lt;code&gt;binlog_format&lt;/code&gt; を &lt;code&gt;ROW&lt;/code&gt; に設定する必要があります。そうしないと、ギャップロックの保護がないため、主従レプリケーション中に主従データが不整合になる可能性があります。&lt;/li&gt;
+        <description>&lt;p&gt;システムサービス間のデータ同期で最近一連の変更を入れたところ、対象のインターフェースにトラフィックが乗ると途端に死鎖を頻発するようになりました。同僚が InnoDB のログを引っ張り出して原因を調べたところ、元凶はよくある「行ロックの順序が食い違う」ことではなく、&lt;strong&gt;MySQL のギャップロック（Gap Lock）&lt;/strong&gt; でした。&lt;/p&gt;
+&lt;p&gt;ふだんの業務で MySQL のチューニングを直接書く場面は多くないので、この運用での調査をきっかけに、ギャップロックの底層原理、主流の大手企業がなぜ一斉に RC モードへ移ったのか、そして金融・証券システムではどう選定すべきかまで、一度に整理します。&lt;/p&gt;
+&lt;h2 id=&#34;ギャップロックはそもそも何をロックするのか&#34;&gt;ギャップロックはそもそも何をロックするのか
+&lt;/h2&gt;&lt;p&gt;InnoDB のデフォルトの分離レベル &lt;strong&gt;RR（Repeatable Read、リピータブルリード）&lt;/strong&gt; のもとでは、行ロックがロックするのはテーブルにすでに存在するレコードだけではありません。&lt;/p&gt;
+&lt;p&gt;あるテーブルの主キーかセカンダリインデックスにいま &lt;code&gt;id = 10&lt;/code&gt; と &lt;code&gt;id = 20&lt;/code&gt; の 2 行しかなく、その間の &lt;code&gt;(10, 20)&lt;/code&gt; という開区間は実際には空だとします。RR モードで範囲の現在読み（たとえば &lt;code&gt;WHERE id &amp;gt; 10 AND id &amp;lt; 20 FOR UPDATE&lt;/code&gt;）を実行した場合や、&lt;strong&gt;そもそも存在しないレコード&lt;/strong&gt;にロックをかける場合（たとえば &lt;code&gt;WHERE id = 15 FOR UPDATE&lt;/code&gt;）、InnoDB は &lt;code&gt;(10, 20)&lt;/code&gt; の空き区間をロックします。これが**ギャップロック（Gap Lock）**です。&lt;/p&gt;
+&lt;p&gt;行ロック（Record Lock）が手前のギャップロックと合体して、左開右閉の区間 &lt;code&gt;(10, 20]&lt;/code&gt; になったときが、一般に言う **Next-Key Lock（ネクストキーロック）**です。&lt;/p&gt;
+&lt;h2 id=&#34;なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか&#34;&gt;なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか
+&lt;/h2&gt;&lt;p&gt;ギャップロックでもっとも直感に反するルールは、&lt;strong&gt;ギャップロック同士は互いに互換である&lt;/strong&gt;という点です。2 つのトランザクションが同時に &lt;code&gt;(10, 20)&lt;/code&gt; のギャップロックを取得しても、互いにはブロックしません。ギャップロックの目的は「他人がこの隙間へ新しいレコードを挿すのを止める」ことであって、他人が同じ隙間を見張ることではないからです。&lt;/p&gt;
+&lt;p&gt;ところがデータ同期で最もよくある「レコードが存在するかを先に調べて、なければ挿入する」というロジックでは、この互換性がそのまま古典的な待ちの循環を生み出します。&lt;/p&gt;
+&lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;sequenceDiagram
+    participant T1 as トランザクション A
+    participant DB as InnoDB ギャップ (10,20)
+    participant T2 as トランザクション B
+
+    T1-&amp;gt;&amp;gt;DB: id=15 を FOR UPDATE で検索（存在しない）
+    Note right of DB: ギャップロック (10,20) を取得
+    T2-&amp;gt;&amp;gt;DB: id=15 を FOR UPDATE で検索（存在しない）
+    Note right of DB: 同じくギャップロック (10,20) を取得（互換）
+    T1-&amp;gt;&amp;gt;DB: id=15 を INSERT（挿入意向ロックを申請）
+    Note right of DB: T2 のギャップロックでブロック
+    T2-&amp;gt;&amp;gt;DB: id=15 を INSERT（挿入意向ロックを申請）
+    Note right of DB: T1 のギャップロックでブロックし、デッドロック発生
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;低並行のときは、2 つの同期タスクが同じミリ秒、同じ空き区間でぶつかることはまずありません。批量同期のトラフィックが伸びてさえすれば、デッドロックはまとめて発生します。&lt;/p&gt;
+&lt;h2 id=&#34;mysql-はなぜそこまで厄介なロックを設計したのか&#34;&gt;MySQL はなぜそこまで厄介なロックを設計したのか
+&lt;/h2&gt;&lt;p&gt;こんなにデッドロックを起こしやすいなら、InnoDB がなぜ RR モードでギャップロックを既定で有効にしているのか。理由は主に 2 つあります。&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;現在読みのファントム読み（Phantom Read）を防ぐ&lt;/strong&gt;：通常の &lt;code&gt;SELECT&lt;/code&gt;（スナップショット読み）は MVCC で履歴バージョンを読むので、挿入された新しい行の影響をうけません。しかし &lt;code&gt;SELECT ... FOR UPDATE&lt;/code&gt;、&lt;code&gt;UPDATE&lt;/code&gt;、&lt;code&gt;DELETE&lt;/code&gt; は現在読みで、直近のコミット済みデータを読み取る必要があります。隙間をロックしないと、同じトランザクション内の 2 回の範囲更新のあいだに、トランザクション B が条件を満たす新しい行を黙って挿入できてしまい、トランザクション A には唐突に現れる「ファントム行」が見えてしまいます。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Statement 形式の Binlog による当時の主従一致&lt;/strong&gt;：初期の MySQL の主従同期は、元の SQL をそのまま記録する Statement 形式が標準でした。主庫が範囲更新をする際に隙間をロックしていなければ、並行して挿入された新しい行が先にコミットされて Binlog に書き込まれ、従庫で再生するときにその行まで一緒に更新されてしまい、主従のデータがずれてしまうのです。&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;主要ベンダーの選択rc-または-rr&#34;&gt;主要ベンダーの選択：RC または RR？
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;回答：ほとんどの主要なインターネット企業は RC (Read Committed) + ROW Binlog モードを選択しています。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;ギャップロックをどう無効化するか主流の大手企業が-rc-を好む理由&#34;&gt;ギャップロックをどう無効化するか。主流の大手企業が RC を好む理由
+&lt;/h2&gt;&lt;p&gt;ギャップロックを無効化するもっとも徹底した方法は、トランザクション分離レベルを &lt;strong&gt;RR から RC（Read Committed、リードコミット）&lt;/strong&gt; へ下げ、&lt;code&gt;binlog_format = ROW&lt;/code&gt;（現代の MySQL の既定値）を組み合わせることです。&lt;/p&gt;
+&lt;p&gt;RC に切り替えると、次の 3 つの重要な変化が起こります。&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;理由：&lt;/strong&gt; インターネットビジネス（例：eコマース、ソーシャル）は、極めて高い同時性を追求します。RR のロックスロットによる頻繁なロック待ちや死鎖に耐えられません。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;トレードオフ：&lt;/strong&gt; データベースレベルでの「読み取り追跡可能」を放棄し、代わりに&lt;strong&gt;アプリケーション層&lt;/strong&gt;でオプティミスティックロック（バージョン番号、CAS など）などの方法を用いて、重要なビジネス（例：在庫、残高）の論理的一貫性を保証します。&lt;/li&gt;
+&lt;li&gt;InnoDB は通常のクエリと更新からギャップロックをなくします（外鍵チェックやユニークインデックスの競合検証など、ごくわずかな場面でのみ残ります）。並行書き込みでのデッドロックの確率は急激に落ちます。&lt;/li&gt;
+&lt;li&gt;走査のあいだ、&lt;code&gt;WHERE&lt;/code&gt; 条件に合わないレコードのロックは、トランザクション全体が終わらを待たずに、できるだけ早く解放されます。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;ROW&lt;/code&gt; 形式の Binlog は行ごとの実際の変更結果を記録するので、主従同期が順序を保つためにギャップロックに依存する必要がなくなります。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;金融業界証券会社における選択の指針&#34;&gt;金融業界（証券会社）における選択の指針
-&lt;/h2&gt;&lt;p&gt;データの一貫性要件が極めて高い証券会社システムの場合、&lt;strong&gt;シナリオ別対応&lt;/strong&gt;を推奨します：&lt;/p&gt;
-&lt;h3 id=&#34;方案一コア取引システム高同時多接続低遅延&#34;&gt;方案一：コア取引システム（高同時多接続、低遅延）
-&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;推奨：RC (Read Committed) + ROW Binlog + アプリケーション層のオプティミスティックロック&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;そのため、中国の绝大多数の高並行インターネット大手の通常業務データベースでは、既定の規範が &lt;strong&gt;RC + ROW Binlog&lt;/strong&gt; になっています。短いトランザクションの API は、同じトランザクションの中で全量スナップショットを 2 度読む必要などないものが多く、「リピータブルリード」を諦まって高並行と低デッドロックを得るのは、かなり割に合う取引だからです。&lt;/p&gt;
+&lt;h2 id=&#34;金融証券システムチェーンごとに分けて選ぶ全部まとめてにはしない&#34;&gt;金融・証券システム：チェーンごとに分けて選ぶ、全部まとめてにはしない
+&lt;/h2&gt;&lt;p&gt;ただし証券会社のような金融業界のシステムに戻ると、アーキテクチャの選定をインターネットの「全員 RC」のまま鵜呑みにすることはできません。業務チェーンが本当に必要とする一貫性の要求に合わせて、分解して選ぶべきです。&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;高並行の取引・資金・データ同期チェーン&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;推奨案&lt;/strong&gt;：&lt;strong&gt;RC + ROW Binlog&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;誤り防止手段&lt;/strong&gt;：正確な主キー／ユニークインデックス＋悲観的行ロックまたは楽観的ロック（CAS のバージョン番号）＋ユニークキーによる重複排除と冪等性の担保。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;理由&lt;/strong&gt;：資金控除と同期書き込みは、デッドロックと並行の過剰販売をもっとも恐れるものです。正確な行ロックと条件付き更新（たとえば &lt;code&gt;balance &amp;gt;= amount&lt;/code&gt;）のほうが、ギャップロックに頼るより安全で、スループットも上がります。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;日終清算・照合・リスク管理レポートのチェーン&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;推奨案&lt;/strong&gt;：&lt;strong&gt;RR（読み取り専用の従庫、または独立したスナップショット DB に分離する）&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;誤り防止手段&lt;/strong&gt;：一貫性のあるスナップショット読み。オンラインの取引書き込みチェーンとは物理的に分離する。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;理由&lt;/strong&gt;：清算と照合は、1 つのバッチの中で何度も集計した結果が一貫している必要があります。総勘定を計算した直後に明細を引いたときに、途中に挿入された新規の取引で数字が合わなくあってはならないからです。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;実運用の調査と改修のための実践的な防御策&#34;&gt;実運用の調査と改修のための実践的な防御策
+&lt;/h2&gt;&lt;p&gt;類似のデータ同期のデッドロックを扱っているなら、全社で RC へ切り替えるかを決める前に、すぐに着手できる 4 つのエンジニアリング上のアクションがあります。&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;シナリオ：&lt;/strong&gt; 注文撮合、注文、資金決済。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;理由：&lt;/strong&gt; 取引システムの同時アクセス負荷は、秒殺サイトに匹敵する。RR の間隙ロックが性能ボトルネックとなり、深刻なロック競合や死鎖を引き起こすことは、取引システムでは容認できない。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;対策：&lt;/strong&gt; RC を使用して高性能を確保し、アプリケーションコード（例: Java）で &lt;code&gt;UPDATE ... WHERE balance &amp;gt; ?&lt;/code&gt; または CAS バージョン番号メカニズムを使用して資金の安全性を保証し、オーバーサブスクリプションを防ぐ。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;空範囲のロックを排除する&lt;/strong&gt;：1 つの冪等な SQL 文で足りるなら（あるいは主キーでルーティングをシャードして、同じバッチの key を固定した消費者が順番に処理するようにする）、「先に空を調べてから挿入」を並行実行しない。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;データベース以外の処理をトランザクションの外へ出す&lt;/strong&gt;：RPC 呼び出し、シリアライズ、外部 API の検証はすべてトランザクションの外に置き、ロックを保持する時間を短くする。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;実行計画を確認する&lt;/strong&gt;：&lt;code&gt;EXPLAIN&lt;/code&gt; で同期 SQL が確実にインデックスをヒットしていることを確認し、インデックスが効かなくてロックが全テーブルのギャップロックへ拡大するのを防ぐ。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;負荷テストとリトライを加える&lt;/strong&gt;：高並行下のロック競合はコードレビューだけでは完全には見抜けないので、本番前に負荷テストツールでロック競合を再現させ（コネクションのモデルと負荷テストツールの選び方は&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/&#34; &gt;wrk と JMeter の選び方&lt;/a&gt;を参照）、同時に冪等な同期タスクには有限回数のデッドロック・バックオフのリトライを設定する。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;方案二清算対帳システムバッチ処理高整合性&#34;&gt;方案二：清算対帳システム（バッチ処理、高整合性）
-&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;推奨：RR (Repeatable Read)&lt;/strong&gt;&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;シナリオ:&lt;/strong&gt; 期末バッチ対帳、レポート生成、日終清算。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;理由:&lt;/strong&gt; バッチ処理タスクは、「絶対的な整合性」のあるデータスナップショット上で実行する必要があります。それは RR レベルが提供する能力を必要とし、統計プロセス全体を通して「幻読」が発生しないことを保証し、最終勘定帳が正確であることを確認します。&lt;/li&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;執筆メモ&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;元のメモ：システムサービス間のデータ同期インターフェースは、データ量が増えるたびにデッドロックが頻繁に発生し、調査の結果 MySQL InnoDB のギャップロックが原因だと判明しました。&lt;/li&gt;
+&lt;li&gt;元のプロンプト：
+&lt;blockquote&gt;
+&lt;p&gt;mysql ギャップロック、背景、原理、ギャップロックをどう無効化するか、無効化すると何が問題になるか。あなたは経験豊富なデータベース DBA として、私の問いに対して拡張的な分析と補完を提示してください。ファントム読みとは何ですか。主要な大手企業は RC モードと RR モードのどちらを選びますか。私は金融業界、証券会社のシステムを担当しており、どのようなソリューションを推奨しますか。上の問いを整理し、文書を作成してください。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;/li&gt;
+&lt;li&gt;書き換えの説明：今回は &lt;code&gt;blog-writer-free v1.2.0&lt;/code&gt; に従って書き換え、ギャップロックが「空を調べてから挿入」で引き起こすデッドロックの Mermaid シーケンス図を追加し、元原稿の散発的な問答形式を、障害現場から金融のチェーン別選定まで一貫したエンジニアリングノートへ整理しました。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;まとめ&#34;&gt;まとめ
-&lt;/h2&gt;&lt;table&gt;
-	&lt;thead&gt;
-			&lt;tr&gt;
-					&lt;th&gt;レベル&lt;/th&gt;
-					&lt;th&gt;メリット&lt;/th&gt;
-					&lt;th&gt;デメリット&lt;/th&gt;
-					&lt;th&gt;適用シナリオ&lt;/th&gt;
-			&lt;/tr&gt;
-	&lt;/thead&gt;
-	&lt;tbody&gt;
-			&lt;tr&gt;
-					&lt;td&gt;&lt;strong&gt;RR (デフォルト)&lt;/strong&gt;&lt;/td&gt;
-					&lt;td&gt;幻読を解決し、データの一貫性が高い&lt;/td&gt;
-					&lt;td&gt;并行性が低い、死鎖しやすい（ギャップロック）&lt;/td&gt;
-					&lt;td&gt;レポート、決済、データの一貫性要求が極高く、並行性が少ないシナリオ&lt;/td&gt;
-			&lt;/tr&gt;
-	&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h2 id=&#34;まとめ-1&#34;&gt;まとめ
-&lt;/h2&gt;&lt;table&gt;
-	&lt;thead&gt;
-			&lt;tr&gt;
-					&lt;th&gt;レベル&lt;/th&gt;
-					&lt;th&gt;メリット&lt;/th&gt;
-					&lt;th&gt;デメリット&lt;/th&gt;
-					&lt;th&gt;適用シナリオ&lt;/th&gt;
-			&lt;/tr&gt;
-	&lt;/thead&gt;
-	&lt;tbody&gt;
-			&lt;tr&gt;
-					&lt;td&gt;RC&lt;/td&gt;
-					&lt;td&gt;并行性が高く、死鎖が少ない&lt;/td&gt;
-					&lt;td&gt;ファントム読み、不整合な読みが得られる&lt;/td&gt;
-					&lt;td&gt;高い同時性を持つコアビジネス（例：ECサイト、金融取引）で、ROW Binlogと組み合わせて使用&lt;/td&gt;
-			&lt;/tr&gt;
-	&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h2 id=&#34;まとめ-2&#34;&gt;まとめ
-&lt;/h2&gt;&lt;p&gt;証券会社のコアシステムにおいて、&lt;strong&gt;RC + ROW Binlog&lt;/strong&gt; はパフォーマンスと整合性を両立させる主要なアーキテクチャソリューションですが、データ整合性の保証をアプリケーション層でより多く担うことを要求します。&lt;/p&gt;</description>
+    &lt;/div&gt;
+&lt;/details&gt;</description>
         </item>
         <item>
         <title>Linuxサーバー、MySQLパスワードのリセット</title>

@@ -1,18 +1,18 @@
 <!DOCTYPE html>
 <html lang="ja" dir="ltr" data-theme="editorial" data-code-copy="コードをコピー" data-code-copied="コピーしました" data-code-expand="すべて展開" data-code-collapse="コードを折りたたむ">
 <head><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="システムサービス間のデータ同期において、最近の変更により特定のインターフェースのデータ量が増加し、頻繁に死鎖が発生しました。同僚による調査の結果、間隙ロックが原因であることが判明しました。MySQL の利用は少ないため、記録として残します。\n">
-<title>MySQL のギャップロックを理解する：原理から金融レベルの選定まで</title>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="システムサービス間のデータ同期で最近一連の変更を入れたところ、対象のインターフェースにトラフィックが乗ると途端に死鎖を頻発するようになりました。同僚が InnoDB のログを引っ張り出して原因を調べたところ、元凶はよくある「行ロックの順序が食い違う」ことではなく、MySQL のギャップロック（Gap Lock） でした。\nふだんの業務で MySQL のチューニングを直接書く場面は多くないので、この運用での調査をきっかけに、ギャップロックの底層原理、主流の大手企業がなぜ一斉に RC モードへ移ったのか、そして金融・証券システムではどう選定すべきかまで、一度に整理します。\n">
+<title>データ同期のデッドロックで MySQL のギャップロックが腹に落ちた</title>
 
 <link rel='canonical' href='https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/'>
 
-<link rel="stylesheet" href="/scss/style.min.5e91a07bf0a1c1ffa0430ff74cceaaefe6ed9cc945713ca2f65c04c837446a5e.css"><meta property='og:title' content="MySQL のギャップロックを理解する：原理から金融レベルの選定まで">
-<meta property='og:description' content="システムサービス間のデータ同期において、最近の変更により特定のインターフェースのデータ量が増加し、頻繁に死鎖が発生しました。同僚による調査の結果、間隙ロックが原因であることが判明しました。MySQL の利用は少ないため、記録として残します。\n">
+<link rel="stylesheet" href="/scss/style.min.5e91a07bf0a1c1ffa0430ff74cceaaefe6ed9cc945713ca2f65c04c837446a5e.css"><meta property='og:title' content="データ同期のデッドロックで MySQL のギャップロックが腹に落ちた">
+<meta property='og:description' content="システムサービス間のデータ同期で最近一連の変更を入れたところ、対象のインターフェースにトラフィックが乗ると途端に死鎖を頻発するようになりました。同僚が InnoDB のログを引っ張り出して原因を調べたところ、元凶はよくある「行ロックの順序が食い違う」ことではなく、MySQL のギャップロック（Gap Lock） でした。\nふだんの業務で MySQL のチューニングを直接書く場面は多くないので、この運用での調査をきっかけに、ギャップロックの底層原理、主流の大手企業がなぜ一斉に RC モードへ移ったのか、そして金融・証券システムではどう選定すべきかまで、一度に整理します。\n">
 <meta property='og:url' content='https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/'>
 <meta property='og:site_name' content='向叔の手帳'>
-<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='mysql' /><meta property='article:tag' content='死鎖' /><meta property='article:published_time' content='2025-11-18T22:29:25&#43;08:00'/><meta property='article:modified_time' content='2026-12-08T14:03:05&#43;08:00'/>
-<meta name="twitter:title" content="MySQL のギャップロックを理解する：原理から金融レベルの選定まで">
-<meta name="twitter:description" content="システムサービス間のデータ同期において、最近の変更により特定のインターフェースのデータ量が増加し、頻繁に死鎖が発生しました。同僚による調査の結果、間隙ロックが原因であることが判明しました。MySQL の利用は少ないため、記録として残します。\n">
+<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='mysql' /><meta property='article:tag' content='データベース' /><meta property='article:tag' content='ロック' /><meta property='article:tag' content='アーキテクチャ設計' /><meta property='article:published_time' content='2025-11-18T22:29:25&#43;08:00'/><meta property='article:modified_time' content='2026-12-09T10:29:03&#43;08:00'/>
+<meta name="twitter:title" content="データ同期のデッドロックで MySQL のギャップロックが腹に落ちた">
+<meta name="twitter:description" content="システムサービス間のデータ同期で最近一連の変更を入れたところ、対象のインターフェースにトラフィックが乗ると途端に死鎖を頻発するようになりました。同僚が InnoDB のログを引っ張り出して原因を調べたところ、元凶はよくある「行ロックの順序が食い違う」ことではなく、MySQL のギャップロック（Gap Lock） でした。\nふだんの業務で MySQL のチューニングを直接書く場面は多くないので、この運用での調査をきっかけに、ギャップロックの底層原理、主流の大手企業がなぜ一斉に RC モードへ移ったのか、そして金融・証券システムではどう選定すべきかまで、一度に整理します。\n">
     <link rel="shortcut icon" href="/favicon-16x16.png" />
 
       <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
@@ -28,7 +28,7 @@
           gtag('js', new Date());
           gtag('config', 'G-73CVP7MPC8');
         }
-      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/","name":"MySQL のギャップロックを理解する：原理から金融レベルの選定まで","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-08T14:03:05+08:00","datePublished":"2025-11-18T22:29:25+08:00","headline":"MySQL のギャップロックを理解する：原理から金融レベルの選定まで","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/"}</script></head>
+      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/","name":"データ同期のデッドロックで MySQL のギャップロックが腹に落ちた","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-09T10:29:03+08:00","datePublished":"2025-11-18T22:29:25+08:00","headline":"データ同期のデッドロックで MySQL のギャップロックが腹に落ちた","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/"}</script></head>
 <body class="
     article-page">
     <script>
@@ -227,37 +227,27 @@
     <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
         <div class="article-toc-rail__header">
             <span data-article-toc-current>この記事の目次</span>
-            <small data-article-reading-remaining data-template="残り約 #MINUTES 分">残り約 5 分</small>
+            <small data-article-reading-remaining data-template="残り約 #MINUTES 分">残り約 8 分</small>
         </div>
         <nav id="article-toc-navigation">
   <ol>
-    <li><a href="#幻読とギャップロックとは何か">幻読とギャップロックとは何か？</a></li>
-    <li><a href="#間隙ロックを閉じる方法">間隙ロックを「閉じる」方法</a>
-      <ol>
-        <li><a href="#-关闭の影響即-rc-レベルの特性">⚠️ 关闭の影響（即 RC レベルの特性）</a></li>
-      </ol>
-    </li>
-    <li><a href="#主要ベンダーの選択rc-または-rr">主要ベンダーの選択：RC または RR？</a></li>
-    <li><a href="#金融業界証券会社における選択の指針">金融業界（証券会社）における選択の指針</a>
-      <ol>
-        <li><a href="#方案一コア取引システム高同時多接続低遅延">方案一：コア取引システム（高同時多接続、低遅延）</a></li>
-        <li><a href="#方案二清算対帳システムバッチ処理高整合性">方案二：清算対帳システム（バッチ処理、高整合性）</a></li>
-      </ol>
-    </li>
-    <li><a href="#まとめ">まとめ</a></li>
-    <li><a href="#まとめ-1">まとめ</a></li>
-    <li><a href="#まとめ-2">まとめ</a></li>
+    <li><a href="#ギャップロックはそもそも何をロックするのか">ギャップロックはそもそも何をロックするのか</a></li>
+    <li><a href="#なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか">なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか</a></li>
+    <li><a href="#mysql-はなぜそこまで厄介なロックを設計したのか">MySQL はなぜそこまで厄介なロックを設計したのか</a></li>
+    <li><a href="#ギャップロックをどう無効化するか主流の大手企業が-rc-を好む理由">ギャップロックをどう無効化するか。主流の大手企業が RC を好む理由</a></li>
+    <li><a href="#金融証券システムチェーンごとに分けて選ぶ全部まとめてにはしない">金融・証券システム：チェーンごとに分けて選ぶ、全部まとめてにはしない</a></li>
+    <li><a href="#実運用の調査と改修のための実践的な防御策">実運用の調査と改修のための実践的な防御策</a></li>
   </ol>
 </nav>
     </section>
 </aside>
 
-<article class="main-article has-lead" data-reading-minutes="5">
+<article class="main-article has-lead" data-reading-minutes="8">
     <header class="article-header">
     <div class="article-details">
     <div class="article-title-wrapper">
         
-            <h1 class="article-title">MySQL のギャップロックを理解する：原理から金融レベルの選定まで</h1>
+            <h1 class="article-title">データ同期のデッドロックで MySQL のギャップロックが腹に落ちた</h1>
         
     
         
@@ -294,7 +284,7 @@
 
 
 
-                    <time class="article-time--reading">読了時間: 8分</time>
+                    <time class="article-time--reading">読了時間: 13分</time>
                     
                 </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
                     <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
@@ -348,7 +338,7 @@
     
         
     <details id="post-archive-versions" class="post-archive-versions">
-        <summary>版の履歴 · 3</summary>
+        <summary>版の履歴 · 5</summary>
         
             
     <button type="button" class="post-review-button" data-review-open hidden
@@ -370,6 +360,12 @@
                         <option value="current" data-url="/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/">現在の版</option>
                         
                             
+                            <option value="e93355110d044a88ef179245baba5c005785aca7" data-url="/ja/post-history/4d2f2af250032af82997/e93355110d044a88ef179245baba5c005785aca7/">2026年12月09日 10:19 · e9335511</option>
+                        
+                            
+                            <option value="baaf12d4c07eda960cd511b1dbe54fed562433b8" data-url="/ja/post-history/4d2f2af250032af82997/baaf12d4c07eda960cd511b1dbe54fed562433b8/">2026年12月08日 14:03 · baaf12d4</option>
+                        
+                            
                             <option value="7e4cefd1c8dfb3ed5b70bb64ab5d7ea86aca50a0" data-url="/ja/post-history/4d2f2af250032af82997/7e4cefd1c8dfb3ed5b70bb64ab5d7ea86aca50a0/">2026年12月08日 10:42 · 7e4cefd1</option>
                         
                             
@@ -384,6 +380,12 @@
                 <label class="post-review__choice"><span id="post-review-label-1">比較先</span>
                     <select aria-labelledby="post-review-label-1">
                         <option value="current" data-url="/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/">現在の版</option>
+                        
+                            
+                            <option value="e93355110d044a88ef179245baba5c005785aca7" data-url="/ja/post-history/4d2f2af250032af82997/e93355110d044a88ef179245baba5c005785aca7/">2026年12月09日 10:19 · e9335511</option>
+                        
+                            
+                            <option value="baaf12d4c07eda960cd511b1dbe54fed562433b8" data-url="/ja/post-history/4d2f2af250032af82997/baaf12d4c07eda960cd511b1dbe54fed562433b8/">2026年12月08日 14:03 · baaf12d4</option>
                         
                             
                             <option value="7e4cefd1c8dfb3ed5b70bb64ab5d7ea86aca50a0" data-url="/ja/post-history/4d2f2af250032af82997/7e4cefd1c8dfb3ed5b70bb64ab5d7ea86aca50a0/">2026年12月08日 10:42 · 7e4cefd1</option>
@@ -413,6 +415,28 @@
         
         
             <ul class="post-archive-list">
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/4d2f2af250032af82997/e93355110d044a88ef179245baba5c005785aca7/">データ同期のデッドロックで MySQL のギャップロックが腹に落ちた</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-12-09T10:19:53&#43;08:00">2026年12月09日 10:19</time>
+
+                            <code>e9335511</code>
+                        </span>
+                    </li>
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/4d2f2af250032af82997/baaf12d4c07eda960cd511b1dbe54fed562433b8/">MySQL のギャップロックを理解する：原理から金融レベルの選定まで</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-12-08T14:03:05&#43;08:00">2026年12月08日 14:03</time>
+
+                            <code>baaf12d4</code>
+                        </span>
+                    </li>
                 
                     <li>
                         
@@ -455,7 +479,8 @@
 
     
     <div class="article-lead article-prose">
-        <p>システムサービス間のデータ同期において、最近の変更により特定のインターフェースのデータ量が増加し、頻繁に死鎖が発生しました。同僚による調査の結果、間隙ロックが原因であることが判明しました。MySQL の利用は少ないため、記録として残します。</p>
+        <p>システムサービス間のデータ同期で最近一連の変更を入れたところ、対象のインターフェースにトラフィックが乗ると途端に死鎖を頻発するようになりました。同僚が InnoDB のログを引っ張り出して原因を調べたところ、元凶はよくある「行ロックの順序が食い違う」ことではなく、<strong>MySQL のギャップロック（Gap Lock）</strong> でした。</p>
+<p>ふだんの業務で MySQL のチューニングを直接書く場面は多くないので、この運用での調査をきっかけに、ギャップロックの底層原理、主流の大手企業がなぜ一斉に RC モードへ移ったのか、そして金融・証券システムではどう選定すべきかまで、一度に整理します。</p>
     </div>
     
 </div>
@@ -468,22 +493,12 @@
         <summary>この記事の目次</summary>
         <nav id="TableOfContents">
   <ol>
-    <li><a href="#幻読とギャップロックとは何か">幻読とギャップロックとは何か？</a></li>
-    <li><a href="#間隙ロックを閉じる方法">間隙ロックを「閉じる」方法</a>
-      <ol>
-        <li><a href="#-关闭の影響即-rc-レベルの特性">⚠️ 关闭の影響（即 RC レベルの特性）</a></li>
-      </ol>
-    </li>
-    <li><a href="#主要ベンダーの選択rc-または-rr">主要ベンダーの選択：RC または RR？</a></li>
-    <li><a href="#金融業界証券会社における選択の指針">金融業界（証券会社）における選択の指針</a>
-      <ol>
-        <li><a href="#方案一コア取引システム高同時多接続低遅延">方案一：コア取引システム（高同時多接続、低遅延）</a></li>
-        <li><a href="#方案二清算対帳システムバッチ処理高整合性">方案二：清算対帳システム（バッチ処理、高整合性）</a></li>
-      </ol>
-    </li>
-    <li><a href="#まとめ">まとめ</a></li>
-    <li><a href="#まとめ-1">まとめ</a></li>
-    <li><a href="#まとめ-2">まとめ</a></li>
+    <li><a href="#ギャップロックはそもそも何をロックするのか">ギャップロックはそもそも何をロックするのか</a></li>
+    <li><a href="#なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか">なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか</a></li>
+    <li><a href="#mysql-はなぜそこまで厄介なロックを設計したのか">MySQL はなぜそこまで厄介なロックを設計したのか</a></li>
+    <li><a href="#ギャップロックをどう無効化するか主流の大手企業が-rc-を好む理由">ギャップロックをどう無効化するか。主流の大手企業が RC を好む理由</a></li>
+    <li><a href="#金融証券システムチェーンごとに分けて選ぶ全部まとめてにはしない">金融・証券システム：チェーンごとに分けて選ぶ、全部まとめてにはしない</a></li>
+    <li><a href="#実運用の調査と改修のための実践的な防御策">実運用の調査と改修のための実践的な防御策</a></li>
   </ol>
 </nav>
     </details>
@@ -492,103 +507,90 @@
     <section class="article-content">
     
     
-    <blockquote>
-<p>MySQL の間隙ロック、背景、原理、間隙ロックを閉じる方法、閉じた際の注意点；あなたは経験豊富なデータベース DBA として、私の問題に対して拡張的な分析と補足情報を提供してください。幻読とは何ですか？ 主流の大手企業は RC モードか RR モードを選択しますか？ 私は金融業界の券商システムを担当しており、あなたはそのようなシステムに最適なソリューションを提案してください。上記の質問を整理し、ドキュメントを作成してください。</p>
-</blockquote>
-<p>MySQL において、特に高負荷環境下では、「ロック」を回避することはできません。ギャップロックは InnoDB エンジンにおける重要な特性ですが、同時にパフォーマンスボトルネックや死鎖の根源となることもあります。</p>
-<p>この記事では、ギャップロックの核心、利点・欠点を迅速に整理し、あなた（特に金融業界）に対して明確なアーキテクチャ選定のアドバイスを提供します。</p>
-<h2 id="幻読とギャップロックとは何か">幻読とギャップロックとは何か？
-</h2><ul>
-<li>
-<p><strong>幻読 (Phantom Read):</strong>
-トランザクション中に、例えば <code>ID &gt; 100</code> の範囲を最初に検索し、10件のデータを取得する。その後、別のトランザクションが <code>ID=101</code> を挿入してコミットすると、2回目の検索で11件に増加してしまう。この「幻のような」追加されたデータが、その名も「幻読」と呼ばれる。</p>
-</li>
-<li>
-<p><strong>ギャップロック (Gap Lock):</strong>
-MySQL は <strong>RR（可繰り返し読み）</strong> 隔離レベル下において、「幻読」の問題を解決するために発明された。行自体をロックするのではなく、データの間の「隙間」をロックする。</p>
-<ul>
-<li><strong>作用:</strong> 他のトランザクションがその「隙間」に <code>INSERT</code> を実行できないように防止する。</li>
-<li><strong>コスト:</strong> ロック範囲が広がり、コンカレンシー能力が低下し、死鎖を引き起こす可能性がある。</li>
-</ul>
-</li>
-</ul>
-<h2 id="間隙ロックを閉じる方法">間隙ロックを「閉じる」方法
-</h2><p>最も直接的な方法は、<strong>データベースの分離レベルをRR (Repeatable Read) からRC (Read Committed) に降下させること</strong>です。</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-sql" data-lang="sql"><span class="line"><span class="cl"><span class="c1">-- 現在のセッションの分離レベルをRCに設定
-</span></span></span><span class="line"><span class="cl"><span class="k">SET</span><span class="w"> </span><span class="k">SESSION</span><span class="w"> </span><span class="n">transaction_isolation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;READ-COMMITTED&#39;</span><span class="p">;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="c1">-- 永続的に変更（my.cnf を修正し、mysqld を再起動する必要があります）
-</span></span></span><span class="line"><span class="cl"><span class="c1">-- [mysqld]
-</span></span></span><span class="line"><span class="cl"><span class="c1">-- transaction-isolation = READ-COMMITTED
-</span></span></span></code></pre></div><h3 id="-关闭の影響即-rc-レベルの特性">⚠️ 关闭の影響（即 RC レベルの特性）
-</h3><ol>
-<li><strong>パフォーマンス向上:</strong> ギャップロックがなくなるため、ロック粒度が細かくなり、同時スループットが大幅に向上します。</li>
-<li><strong>死鎖減少:</strong> ほとんどのギャップロックによる死鎖は解消されます。</li>
-<li><strong>幻読/不整合な読みが発生する:</strong> これは RC レベルの「特性」であり、トランザクション内で二回クエリを実行しても結果が一致しない可能性があります。</li>
-<li><strong>【必須要件】ROW形式のBinlogとの併用が必要:</strong>
-RC レベルを使用する場合、<strong>必ず</strong> <code>binlog_format</code> を <code>ROW</code> に設定する必要があります。そうしないと、ギャップロックの保護がないため、主従レプリケーション中に主従データが不整合になる可能性があります。</li>
+    <h2 id="ギャップロックはそもそも何をロックするのか">ギャップロックはそもそも何をロックするのか
+</h2><p>InnoDB のデフォルトの分離レベル <strong>RR（Repeatable Read、リピータブルリード）</strong> のもとでは、行ロックがロックするのはテーブルにすでに存在するレコードだけではありません。</p>
+<p>あるテーブルの主キーかセカンダリインデックスにいま <code>id = 10</code> と <code>id = 20</code> の 2 行しかなく、その間の <code>(10, 20)</code> という開区間は実際には空だとします。RR モードで範囲の現在読み（たとえば <code>WHERE id &gt; 10 AND id &lt; 20 FOR UPDATE</code>）を実行した場合や、<strong>そもそも存在しないレコード</strong>にロックをかける場合（たとえば <code>WHERE id = 15 FOR UPDATE</code>）、InnoDB は <code>(10, 20)</code> の空き区間をロックします。これが**ギャップロック（Gap Lock）**です。</p>
+<p>行ロック（Record Lock）が手前のギャップロックと合体して、左開右閉の区間 <code>(10, 20]</code> になったときが、一般に言う **Next-Key Lock（ネクストキーロック）**です。</p>
+<h2 id="なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか">なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか
+</h2><p>ギャップロックでもっとも直感に反するルールは、<strong>ギャップロック同士は互いに互換である</strong>という点です。2 つのトランザクションが同時に <code>(10, 20)</code> のギャップロックを取得しても、互いにはブロックしません。ギャップロックの目的は「他人がこの隙間へ新しいレコードを挿すのを止める」ことであって、他人が同じ隙間を見張ることではないからです。</p>
+<p>ところがデータ同期で最もよくある「レコードが存在するかを先に調べて、なければ挿入する」というロジックでは、この互換性がそのまま古典的な待ちの循環を生み出します。</p>
+<pre tabindex="0"><code class="language-mermaid" data-lang="mermaid">sequenceDiagram
+    participant T1 as トランザクション A
+    participant DB as InnoDB ギャップ (10,20)
+    participant T2 as トランザクション B
+
+    T1-&gt;&gt;DB: id=15 を FOR UPDATE で検索（存在しない）
+    Note right of DB: ギャップロック (10,20) を取得
+    T2-&gt;&gt;DB: id=15 を FOR UPDATE で検索（存在しない）
+    Note right of DB: 同じくギャップロック (10,20) を取得（互換）
+    T1-&gt;&gt;DB: id=15 を INSERT（挿入意向ロックを申請）
+    Note right of DB: T2 のギャップロックでブロック
+    T2-&gt;&gt;DB: id=15 を INSERT（挿入意向ロックを申請）
+    Note right of DB: T1 のギャップロックでブロックし、デッドロック発生
+</code></pre><p>低並行のときは、2 つの同期タスクが同じミリ秒、同じ空き区間でぶつかることはまずありません。批量同期のトラフィックが伸びてさえすれば、デッドロックはまとめて発生します。</p>
+<h2 id="mysql-はなぜそこまで厄介なロックを設計したのか">MySQL はなぜそこまで厄介なロックを設計したのか
+</h2><p>こんなにデッドロックを起こしやすいなら、InnoDB がなぜ RR モードでギャップロックを既定で有効にしているのか。理由は主に 2 つあります。</p>
+<ol>
+<li><strong>現在読みのファントム読み（Phantom Read）を防ぐ</strong>：通常の <code>SELECT</code>（スナップショット読み）は MVCC で履歴バージョンを読むので、挿入された新しい行の影響をうけません。しかし <code>SELECT ... FOR UPDATE</code>、<code>UPDATE</code>、<code>DELETE</code> は現在読みで、直近のコミット済みデータを読み取る必要があります。隙間をロックしないと、同じトランザクション内の 2 回の範囲更新のあいだに、トランザクション B が条件を満たす新しい行を黙って挿入できてしまい、トランザクション A には唐突に現れる「ファントム行」が見えてしまいます。</li>
+<li><strong>Statement 形式の Binlog による当時の主従一致</strong>：初期の MySQL の主従同期は、元の SQL をそのまま記録する Statement 形式が標準でした。主庫が範囲更新をする際に隙間をロックしていなければ、並行して挿入された新しい行が先にコミットされて Binlog に書き込まれ、従庫で再生するときにその行まで一緒に更新されてしまい、主従のデータがずれてしまうのです。</li>
 </ol>
-<h2 id="主要ベンダーの選択rc-または-rr">主要ベンダーの選択：RC または RR？
-</h2><p><strong>回答：ほとんどの主要なインターネット企業は RC (Read Committed) + ROW Binlog モードを選択しています。</strong></p>
+<h2 id="ギャップロックをどう無効化するか主流の大手企業が-rc-を好む理由">ギャップロックをどう無効化するか。主流の大手企業が RC を好む理由
+</h2><p>ギャップロックを無効化するもっとも徹底した方法は、トランザクション分離レベルを <strong>RR から RC（Read Committed、リードコミット）</strong> へ下げ、<code>binlog_format = ROW</code>（現代の MySQL の既定値）を組み合わせることです。</p>
+<p>RC に切り替えると、次の 3 つの重要な変化が起こります。</p>
 <ul>
-<li><strong>理由：</strong> インターネットビジネス（例：eコマース、ソーシャル）は、極めて高い同時性を追求します。RR のロックスロットによる頻繁なロック待ちや死鎖に耐えられません。</li>
-<li><strong>トレードオフ：</strong> データベースレベルでの「読み取り追跡可能」を放棄し、代わりに<strong>アプリケーション層</strong>でオプティミスティックロック（バージョン番号、CAS など）などの方法を用いて、重要なビジネス（例：在庫、残高）の論理的一貫性を保証します。</li>
+<li>InnoDB は通常のクエリと更新からギャップロックをなくします（外鍵チェックやユニークインデックスの競合検証など、ごくわずかな場面でのみ残ります）。並行書き込みでのデッドロックの確率は急激に落ちます。</li>
+<li>走査のあいだ、<code>WHERE</code> 条件に合わないレコードのロックは、トランザクション全体が終わらを待たずに、できるだけ早く解放されます。</li>
+<li><code>ROW</code> 形式の Binlog は行ごとの実際の変更結果を記録するので、主従同期が順序を保つためにギャップロックに依存する必要がなくなります。</li>
 </ul>
-<h2 id="金融業界証券会社における選択の指針">金融業界（証券会社）における選択の指針
-</h2><p>データの一貫性要件が極めて高い証券会社システムの場合、<strong>シナリオ別対応</strong>を推奨します：</p>
-<h3 id="方案一コア取引システム高同時多接続低遅延">方案一：コア取引システム（高同時多接続、低遅延）
-</h3><p><strong>推奨：RC (Read Committed) + ROW Binlog + アプリケーション層のオプティミスティックロック</strong></p>
+<p>そのため、中国の绝大多数の高並行インターネット大手の通常業務データベースでは、既定の規範が <strong>RC + ROW Binlog</strong> になっています。短いトランザクションの API は、同じトランザクションの中で全量スナップショットを 2 度読む必要などないものが多く、「リピータブルリード」を諦まって高並行と低デッドロックを得るのは、かなり割に合う取引だからです。</p>
+<h2 id="金融証券システムチェーンごとに分けて選ぶ全部まとめてにはしない">金融・証券システム：チェーンごとに分けて選ぶ、全部まとめてにはしない
+</h2><p>ただし証券会社のような金融業界のシステムに戻ると、アーキテクチャの選定をインターネットの「全員 RC」のまま鵜呑みにすることはできません。業務チェーンが本当に必要とする一貫性の要求に合わせて、分解して選ぶべきです。</p>
+<div class="rich-cards rich-cards--columns-2">
+<section class="rich-card">
+    <strong class="rich-card__title">高並行の取引・資金・データ同期チェーン</strong>
+    <ul>
+<li><strong>推奨案</strong>：<strong>RC + ROW Binlog</strong></li>
+<li><strong>誤り防止手段</strong>：正確な主キー／ユニークインデックス＋悲観的行ロックまたは楽観的ロック（CAS のバージョン番号）＋ユニークキーによる重複排除と冪等性の担保。</li>
+<li><strong>理由</strong>：資金控除と同期書き込みは、デッドロックと並行の過剰販売をもっとも恐れるものです。正確な行ロックと条件付き更新（たとえば <code>balance &gt;= amount</code>）のほうが、ギャップロックに頼るより安全で、スループットも上がります。</li>
+</ul>
+
+</section>
+
+<section class="rich-card">
+    <strong class="rich-card__title">日終清算・照合・リスク管理レポートのチェーン</strong>
+    <ul>
+<li><strong>推奨案</strong>：<strong>RR（読み取り専用の従庫、または独立したスナップショット DB に分離する）</strong></li>
+<li><strong>誤り防止手段</strong>：一貫性のあるスナップショット読み。オンラインの取引書き込みチェーンとは物理的に分離する。</li>
+<li><strong>理由</strong>：清算と照合は、1 つのバッチの中で何度も集計した結果が一貫している必要があります。総勘定を計算した直後に明細を引いたときに、途中に挿入された新規の取引で数字が合わなくあってはならないからです。</li>
+</ul>
+
+</section>
+
+</div>
+
+<h2 id="実運用の調査と改修のための実践的な防御策">実運用の調査と改修のための実践的な防御策
+</h2><p>類似のデータ同期のデッドロックを扱っているなら、全社で RC へ切り替えるかを決める前に、すぐに着手できる 4 つのエンジニアリング上のアクションがあります。</p>
 <ul>
-<li><strong>シナリオ：</strong> 注文撮合、注文、資金決済。</li>
-<li><strong>理由：</strong> 取引システムの同時アクセス負荷は、秒殺サイトに匹敵する。RR の間隙ロックが性能ボトルネックとなり、深刻なロック競合や死鎖を引き起こすことは、取引システムでは容認できない。</li>
-<li><strong>対策：</strong> RC を使用して高性能を確保し、アプリケーションコード（例: Java）で <code>UPDATE ... WHERE balance &gt; ?</code> または CAS バージョン番号メカニズムを使用して資金の安全性を保証し、オーバーサブスクリプションを防ぐ。</li>
+<li><strong>空範囲のロックを排除する</strong>：1 つの冪等な SQL 文で足りるなら（あるいは主キーでルーティングをシャードして、同じバッチの key を固定した消費者が順番に処理するようにする）、「先に空を調べてから挿入」を並行実行しない。</li>
+<li><strong>データベース以外の処理をトランザクションの外へ出す</strong>：RPC 呼び出し、シリアライズ、外部 API の検証はすべてトランザクションの外に置き、ロックを保持する時間を短くする。</li>
+<li><strong>実行計画を確認する</strong>：<code>EXPLAIN</code> で同期 SQL が確実にインデックスをヒットしていることを確認し、インデックスが効かなくてロックが全テーブルのギャップロックへ拡大するのを防ぐ。</li>
+<li><strong>負荷テストとリトライを加える</strong>：高並行下のロック競合はコードレビューだけでは完全には見抜けないので、本番前に負荷テストツールでロック競合を再現させ（コネクションのモデルと負荷テストツールの選び方は<a class="link" href="/ja/p/wrk-vs-jmeter-deep-benchmarking/" >wrk と JMeter の選び方</a>を参照）、同時に冪等な同期タスクには有限回数のデッドロック・バックオフのリトライを設定する。</li>
 </ul>
-<h3 id="方案二清算対帳システムバッチ処理高整合性">方案二：清算対帳システム（バッチ処理、高整合性）
-</h3><p><strong>推奨：RR (Repeatable Read)</strong></p>
-<ul>
-<li><strong>シナリオ:</strong> 期末バッチ対帳、レポート生成、日終清算。</li>
-<li><strong>理由:</strong> バッチ処理タスクは、「絶対的な整合性」のあるデータスナップショット上で実行する必要があります。それは RR レベルが提供する能力を必要とし、統計プロセス全体を通して「幻読」が発生しないことを保証し、最終勘定帳が正確であることを確認します。</li>
+<details class="article-notes">
+    <summary>執筆メモ</summary>
+    <div class="article-notes__content">
+        <h3 id="元の背景とプロンプト">元の背景とプロンプト
+</h3><ul>
+<li>元のメモ：システムサービス間のデータ同期インターフェースは、データ量が増えるたびにデッドロックが頻繁に発生し、調査の結果 MySQL InnoDB のギャップロックが原因だと判明しました。</li>
+<li>元のプロンプト：
+<blockquote>
+<p>mysql ギャップロック、背景、原理、ギャップロックをどう無効化するか、無効化すると何が問題になるか。あなたは経験豊富なデータベース DBA として、私の問いに対して拡張的な分析と補完を提示してください。ファントム読みとは何ですか。主要な大手企業は RC モードと RR モードのどちらを選びますか。私は金融業界、証券会社のシステムを担当しており、どのようなソリューションを推奨しますか。上の問いを整理し、文書を作成してください。</p>
+</blockquote>
+</li>
+<li>書き換えの説明：今回は <code>blog-writer-free v1.2.0</code> に従って書き換え、ギャップロックが「空を調べてから挿入」で引き起こすデッドロックの Mermaid シーケンス図を追加し、元原稿の散発的な問答形式を、障害現場から金融のチェーン別選定まで一貫したエンジニアリングノートへ整理しました。</li>
 </ul>
-<h2 id="まとめ">まとめ
-</h2><div class="table-wrapper"><table>
-	<thead>
-			<tr>
-					<th>レベル</th>
-					<th>メリット</th>
-					<th>デメリット</th>
-					<th>適用シナリオ</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td><strong>RR (デフォルト)</strong></td>
-					<td>幻読を解決し、データの一貫性が高い</td>
-					<td>并行性が低い、死鎖しやすい（ギャップロック）</td>
-					<td>レポート、決済、データの一貫性要求が極高く、並行性が少ないシナリオ</td>
-			</tr>
-	</tbody>
-</table></div>
-<h2 id="まとめ-1">まとめ
-</h2><div class="table-wrapper"><table>
-	<thead>
-			<tr>
-					<th>レベル</th>
-					<th>メリット</th>
-					<th>デメリット</th>
-					<th>適用シナリオ</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td>RC</td>
-					<td>并行性が高く、死鎖が少ない</td>
-					<td>ファントム読み、不整合な読みが得られる</td>
-					<td>高い同時性を持つコアビジネス（例：ECサイト、金融取引）で、ROW Binlogと組み合わせて使用</td>
-			</tr>
-	</tbody>
-</table></div>
-<h2 id="まとめ-2">まとめ
-</h2><p>証券会社のコアシステムにおいて、<strong>RC + ROW Binlog</strong> はパフォーマンスと整合性を両立させる主要なアーキテクチャソリューションですが、データ整合性の保証をアプリケーション層でより多く担うことを要求します。</p>
+    </div>
+</details>
 </section>
 
 
@@ -600,7 +602,11 @@ RC レベルを使用する場合、<strong>必ず</strong> <code>binlog_format<
         
             <a class="article-tag article-tag--category" href="/ja/tags/mysql/">Mysql</a>
         
-            <a class="article-tag article-tag--category" href="/ja/tags/%E6%AD%BB%E9%8E%96/">死鎖</a>
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%83%87%E3%83%BC%E3%82%BF%E3%83%99%E3%83%BC%E3%82%B9/">データベース</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%83%AD%E3%83%83%E3%82%AF/">ロック</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%82%A2%E3%83%BC%E3%82%AD%E3%83%86%E3%82%AF%E3%83%81%E3%83%A3%E8%A8%AD%E8%A8%88/">アーキテクチャ設計</a>
         
     </section>
 
@@ -629,7 +635,7 @@ RC レベルを使用する場合、<strong>必ず</strong> <code>binlog_format<
 <section class="related-content--wrapper" aria-label="関連するコンテンツ">
     <header class="related-content__header">
         <h2 class="section-title">関連するコンテンツ</h2>
-        <span class="related-content__count">01</span>
+        <span class="related-content__count">02</span>
     </header>
     <ol class="related-content__list">
             
@@ -639,6 +645,16 @@ RC レベルを使用する場合、<strong>必ず</strong> <code>binlog_format<
                         <div class="related-content__body">
                             <h3 class="related-content__title">Linuxサーバー、MySQLパスワードのリセット</h3>
                             <time class="related-content__date" datetime='2022-09-20T14:27:35&#43;08:00'>2022年09月20日</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/cpp-folder-namespace-what-is-it-called/" class="related-content__link">
+                        <span class="related-content__index">02</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">フォルダの階層構造に名前空間を重ねる、これは一体何と呼ばれますか？</h3>
+                            <time class="related-content__date" datetime='2026-04-09T02:31:07&#43;08:00'>2026年04月09日</time>
                         </div>
                     </a>
                 </li>

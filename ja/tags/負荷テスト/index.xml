@@ -6,7 +6,118 @@
         <description>Recent content in 負荷テスト on 向叔の手帳</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>ja</language>
-        <lastBuildDate>Wed, 09 Dec 2026 00:25:11 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/%E8%B2%A0%E8%8D%B7%E3%83%86%E3%82%B9%E3%83%88/index.xml" rel="self" type="application/rss+xml" /><item>
+        <lastBuildDate>Wed, 09 Dec 2026 05:30:50 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/%E8%B2%A0%E8%8D%B7%E3%83%86%E3%82%B9%E3%83%88/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>HTTP 負荷試験は wrk と JMeter のどちらを選ぶか</title>
+        <link>https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/</link>
+        <pubDate>Fri, 19 Dec 2025 01:14:49 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/</guid>
+        <description>&lt;p&gt;HTTP サービスに負荷をかけるとき、技術チームがまず手に取る 2 つのツールが &lt;strong&gt;wrk&lt;/strong&gt; と &lt;strong&gt;JMeter&lt;/strong&gt; だ。&lt;/p&gt;
+&lt;p&gt;この 2 つのツールへの印象は、次のような単純な直感的なものだ：&lt;code&gt;wrk&lt;/code&gt; は 1 本のスレッドで大量の接続を担いでエンドポイントを叩きつける傾向があり、&lt;code&gt;JMeter&lt;/code&gt; は短結合のテストで使われることが多い。設定で長結合に直すこともできる。この直感は表面を捉えているだけだが、実際にアーキテクチャを選んだり発圧側のボトルネックを追い込んだりするとき、両者の挙動を左右するのは&lt;strong&gt;根幹の並行モデル&lt;/strong&gt;と&lt;strong&gt;設計目標&lt;/strong&gt;なのだ。&lt;/p&gt;
+&lt;h2 id=&#34;根幹のアーキテクチャイベント駆動の多重化-vs-1-ユーザー-1-スレッド&#34;&gt;根幹のアーキテクチャ：イベント駆動の多重化 vs 1 ユーザー 1 スレッド
+&lt;/h2&gt;&lt;p&gt;なぜ &lt;code&gt;wrk&lt;/code&gt; は 4 本のスレッドで被試験サーバーの NIC を使い切ることができるのに、&lt;code&gt;JMeter&lt;/code&gt; は数千の同時ユーザーを回すと発圧機側の CPU が先に跳ね上がり、ときにはメモリが溢れて OOM になるのか。根源にあるのは並行モデルの違いだ。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;wrk（C + LuaJIT + イベント駆動）&lt;/strong&gt;：Nginx に似た非ブロッキング I/O の多重化（Linux では &lt;code&gt;epoll&lt;/code&gt;、macOS/BSD では &lt;code&gt;kqueue&lt;/code&gt;）を採用している。CPU コア数と同程度の少数のスレッドを起動するだけで、各スレッドがイベントループを通じて数百から数千本の TCP ソケットを同時に管理する。スレッドのコンテキストスイッチのオーバーヘッドはほとんどなく、発圧機の計算力をすべてパケットの送受信に集中させられる。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;JMeter（Java + 従来のマルチスレッドモデル）&lt;/strong&gt;：「1 仮想ユーザー = 1 JVM スレッド」というブロッキング型のモデルを採用している。2000 人の同時ユーザーを再現するなら、2000 本の OS スレッドを生成する必要がある。スレッドスタックは大量のメモリを占め、高頻度のコンテキストスイッチに JVM の GC 停止が重なって、単機の発圧機のスループット上限は &lt;code&gt;wrk&lt;/code&gt; よりずっと低くなる。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;長結合と短結合まずよくある誤解を解く&#34;&gt;長結合と短結合：まずよくある誤解を解く
+&lt;/h2&gt;&lt;p&gt;厳密に言えば、&lt;strong&gt;JMeter がデフォルトで短結合を強制しているわけではない&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;JMeter の &lt;code&gt;HTTP Request&lt;/code&gt; サンプラーでは、&lt;strong&gt;&lt;code&gt;Use KeepAlive&lt;/code&gt; はデフォルトでオンになっている&lt;/strong&gt;。サーバーが自分から切断しない限り、同じスレッドがリクエストを連続で回すときにも、デフォルトでは接続が再利用される。&lt;/p&gt;
+&lt;p&gt;実運用で「JMeter は短結合で動いているように見える」と感じるのは、通常次の 3 つの事情から来る。&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;スレッド数が多くループ回数が少ない設定&lt;/strong&gt;：スレッドをさらに増やしても、それぞれのスレッドは 1〜2 周で終わってしまう。あるいは途中に長い思考時間（Think Time）を設定してサーバーの &lt;code&gt;keepalive_timeout&lt;/code&gt; を引き金に接続を切らせ、結果として高頻度の TCP 接続造成に変わってしまう。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;意図的に &lt;code&gt;Use KeepAlive&lt;/code&gt; を切る&lt;/strong&gt;：ゲートウェイやロードバランサの新規接続能力（CPS）を測るときは KeepAlive を明示的に切って、大量の独立ユーザーによる短結合の嵐を再現する。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;発圧機のポート枯渇&lt;/strong&gt;：高頻度の短結合負荷に切り替えると、Linux クライアントの一時ポートは大量の &lt;code&gt;TIME_WAIT&lt;/code&gt; 接続で埋まる。サーバーが限界を迎える前に、発圧機側が先にエラーを出す。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;一方 &lt;code&gt;wrk&lt;/code&gt; は、そもそも &lt;strong&gt;HTTP/1.1 の Keep-Alive を極限まで長結合で再利用するためのもの&lt;/strong&gt;として設計されている。起動時に &lt;code&gt;-c&lt;/code&gt; 本の接続を張って以降ずっと使い切り続けるので、理想的な接続状態で被試験エンドポイントが処理できる天井をそのまま押し出す。&lt;/p&gt;
+&lt;h2 id=&#34;中核となる比較軸&#34;&gt;中核となる比較軸
+&lt;/h2&gt;&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;比較軸&lt;/th&gt;
+					&lt;th&gt;wrk&lt;/th&gt;
+					&lt;th&gt;JMeter&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;根幹の実装&lt;/td&gt;
+					&lt;td&gt;C + LuaJIT（&lt;code&gt;epoll&lt;/code&gt; / &lt;code&gt;kqueue&lt;/code&gt; イベント駆動）&lt;/td&gt;
+					&lt;td&gt;Java（JVM マルチスレッド、1 仮想ユーザー 1 スレッド）&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;単機の発圧能力&lt;/td&gt;
+					&lt;td&gt;非常に高い、単機で数万〜数十万 QPS を楽に出せる&lt;/td&gt;
+					&lt;td&gt;比較的低い、大規模な並行には複数機の分散試験（Master/Slave）が必要&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;接続モデルの嗜好&lt;/td&gt;
+					&lt;td&gt;本来から極限まで長結合を再利用（Keep-Alive）&lt;/td&gt;
+					&lt;td&gt;デフォルトで Keep-Alive、短結合に切り替えて接続の嵐を再現することも可能&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;業務オーケストレーション能力&lt;/td&gt;
+					&lt;td&gt;弱い、Lua スクリプトによる軽量な動的パラメータライズに依存&lt;/td&gt;
+					&lt;td&gt;非常に強い、ログイン認証、値の抽出、条件分岐、複雑なアサーションに対応&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;プロトコル対応&lt;/td&gt;
+					&lt;td&gt;HTTP / HTTPS に特化&lt;/td&gt;
+					&lt;td&gt;HTTP、WebSocket、JDBC、TCP、Kafka、gRPC など&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;レポート出力&lt;/td&gt;
+					&lt;td&gt;簡潔なターミナルサマリー（QPS、平均レイテンシ、パーセンタイル）&lt;/td&gt;
+					&lt;td&gt;完全な HTML レポート、トレンドグラフ、監視プラグイン&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id=&#34;選定の落としどころ2-つのツールがそれぞれ担う役割&#34;&gt;選定の落としどころ：2 つのツールがそれぞれ担う役割
+&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;wrk を優先すべきシーン&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;単一エンドポイントの上限の把握&lt;/strong&gt;：ゲートウェイ、キャッシュ層、ステートレスなマイクロサービスの純 QPS 上限を測る。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;素早いパフォーマンス回帰&lt;/strong&gt;：あるコード変更やコネクションプール調整の前後のレイテンシとスループットの変化を比較する。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;リソースが限られる&lt;/strong&gt;：普通の発圧機が 1 台しかなく、複雑な分散試験クラスターを組む余裕がない。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;JMeter を優先すべきシーン&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;複雑な業務チェーン&lt;/strong&gt;：ログインで Token を取得 → 残高照会 → 注文 → 状態検証、という直列のフローを再現する。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;精密な結果検証&lt;/strong&gt;：レスポンスの JSON、業務エラーコード、データベースへの保存まで厳密にアサートしたい。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;現実のトラフィック再現&lt;/strong&gt;：思考時間、段階的な加圧、不特定多数のユーザーによる短結合の接続生成を模倣したい。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;負荷試験で最も踏みやすい-2-つの落とし穴&#34;&gt;負荷試験で最も踏みやすい 2 つの落とし穴
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;発圧機のボトルネックをサーバーの上限と取り違える&lt;/strong&gt;：QPS が上がらないときは、まず発圧機自身の CPU、メモリ、NIC、&lt;code&gt;TIME_WAIT&lt;/code&gt; の状態を確認する。JMeter で正式に発圧するときは、必ず&lt;strong&gt;非 GUI のコマンドラインモード（&lt;code&gt;-n -t ... -l ...&lt;/code&gt;）&lt;/strong&gt; に切り替えること。GUI を開いたまま発圧すると、ローカルリソースを大量に消費してしまう。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「協調的省略（Coordinated Omission）」を無視する&lt;/strong&gt;：元の &lt;code&gt;wrk&lt;/code&gt; は、サーバーが急に引っかかったとき（Full GC の発生やロック待ちなど）、発圧スレッドが前のリクエストの応答を待ってから次を投げるため、レポートの P99 レイテンシが実際のユーザーの体感よりずっと楽観的になる。ロングテールのレイテンシに高度に敏感な場合は、恒定スループットで発圧する &lt;code&gt;wrk2&lt;/code&gt; や &lt;code&gt;k6&lt;/code&gt; に変更することを検討したい。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;負荷試験の目的は、いったい見栄えのよいピーク値を出すことではない。隠れた並行性の弱点——コネクションプールが枯渇したり、スレッドプールが飢餓したりする、あるいは&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/&#34; &gt;MySQL ギャップロックのデッドロック&lt;/a&gt;のように低並行ではそもそも再現しない障害——を、リリース前に先にあげておくことだ。&lt;code&gt;wrk&lt;/code&gt; をメスとして単一地点の上限を測り、&lt;code&gt;JMeter&lt;/code&gt; をサンドボックスとして完全な業務フローを演習し、併用するのが最も堅実だ。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;執筆メモ&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;元のプロンプト：
+&lt;blockquote&gt;
+&lt;p&gt;中心的な考え方を整理し、解説記事を書いて：http 負荷テストツール、wrk と Jmeter はどう違うのか。私が知っているのは、wrk は 1 スレッドで複数の connect を使ってテストする傾向があり、Jmeter はより短結合モード寄りで、設定によって長結合に調整できるということだ&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;/li&gt;
+&lt;li&gt;書き換え説明：今回は &lt;code&gt;blog-writer-free v1.2.0&lt;/code&gt; に従って書き直し、「JMeter はデフォルトで短結合」というよくある誤解を正し、実運用で短結合のように見える理由の説明を追加し、非 GUI での発圧と「協調的省略」という 2 つの重要なエンジニアリング上の細部を補完した。&lt;/li&gt;
+&lt;/ul&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        <item>
         <title>LinuxでJMeterの負荷テスト環境を構築する</title>
         <link>https://ttf248.life/ja/p/linux-setup-jmeter-testing-environment/</link>
         <pubDate>Tue, 22 Dec 2020 10:12:50 +0800</pubDate>

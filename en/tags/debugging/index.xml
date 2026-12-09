@@ -6,7 +6,7 @@
         <description>Recent content in Debugging on Uncle Xiang&#39;s Notebook</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>en</language>
-        <lastBuildDate>Tue, 08 Dec 2026 16:16:57 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/debugging/index.xml" rel="self" type="application/rss+xml" /><item>
+        <lastBuildDate>Wed, 09 Dec 2026 20:28:12 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/debugging/index.xml" rel="self" type="application/rss+xml" /><item>
         <title>Cross-machine Computation Time Difference</title>
         <link>https://ttf248.life/en/p/cross-machine-computation-time-difference/</link>
         <pubDate>Thu, 19 Jun 2025 09:45:36 +0800</pubDate>
@@ -76,6 +76,144 @@
 &lt;li&gt;To know “What time is it now?”, use &lt;code&gt;system_clock&lt;/code&gt;.&lt;/li&gt;
 &lt;li&gt;To know “How long did this code run for?”, use &lt;code&gt;steady_clock&lt;/code&gt;.&lt;/li&gt;
 &lt;/ul&gt;</description>
+        </item>
+        <item>
+        <title>Backend Service TCP Communication Troubleshooting</title>
+        <link>https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/</link>
+        <pubDate>Fri, 14 Feb 2025 22:54:13 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/</guid>
+        <description>&lt;p&gt;Business model: the backend service establishes a connection with the group&amp;rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.&lt;/p&gt;
+&lt;p&gt;Then one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.&lt;/p&gt;
+&lt;h2 id=&#34;field-summary&#34;&gt;Field Summary
+&lt;/h2&gt;&lt;p&gt;I was working late at the office pushing the project along when an alert suddenly popped up in the work group. At first glance I assumed it was the same old problem — most likely a network timeout made the heartbeat fail to send, which then broke the connection. But after digging carefully through the logs, the actual situation turned out to be something else. The backend had sent its authorization login message, yet never received a reply; at the same time the heartbeat packets kept going out, and the other end never answered with a single heartbeat. Digging into the logs surfaced the following key problems:&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;No reply to the authorization message:&lt;/strong&gt; most likely the other system was restarting, so the authorization message never got processed in time.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Heartbeat data sent without a successful authorization:&lt;/strong&gt; digging into this, it turned out to be a hole in the program&amp;rsquo;s logic. The check inside the heartbeat function is defective: it only validates the connection state and misses the check on the authorization state.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;The service did not disconnect:&lt;/strong&gt; if it could have disconnected, that would have triggered the reconnection mechanism and the authorization message would have been sent again.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;For now, one last pressing question remains — why the service didn&amp;rsquo;t disconnect. Settling it calls for deeper and more painstaking troubleshooting.&lt;/p&gt;
+&lt;h2 id=&#34;analyzing-network-packets&#34;&gt;Analyzing Network Packets
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;tcpdump&lt;/code&gt; is a very powerful packet capture tool and can be used to capture network packets. By analyzing the packets, we can understand the details of the network communication far more directly. Here we can use &lt;code&gt;tcpdump&lt;/code&gt; to capture the packets so that we can analyze them further.&lt;/p&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/backend-service-tcp-communication-troubleshooting/20250220151952.png&#34;
+	width=&#34;1126&#34;
+	height=&#34;202&#34;
+	
+	loading=&#34;lazy&#34;
+	
+		alt=&#34;tcpdump&#34;
+	
+	
+		class=&#34;gallery-image&#34; 
+		data-flex-grow=&#34;557&#34;
+		data-flex-basis=&#34;1337px&#34;
+	
+&gt;&lt;/p&gt;
+&lt;p&gt;Looking at the data in the image, I can see the heartbeat is being sent normally all along; the server on the other side isn&amp;rsquo;t replying with any data, but it does send an &lt;code&gt;ACK&lt;/code&gt;, and that is what keeps the connection from tearing itself down.&lt;/p&gt;
+&lt;h2 id=&#34;common-flag-bit-explanations&#34;&gt;Common Flag Bit Explanations
+&lt;/h2&gt;&lt;p&gt;In the TCP protocol, &lt;code&gt;PSH&lt;/code&gt; (Push) and &lt;code&gt;ACK&lt;/code&gt; (Acknowledgment) are two important flag bits, used to control data transmission and flow acknowledgment respectively. Their roles are as follows:&lt;/p&gt;
+&lt;hr&gt;
+&lt;h3 id=&#34;1-psh-push-flag&#34;&gt;&lt;strong&gt;1. PSH (Push Flag)&lt;/strong&gt;
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Function:&lt;/strong&gt;&lt;br&gt;
+The &lt;code&gt;PSH&lt;/code&gt; flag is there to &lt;strong&gt;ask the receiver to push the data in its buffer up to the application layer right away&lt;/strong&gt; (rather than waiting for the buffer to fill up). That means that once a segment carrying the &lt;code&gt;PSH&lt;/code&gt; flag arrives, the receiver processes it and hands it over to the application as fast as it can, instead of parking it in the operating system&amp;rsquo;s buffer.&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Typical scenarios:&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;HTTP/HTTPS requests:&lt;/strong&gt; when a client sends a request (such as &lt;code&gt;GET /index.html&lt;/code&gt;) it sets &lt;code&gt;PSH&lt;/code&gt;, hoping the server responds right away.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;SSH protocol:&lt;/strong&gt; every keystroke triggers a &lt;code&gt;PSH&lt;/code&gt;, making sure the typed characters go out in real time.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Real-time communication:&lt;/strong&gt; low-latency scenarios such as video streaming or online games may use &lt;code&gt;PSH&lt;/code&gt; to cut latency.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Note:&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;PSH&lt;/code&gt; is not mandatory; the receiver is free to ignore the flag (but it still has to process the data normally).&lt;/li&gt;
+&lt;li&gt;The sender may not set &lt;code&gt;PSH&lt;/code&gt; at all, in which case the receiver decides when to push the data according to its own buffering strategy.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h3 id=&#34;2-ack-acknowledgment-flag&#34;&gt;&lt;strong&gt;2. ACK (Acknowledgment Flag)&lt;/strong&gt;
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Function:&lt;/strong&gt;&lt;br&gt;
+The &lt;code&gt;ACK&lt;/code&gt; flag means &lt;strong&gt;that the preceding data segment has been correctly received&lt;/strong&gt;. Every &lt;code&gt;ACK&lt;/code&gt; carries an acknowledgment number (&lt;code&gt;Acknowledgment Number&lt;/code&gt;), which is the sequence number of the next byte expected. It is the core mechanism behind TCP&amp;rsquo;s reliable delivery.&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;How it works:&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;When the sender sends a data segment, it carries the &lt;code&gt;ACK&lt;/code&gt; value it expects the receiver to have (for example &lt;code&gt;ACK = sequence number + data length&lt;/code&gt;).&lt;/li&gt;
+&lt;li&gt;After receiving the data, the receiver generates an &lt;code&gt;ACK&lt;/code&gt; segment confirming the sequence number of what it has received.&lt;/li&gt;
+&lt;li&gt;Only once the matching &lt;code&gt;ACK&lt;/code&gt; comes back does the sender retransmit the unacknowledged data.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Example:&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;If the sender sends a segment numbered &lt;code&gt;100~199&lt;/code&gt;, the &lt;code&gt;ACK&lt;/code&gt; it expects back from the receiver should be &lt;code&gt;200&lt;/code&gt;.&lt;/li&gt;
+&lt;li&gt;If the receiver didn&amp;rsquo;t get some of the data in &lt;code&gt;100~199&lt;/code&gt;, it tells the sender to retransmit with &lt;code&gt;ACK=150&lt;/code&gt;.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h3 id=&#34;3-combining-psh-and-ack&#34;&gt;&lt;strong&gt;3. Combining PSH and ACK&lt;/strong&gt;
+&lt;/h3&gt;&lt;p&gt;In a TCP segment, &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; can show up together, commonly in the following scenarios:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;HTTP request/response:&lt;/strong&gt;&lt;br&gt;
+When a client sends a &lt;code&gt;POST&lt;/code&gt; request (with a body), it sets both &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; (acknowledging the previous response).&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-plaintext&#34; data-lang=&#34;plaintext&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Client → Server: SYN, ACK=1 → 建立连接
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Client → Server: PSH, ACK=1, 数据 → 发送请求数据
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Server → Client: PSH, ACK=数据长度+1 → 返回响应
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Sending commands after the SSH handshake:&lt;/strong&gt;&lt;br&gt;
+After the client types a command, it sends a data segment carrying &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt;, making sure the command goes out immediately and gets processed by the server.&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h3 id=&#34;4-related-flags&#34;&gt;&lt;strong&gt;4. Related Flags&lt;/strong&gt;
+&lt;/h3&gt;&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;Flag&lt;/th&gt;
+					&lt;th&gt;Name&lt;/th&gt;
+					&lt;th&gt;Brief Description&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;SYN&lt;/td&gt;
+					&lt;td&gt;Synchronize&lt;/td&gt;
+					&lt;td&gt;Initialize the connection (three-way handshake)&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;FIN&lt;/td&gt;
+					&lt;td&gt;Finish&lt;/td&gt;
+					&lt;td&gt;Gracefully close the connection&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;RST&lt;/td&gt;
+					&lt;td&gt;Reset&lt;/td&gt;
+					&lt;td&gt;Forcefully terminate the connection (abnormal cases)&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;URG&lt;/td&gt;
+					&lt;td&gt;Urgent&lt;/td&gt;
+					&lt;td&gt;Marks the urgent pointer (very rarely used)&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;hr&gt;
+&lt;h3 id=&#34;summary&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;PSH&lt;/strong&gt; is about &lt;strong&gt;getting the data up to the application layer as fast as possible&lt;/strong&gt;, lowering latency.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;ACK&lt;/strong&gt; is about &lt;strong&gt;reliable delivery of the data&lt;/strong&gt;, avoiding packet loss and out-of-order arrival.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The two work together, balancing the efficiency and the reliability of the TCP protocol.&lt;/p&gt;</description>
         </item>
         <item>
         <title>Visual Studio loading a mismatched PDB file</title>

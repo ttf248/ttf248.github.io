@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+    <channel>
+        <title>Quant on Uncle Xiang&#39;s Notebook</title>
+        <link>https://ttf248.life/en/tags/quant/</link>
+        <description>Recent content in Quant on Uncle Xiang&#39;s Notebook</description>
+        <generator>Hugo -- gohugo.io</generator>
+        <language>en</language>
+        <lastBuildDate>Wed, 09 Dec 2026 10:28:01 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/quant/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>In Backtesting, A-Share and Overseas Adjustment Conventions Are Different</title>
+        <link>https://ttf248.life/en/p/backtest-front-adjustment-formulas/</link>
+        <pubDate>Wed, 22 Apr 2026 01:31:44 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/backtest-front-adjustment-formulas/</guid>
+        <description>&lt;p&gt;A few days ago someone brought me the forward-adjusted prices from Kweichow Moutai&amp;rsquo;s early years. Honestly, my first reaction was a bit stunned: looking at the same &amp;ldquo;forward adjustment&amp;rdquo;, Yahoo showed no negative numbers while East Money did. Going back to my June post &lt;em&gt;Detailed Explanation of &amp;ldquo;Adjustment&amp;rdquo; and Data Acquisition in Backtesting&lt;/em&gt;, I realised I had mixed several things together. At the time I wrote the &amp;ldquo;ratio method&amp;rdquo; as if it were the single standard, but forward adjustment in the domestic A-share context and the adjusted close common in Hong Kong and U.S. markets were never the same convention to begin with.&lt;/p&gt;
+&lt;p&gt;This piece only does one thing: pull those two conventions apart. I&amp;rsquo;ll put my judgment up front so it doesn&amp;rsquo;t get muddled later: &lt;strong&gt;the forward adjustment used by mainstream domestic market software is more like levelling the candles along the exchange&amp;rsquo;s ex-rights/ex-dividend reference price; the overseas adjusted close is more like using a cumulative multiplier to express the total return under &amp;ldquo;dividends reinvested&amp;rdquo;. They are both called forward adjustment, but they are not answering the same question.&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;a-share-forward-adjustment-how-the-candles-get-stitched-together&#34;&gt;A-Share Forward Adjustment: How the Candles Get Stitched Together
+&lt;/h2&gt;&lt;p&gt;With this domestic convention, the public anchor is actually not hard to find. The Shenzhen Stock Exchange has published the ex-rights/ex-dividend reference price formula:&lt;/p&gt;
+$$
+\text{Ex-rights (Ex-dividend) Reference Price}=\frac{(\text{Previous Close}-\text{Cash Dividend})+\text{Rights Issue Price}\times\text{Share Change Ratio}}{1+\text{Share Change Ratio}}
+$$&lt;p&gt;The forward-adjustment formula that the East Money encyclopedia calls &amp;ldquo;exact adjustment&amp;rdquo; is basically the same idea:&lt;/p&gt;
+$$
+P&#39;=\frac{(P-D)+K\times r}{1+r}
+$$&lt;p&gt;Here $P$ is the price before adjustment, $D$ is the cash dividend per share, $K$ is the rights issue or new share price, and $r$ is the ratio of change in shares outstanding. The most important thing about this formula is not whether there is a division in it, but that &lt;strong&gt;the cash dividend is deducted forward as a fixed amount&lt;/strong&gt;.&lt;/p&gt;
+&lt;p&gt;So once a corporate action is nothing but a cash dividend — no bonus issue, no rights issue — the formula degenerates directly into:&lt;/p&gt;
+$$
+P&#39;=P-D
+$$&lt;p&gt;The consequences are direct: for A-shares listed long ago with a lot of accumulated dividends, if the historical price is rolled all the way back, it really can be pushed negative. If you occasionally see such extremely early negative values on East Money, that doesn&amp;rsquo;t necessarily mean it got the arithmetic wrong; more likely it is simply sticking to this commonly used domestic definition of forward adjustment.&lt;/p&gt;
+&lt;p&gt;I&amp;rsquo;d rather understand it now as a &amp;ldquo;graph continuity first&amp;rdquo; convention. Open the software today, the current price doesn&amp;rsquo;t move, the earlier candles get pushed down, the chart connects, and the technical indicators look nicer too. That is genuinely useful for watching the market, but it isn&amp;rsquo;t naturally equal to a total-return series.&lt;/p&gt;
+&lt;h2 id=&#34;hong-kong-and-us-adjusted-close-how-total-return-is-computed&#34;&gt;Hong Kong and U.S. Adjusted Close: How Total Return Is Computed
+&lt;/h2&gt;&lt;p&gt;Yahoo&amp;rsquo;s official definition of &lt;code&gt;Adjusted close&lt;/code&gt; is quite blunt: it adjusts for both splits and dividends, and the dividend multiplier is computed from &amp;ldquo;the dividend as a share of the price&amp;rdquo;; the docs also state explicitly that one of the main reasons for doing it this way is &lt;strong&gt;to avoid negative historical prices&lt;/strong&gt;.&lt;/p&gt;
+&lt;p&gt;If you write it as a formula, the common approach is to give each corporate action a multiplier:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Split multiplier: e.g. &lt;code&gt;2-for-1&lt;/code&gt;, historical price times &lt;code&gt;0.5&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;Dividend multiplier: &lt;code&gt;m=1-D/C_{t-1}&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;where $D$ is the cash dividend per share and $C_{t-1}$ is the closing price before the ex-dividend date. Then you chain-multiply the multipliers of all subsequent corporate actions to get the cumulative adjustment factor $F_t$:&lt;/p&gt;
+$$
+F_t=\prod_{j&gt;t}(s_j\times m_j)
+$$&lt;p&gt;So the adjusted price is:&lt;/p&gt;
+$$
+P_t^{adj}=P_t\times F_t
+$$&lt;p&gt;The meaning of this formulation is quite clear: it approximates &amp;ldquo;if dividends were also reinvested and kept rolling inside this stock, what would the total return look like&amp;rdquo;. So it is naturally a better fit for return calculations, long-horizon backtests, and comparisons across time spans. It and the domestic convention that simply subtracts the cash dividend from the historical price both look like they are fixing the candles, but at their core they are not the same thing.&lt;/p&gt;
+&lt;p&gt;One more note while we are here: the old June post described Yahoo / yfinance&amp;rsquo;s adjusted data and Tushare&amp;rsquo;s qfq as &amp;ldquo;completely the same thing&amp;rdquo;, which is not rigorous either. The more accurate statement is: &lt;strong&gt;they belong to the same family — all multiplier or factor style adjustments — but their normalisation anchors are not necessarily the same.&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;adjustment-factors-are-not-a-universal-translator&#34;&gt;Adjustment Factors Are Not a Universal Translator
+&lt;/h2&gt;&lt;p&gt;The problem really is right here. The moment people see the four characters &amp;ldquo;adjustment factor&amp;rdquo; they assume every market can be abstracted into a single column of factors, and then &lt;code&gt;price * factor&lt;/code&gt; and off they go. That idea mostly holds inside the common overseas adjusted close framework, but not necessarily inside this domestic forward adjustment.&lt;/p&gt;
+&lt;p&gt;The reason isn&amp;rsquo;t complicated. This domestic exact-adjustment formula is actually an affine transformation, not a pure multiplication:&lt;/p&gt;
+$$
+P&#39;=\frac{1}{1+r}P+\frac{Kr-D}{1+r}
+$$&lt;p&gt;Which is to say, essentially:&lt;/p&gt;
+$$
+P&#39;=aP+b
+$$&lt;p&gt;Once a cash dividend shows up, the constant term $b$ is no longer zero. And when several corporate actions stack up, what you get is not a single cumulative multiplier but a chain of affine transformations multiplied and added together. At that point &lt;strong&gt;a single &amp;ldquo;adjustment factor&amp;rdquo; is not enough&lt;/strong&gt;; you also need event-level information such as the cash dividend, the rights issue price and the ratio of change in shares outstanding, or the equivalent $(A,B)$ parameters.&lt;/p&gt;
+&lt;p&gt;So the answer is clear: &lt;strong&gt;the concept of an adjustment factor cannot be used directly across these two schemes.&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;In the overseas adjusted close framework, the adjustment factor is the core object.&lt;/li&gt;
+&lt;li&gt;In the domestic exact-adjustment framework, factors cover at most the ratio changes coming from &amp;ldquo;splits / bonus issues&amp;rdquo;; the moment cash dividends appear, a single factor cannot hold them.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;This is also why forcing domestic software forward adjustment and Yahoo&amp;rsquo;s adjusted close into one convention and comparing them head-on usually ends up more tangled than when you started.&lt;/p&gt;
+&lt;h2 id=&#34;where-tushare-actually-stands&#34;&gt;Where Tushare Actually Stands
+&lt;/h2&gt;&lt;p&gt;The official docs write this out very clearly. The formula Tushare gives for A-share adjusted quotes is:&lt;/p&gt;
+$$
+\text{Forward Adjustment} = \text{Daily Close} \times \text{Daily Adjustment Factor} \div \text{Latest Adjustment Factor}
+$$&lt;p&gt;The same page also states two things explicitly:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;It adjusts dynamically according to the &lt;code&gt;end_date&lt;/code&gt; you set&lt;/li&gt;
+&lt;li&gt;It uses a &amp;ldquo;reinvest dividends&amp;rdquo; model&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Those two sentences are enough to settle the characterisation. &lt;strong&gt;Tushare&amp;rsquo;s A-share &lt;code&gt;qfq&lt;/code&gt; is conceptually closer to the overseas multiplier/factor style adjusted close than to East Money&amp;rsquo;s exact-adjustment forward adjustment.&lt;/strong&gt; It just keeps its own way of normalising: it does not anchor to today forever, it anchors to the &lt;code&gt;end_date&lt;/code&gt; of your current query window.&lt;/p&gt;
+&lt;p&gt;So Tushare&amp;rsquo;s position can be compressed into one sentence:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;It is not the same forward-adjustment definition as East Money.&lt;/li&gt;
+&lt;li&gt;It is closer to the same family as Yahoo, though the numbers are not necessarily identical point by point.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Tushare later added adjustment factors and adjusted quote interfaces for Hong Kong and U.S. stocks as well, and the official description is still &lt;code&gt;price * adj_factor = adjusted price&lt;/code&gt;. That makes it even clearer that its product design is essentially of the multiplier-factor school.&lt;/p&gt;
+&lt;h2 id=&#34;back-to-backtesting-set-the-convention-first-then-talk-about-right-and-wrong&#34;&gt;Back to Backtesting: Set the Convention First, Then Talk About Right and Wrong
+&lt;/h2&gt;&lt;p&gt;Once I have thought this through, a lot of the arguments actually dissolve on their own.&lt;/p&gt;
+&lt;p&gt;If what you want is:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;To line up with screenshots from domestic market software&lt;/li&gt;
+&lt;li&gt;Current price unchanged, historical candles levelled flat&lt;/li&gt;
+&lt;li&gt;To look at the &amp;ldquo;forward-adjusted chart&amp;rdquo; in an A-share context&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;then you should use this domestic exact-adjustment convention.&lt;/p&gt;
+&lt;p&gt;If what you want is:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Backtest returns&lt;/li&gt;
+&lt;li&gt;Total return with dividends reinvested&lt;/li&gt;
+&lt;li&gt;Long-horizon strategy evaluation&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;then a multiplier-factor convention like Tushare&amp;rsquo;s &lt;code&gt;qfq&lt;/code&gt; or Yahoo&amp;rsquo;s &lt;code&gt;Adjusted close&lt;/code&gt; is the better fit.&lt;/p&gt;
+&lt;p&gt;The biggest problem with that old June post was not that it was completely backwards, but that it mashed these two definitions into a single &amp;ldquo;one true standard&amp;rdquo;. Looking back now, what you should really remember is not &amp;ldquo;the ratio method is always right and the add/subtract method is always wrong&amp;rdquo;, but this: &lt;strong&gt;are you fixing the chart, or are you computing returns?&lt;/strong&gt; If these two questions are not separated first, then the backtest results, the candle comparisons, even &amp;ldquo;why do negative numbers show up&amp;rdquo;, all get tangled together.&lt;/p&gt;
+&lt;h2 id=&#34;references&#34;&gt;References
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://chatgpt.com/share/69e653e4-2814-83ea-bd7d-4233343ca9cf&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;ChatGPT shared conversation: an analysis of the differences in adjustment calculations&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://tushare.pro/document/2?doc_id=146&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Tushare: A-share adjusted quotes&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://tushare.pro/document/2?doc_id=338&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Tushare: U.S. stock adjusted quotes&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://help.yahoo.com/kb/SLN28256.html&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Yahoo Help: What is the adjusted close?&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://investor.szse.cn/institute/video/classroom/operation/t20190131_564542.html&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Shenzhen Stock Exchange: How is the ex-rights (ex-dividend) price calculated?&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://baike.eastmoney.com/item/%E5%A4%8D%E6%9D%83&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;East Money encyclopedia: Adjustment&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;Writing Notes&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;$blog-writer analyse the content here: &lt;a class=&#34;link&#34; href=&#34;https://chatgpt.com/share/69e653e4-2814-83ea-bd7d-4233343ca9cf&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;https://chatgpt.com/share/69e653e4-2814-83ea-bd7d-4233343ca9cf&lt;/a&gt;, plus the earlier post 27 — Where to Find Backtesting Data; first sort out the commonly used forward-adjustment formula for domestic A-share markets, then sort out the commonly used forward-adjustment formula for overseas markets, the concept of the adjustment factor — can it be shared across the two schemes? Which approach does Tushare&amp;rsquo;s data belong to?&lt;/p&gt;
+&lt;/blockquote&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        
+    </channel>
+</rss>

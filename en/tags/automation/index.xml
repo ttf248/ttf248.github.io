@@ -6,7 +6,161 @@
         <description>Recent content in Automation on Uncle Xiang&#39;s Notebook</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>en</language>
-        <lastBuildDate>Tue, 08 Dec 2026 16:16:57 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/automation/index.xml" rel="self" type="application/rss+xml" /><item>
+        <lastBuildDate>Wed, 09 Dec 2026 21:03:58 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/automation/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>Let Claude Code Wait Until the MiniMax Quota Resets</title>
+        <link>https://ttf248.life/en/p/claude-code-minimax-quota-retry/</link>
+        <pubDate>Tue, 08 Dec 2026 22:01:38 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/claude-code-minimax-quota-retry/</guid>
+        <description>&lt;p&gt;It was a bit past nine in the evening when I told Claude Code to &amp;ldquo;continue&amp;rdquo;. It retried ten times on its own, and then stopped at these two lines.&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Goal paused · the request was rate limited · send a message to retry
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;According to the reset time of the account I was on at that moment, the next attempt would be possible at midnight Beijing time. If the terminal were still open, I wanted it to pick the work back up by itself after midnight, and to tell me in the window whether it had actually made the schedule. So this time I added a user-level hook to Claude Code 2.1.337 on Windows. When the native retries run out and the current turn finally reports MiniMax&amp;rsquo;s &lt;code&gt;2056&lt;/code&gt;, the hook takes over the waiting. Only one process per session is responsible for timing and for waking it up.&lt;/p&gt;
+&lt;h2 id=&#34;after-the-ten-retries-run-out&#34;&gt;After the Ten Retries Run Out
+&lt;/h2&gt;&lt;p&gt;The first thing I thought of was turning the retry count up. But ordinary rate limiting and exhausted plan quota run on two different time scales. When the server is merely busy for a moment, waiting a little and trying again makes sense. When the plan has hit its cap, I already know roughly when the next attempt can be made. Adding more attempts would only repeat requests between the two windows. Claude Code&amp;rsquo;s native retries still have to handle the other errors as usual, so I attached the fixed-time wait to &lt;code&gt;StopFailure&lt;/code&gt;. This event fires after a turn has finally ended with an API error. The script checks MiniMax&amp;rsquo;s service address, &lt;code&gt;rate_limit&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; at the end of the error body; only when all three match does it schedule the wait. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code automatic retry notes&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;StopFailure hook&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;My schedule is Beijing time &lt;strong&gt;00:00, 05:00, 10:00, 15:00, 20:00&lt;/strong&gt;, with an extra ten seconds at each point. A failure at 19:59 waits until 20:00:10. A failure at 21:30 waits until 00:00:10 the next day. I look for the next time slot inside the day directly, since eight in the evening to midnight is only four hours apart.&lt;/p&gt;
+&lt;aside class=&#34;rich-callout rich-callout--note&#34;&gt;
+    &lt;strong&gt;Reset Times Follow Your Own Account&lt;/strong&gt;
+    &lt;p&gt;When I set up this table, I used the times this account gave me. MiniMax&amp;rsquo;s current M Plan documentation also describes a window counted from the first use, plus a weekly quota that resets on its own, so readers should adjust the &lt;code&gt;RESET_HOURS&lt;/code&gt; in the script according to what their own console shows. &lt;a class=&#34;link&#34; href=&#34;https://platform.minimax.cn/docs/m-plan/faq&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;MiniMax plan usage notes&lt;/a&gt;&lt;/p&gt;
+
+&lt;/aside&gt;
+
+&lt;p&gt;Once the time comes, the timer process exits with code 2 and writes a prompt to resume the task to standard error. Claude Code&amp;rsquo;s &lt;code&gt;asyncRewake&lt;/code&gt; hands that prompt back to the same, still-open interactive session and starts a new round of requests. That round can make use of the existing conversation and tool results, while the actual execution still goes through the session&amp;rsquo;s permission flow. Closing the window ends the wait. In practice &lt;code&gt;claude -p&lt;/code&gt; exits right after the error, so the applicable scenario is the ordinary interactive terminal. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code async hooks&lt;/a&gt;&lt;/p&gt;
+&lt;h2 id=&#34;what-the-wait-is-bound-to&#34;&gt;What the Wait Is Bound To
+&lt;/h2&gt;&lt;p&gt;The hook is registered only once, in &lt;code&gt;~/.claude/settings.json&lt;/code&gt;. Every time Claude Code enters a final failure, it can call the script once. The script uses two identifiers. &lt;code&gt;session_id&lt;/code&gt; decides which session this wait belongs to, and it is also the scope of the timing lock. &lt;code&gt;prompt_id&lt;/code&gt; records which turn of that session is to be resumed. Each timing plan records the process id, the request identifier, the retry time, and the wake-up flag.&lt;/p&gt;
+&lt;p&gt;The first version wrote its state per process, evicting stale jobs by comparing the newest prompt. If I retried manually once and hit &lt;code&gt;2056&lt;/code&gt; again, a new timer could pop up before the old one had exited. Now a short lock serializes the plan updates, and a timing lock is held by the single waiting process. Repeat events for the same request return immediately. If I sent a new request myself and it also ended with the quota exhausted while the original plan was still waiting, the new failure updates the request id to be resumed and keeps the already scheduled wake-up time. When the original timer has already exited, the new event takes over. A request that was really woken up leaves a flag behind, so a late repeat event won&amp;rsquo;t start another round. Different sessions each take their own lock.&lt;/p&gt;
+&lt;p&gt;When upgrading, I kept the old process that was already waiting for midnight. When the new version recognizes that leftover record, it lets the old process finish the wait it has already scheduled. After the change, I can still read the time of that wait from the status line.&lt;/p&gt;
+&lt;h2 id=&#34;seeing-in-the-window-that-it-really-is-waiting&#34;&gt;Seeing in the Window That It Really Is Waiting
+&lt;/h2&gt;&lt;p&gt;The first hands-on verification is the easiest one to misjudge. The terminal shows &lt;code&gt;Goal paused&lt;/code&gt; and the cursor returns to the input box, which looks like both retry mechanisms have stopped. Only after checking the processes did I see that &lt;code&gt;StopFailure&lt;/code&gt; had already started a Python timer. Now the scheduled time and a countdown show below the input box, refreshing every five seconds.&lt;/p&gt;
+&lt;h3 id=&#34;terminal-status-line-preview&#34;&gt;Terminal Status Line Preview
+&lt;/h3&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
+	width=&#34;1280&#34;
+	height=&#34;646&#34;
+	
+	loading=&#34;lazy&#34;
+	
+		alt=&#34;Preview of the simulated terminal status line. A 256k input takes 26% of the 1M context and 50% of the compacted window. While waiting it shows the retry time and a countdown, and after the response arrives it shows the time of the last retry.&#34;
+	
+	
+		class=&#34;gallery-image&#34; 
+		data-flex-grow=&#34;198&#34;
+		data-flex-basis=&#34;475px&#34;
+	
+&gt;&lt;/p&gt;
+&lt;p&gt;The token usage and the waiting times in the picture come from simulated tests. In local sessions of Claude Code 2.1.336 and newer, with auto-compaction enabled, &lt;code&gt;used_percentage&lt;/code&gt; uses the actual compacted window as its denominator. The first version put it next to the model&amp;rsquo;s total capacity. Now model occupancy is computed on its own as input tokens divided by the model capacity, and the compaction progress uses Claude Code&amp;rsquo;s field directly. The same 256k input takes about 26% of a 1M model window and 50% of a 512k compacted window. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/statusline#context-window-fields&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code context window field notes&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;Only the records that belong to the current session, correspond to the latest request, and still have a live process are shown as waiting. Once the time comes, the hook submits the wake-up, and the status line shows whether the request has been sent, based on the main thread record. Only when the model responds does it show &amp;ldquo;response received&amp;rdquo;, and if the same turn hits an API error again it shows &amp;ldquo;retry failed&amp;rdquo;. Another manually started round of requests and subtask replies are not counted as the result of this retry. In a real session on December 9, the run resumed automatically at 00:00:10 Beijing time, the model response came back afterwards, and I read this receipt with the updated status line. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/statusline&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code status line&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;At first I thought I had to reopen Claude Code. Later I took an already-open session specifically for the verification: first let it report an error, then replaced the user settings from outside. The log shows the session loaded the new configuration. The original window sent the next round of requests and, after receiving &lt;code&gt;2056&lt;/code&gt; once more, the hook picked up the same session on time. The failure rounds that had already ended before the install were not triggered retroactively. So once the configuration has loaded, you can simply type &amp;ldquo;keep going with the task from before&amp;rdquo; in the original window and let the new request enter this flow. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/settings#when-edits-take-effect&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code settings hot reload&lt;/a&gt;&lt;/p&gt;
+&lt;h2 id=&#34;how-i-verified-it&#34;&gt;How I Verified It
+&lt;/h2&gt;&lt;p&gt;I stood up an Anthropic-compatible mock interface listening only on &lt;code&gt;127.0.0.1&lt;/code&gt;, and started a real Claude Code with a separate &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;, a placeholder token, and a test working directory. The mock interface returns &lt;code&gt;429&lt;/code&gt;, &lt;code&gt;rate_limit_error&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; error verbatim. During the test stage I used &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; and the mock response&amp;rsquo;s &lt;code&gt;X-Should-Retry: false&lt;/code&gt; to reach the final failure early. The production configuration keeps the native retries.&lt;/p&gt;
+&lt;p&gt;The test launcher only shortens the script&amp;rsquo;s retry time, while all of the CLI&amp;rsquo;s model requests go through the local mock interface. The first integration test used 3 seconds to verify the wake-up; the final version stretched it to 13 seconds, so the terminal has time to display and refresh the countdown. The mock service only returns a success stream for requests that contain the &lt;code&gt;[MiniMax 2056]&lt;/code&gt; resume marker, and that stream contains a fixed &lt;code&gt;MOCK-RECOVERY-OK&lt;/code&gt;. I watched the terminal, the Claude Code debug log, and the server-side HTTP status at the same time.&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;Acceptance item&lt;/th&gt;
+					&lt;th&gt;Operation&lt;/th&gt;
+					&lt;th&gt;Result&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Timing and error routing&lt;/td&gt;
+					&lt;td&gt;Test around the five scheduled times, across days and years, UTC to Beijing time, an ordinary 429, &lt;code&gt;2062&lt;/code&gt;, and other service addresses&lt;/td&gt;
+					&lt;td&gt;Only the specified MiniMax error enters the fixed-time wait&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Concurrent events in one session&lt;/td&gt;
+					&lt;td&gt;Start 12 hook invocations at the same time in the same turn; then send 6 more concurrent events for a new request in the same session&lt;/td&gt;
+					&lt;td&gt;Only one process does the timing, the original time is reused, and only one wake-up is sent&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Different sessions and abnormal exit&lt;/td&gt;
+					&lt;td&gt;Two sessions wait at the same time; additionally terminate one test timer process and resend the event&lt;/td&gt;
+					&lt;td&gt;The two sessions wait independently, the lock is released after the process exits, and later events can take over&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Hot reload in the original window&lt;/td&gt;
+					&lt;td&gt;Write the user settings after the first error in an existing session, then start a new request in the same window&lt;/td&gt;
+					&lt;td&gt;The debug log records the settings update, and the error and the resumption of the new request land in the same session&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Status line and &lt;code&gt;/goal&lt;/code&gt;&lt;/td&gt;
+					&lt;td&gt;Let the real CLI see the mock &lt;code&gt;2056&lt;/code&gt;, and wait out the 13 seconds&lt;/td&gt;
+					&lt;td&gt;The terminal first shows &lt;code&gt;Goal paused&lt;/code&gt; and the countdown, then sends a new model request and receives a 200&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Context accounting and retry receipt&lt;/td&gt;
+					&lt;td&gt;Simulate a 256k input and a 512k compacted window, then run one failure-to-success cycle through the loopback interface&lt;/td&gt;
+					&lt;td&gt;Model window occupancy shows 26%, the compaction progress shows 50%, and the same session shows the receipt only after the model responds&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;Non-interactive boundary&lt;/td&gt;
+					&lt;td&gt;Give &lt;code&gt;claude -p&lt;/code&gt; the same mock error&lt;/td&gt;
+					&lt;td&gt;The command reports the error and exits&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;details class=&#34;rich-details&#34;&gt;
+    &lt;summary&gt;Why the Second Request Cannot Simply Be Let Through&lt;/summary&gt;
+    &lt;div&gt;&lt;p&gt;At first I had the mock server &amp;ldquo;return 429 the first time and let the second one through&amp;rdquo;. The terminal did succeed, but the debug log had no record of the hook running. Claude Code&amp;rsquo;s own follow-up request had already grabbed the 200 first. Only after I changed the pass-through condition to the marker injected by the hook could the acceptance test tell who had triggered the request.&lt;/p&gt;
+&lt;/div&gt;
+&lt;/details&gt;
+
+&lt;p&gt;What this test verifies is that the client does send the request again when the time comes. Whether the real plan has recovered still depends on the quota status MiniMax returns.&lt;/p&gt;
+&lt;h2 id=&#34;configuration-and-script-attachments&#34;&gt;Configuration and Script Attachments
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;a href=&#34;settings.json&#34; download=&#34;settings.json&#34;&gt;Download settings.json&lt;/a&gt;. Contains the MiniMax integration, the model mapping, the status line, and the hook; the keys have been replaced with placeholders.&lt;/li&gt;
+&lt;li&gt;&lt;a href=&#34;minimax-retry.py&#34; download=&#34;minimax-retry.py&#34;&gt;Download minimax-retry.py&lt;/a&gt;. Contains the fixed-time wait, the per-session ownership, the context ratios, and the retry receipt.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Save the script to &lt;code&gt;~/.claude/hooks/minimax-retry.py&lt;/code&gt;. On Windows you can query the absolute path of Python with &lt;code&gt;(Get-Command python.exe).Source&lt;/code&gt;. Open the downloaded configuration file and replace the two Python paths, the two script paths, and &lt;code&gt;REPLACE_WITH_YOUR_MINIMAX_TOKEN_PLAN_KEY&lt;/code&gt; with your local values. If you already have user settings, merge them under &lt;code&gt;env&lt;/code&gt;, &lt;code&gt;statusLine&lt;/code&gt;, and &lt;code&gt;hooks.StopFailure&lt;/code&gt;, keeping a single fixed-time retry entry. After saving, you can type &lt;code&gt;/hooks&lt;/code&gt; in the terminal to see &lt;code&gt;StopFailure&lt;/code&gt;.&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;timeout&lt;/code&gt; is the hook&amp;rsquo;s wait ceiling; 18,060 seconds leave room for the longest five-hour interval, ten seconds of slack, and a little startup overhead. The unit of &lt;code&gt;refreshInterval&lt;/code&gt; is seconds as well, and it is used to refresh the status line.&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;Writing Notes&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;How do I change the retry logic of local claude code? Right now I use the Minimax plan, which resets the quota automatically every five hours — midnight, 5 a.m., 10 a.m., 3 p.m. and 8 p.m. every day all reset the quota. I want to add fixed-time retry logic on top of the original claude code retry mechanism: when I hit the error that says the quota is gone, the next time slot should automatically start the retry logic again: &lt;code&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/code&gt;&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;$blog-writer-free Organize what we just discussed into a technical blog post, and also include how you did the acceptance testing&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Does the hook you just built require restarting the session to take effect? It won&amp;rsquo;t work in a session that is already open, right?&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Let me hold off on the draft for now. I just tested it: it retried ten times, which is the built-in mechanism, and then stopped: ❯ continue&lt;/p&gt;
+&lt;p&gt;∷ &lt;code&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/code&gt;&lt;/p&gt;
+&lt;p&gt;∷ Goal paused · the request was rate limited · send a message to retry&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;It still needs some optimization: I need to see the hook&amp;rsquo;s status inside the terminal session, otherwise I won&amp;rsquo;t know whether the script actually took effect&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;And another thing, for the same session you won&amp;rsquo;t spawn a bunch of hooks, will you? What is the hook bound to right now?&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Optimize it: a single session may only have one hook, more than one and everything gets tangled. When you are done, write the blog post based on all the content of this session; it needs to carry the complete claude code configuration and the hook script, and remember not to put the key material in there — mask it.&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Put the complete script and configuration file in the blog as attachments, instead of showing the full code in the body of the post&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Analyze the current claude code setup, and how the status line could be optimized further&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Fix the problems you found, update the content and the attachments of the blog, and put a preview of the result in the blog&lt;/p&gt;
+&lt;/blockquote&gt;
+
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        <item>
         <title>Claude4 released, attempting to develop: Hugo tags, hyperlink translation assistant</title>
         <link>https://ttf248.life/en/p/claude-4-release-hugo-tags-hyperlink-translation-assistant/</link>
         <pubDate>Sat, 24 May 2025 03:05:31 +0800</pubDate>
@@ -123,6 +277,125 @@ Confirm to generate full translation cache? (y/n): y
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  0. Exit the program
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;</description>
+        </item>
+        <item>
+        <title>- Batch update local Git repositories and resolve legacy permission issues.</title>
+        <link>https://ttf248.life/en/p/bulk-update-local-git-and-legacy-permissions/</link>
+        <pubDate>Thu, 19 Oct 2023 14:16:22 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/bulk-update-local-git-and-legacy-permissions/</guid>
+        <description>&lt;p&gt;The projects within the team have dependencies on each other, and due to historical reasons, submodules haven’t been used to manage these project dependencies. Daily development requires manually updating the repository code one by one, otherwise various strange issues may arise.&lt;/p&gt;
+&lt;p&gt;Referring to online resources, the structure is generally similar. A local manual repository directory (&lt;strong&gt;git_list.txt&lt;/strong&gt;) is maintained, and a script iterates through the directories to perform an update in one go. Before starting each project, this script needs to be executed.&lt;/p&gt;
+&lt;h2 id=&#34;linux&#34;&gt;linux
+&lt;/h2&gt;&lt;p&gt;create new file: batch_pull.sh&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#!/bin/bash
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;echo&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;============ Updating Repository ===================&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Check if git_list.txt exists&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;[&lt;/span&gt; ! -f &lt;span class=&#34;s2&#34;&gt;&amp;#34;git_list.txt&amp;#34;&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;]&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;then&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;nb&#34;&gt;echo&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;git_list.txt file does not exist! Please create and add the Git repository URLs to pull.&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;nb&#34;&gt;exit&lt;/span&gt; &lt;span class=&#34;m&#34;&gt;1&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;else&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;nb&#34;&gt;echo&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;============ Detected Git Repository List File ===================&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;fi&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Read each URL from git_list.txt and execute the pull operation&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;while&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;read&lt;/span&gt; -r url&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;do&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;[&lt;/span&gt; -d &lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$url&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;]&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;then&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$url&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;||&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;continue&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    git pull
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; ..
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;nb&#34;&gt;echo&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Pull &lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$url&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt; completed!&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;nb&#34;&gt;echo&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;========================================&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;k&#34;&gt;else&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;nb&#34;&gt;echo&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Directory &lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$url&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt; does not exist, skipping pull.&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;k&#34;&gt;fi&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;done&lt;/span&gt; &amp;lt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;git_list.txt&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;windows&#34;&gt;Windows
+&lt;/h2&gt;&lt;p&gt;Create a new file: batch_pull.bat&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-batch&#34; data-lang=&#34;batch&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;@&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;echo&lt;/span&gt; off
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;chcp 65001 &lt;span class=&#34;p&#34;&gt;&amp;gt;&lt;/span&gt; nul
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;rem Enter the directory of the script&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;cd&lt;/span&gt; /d &lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;%~dp0&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;rem Check if git_list.txt exists&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;not&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;exist&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;git_list.txt&amp;#34;&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;k&#34;&gt;echo&lt;/span&gt; git_list.txt file does not exist! Please create and add the Git repository URLs you want to pull.
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;k&#34;&gt;exit&lt;/span&gt; /b 1
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;else&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;k&#34;&gt;echo&lt;/span&gt; ============ Detected Git repository list file =========
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;rem Read each URL from git_list.txt and execute the pull operation&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;for&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;/f&lt;/span&gt; &lt;span class=&#34;se&#34;&gt;%%&lt;/span&gt;i &lt;span class=&#34;k&#34;&gt;in&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;git_list.txt&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;do&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;exist&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;se&#34;&gt;%%&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;i&amp;#34;&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;pushd&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;se&#34;&gt;%%&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;i&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    git pull
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;popd&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;echo&lt;/span&gt; Pull &lt;span class=&#34;se&#34;&gt;%%&lt;/span&gt;i completed!
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;echo&lt;/span&gt; ========================================
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;else&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;echo&lt;/span&gt; Directory &lt;span class=&#34;se&#34;&gt;%%&lt;/span&gt;i does not exist, skipping pull.
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;  &lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;historical-issues&#34;&gt;Historical Issues
+&lt;/h3&gt;&lt;p&gt;Also addressed the &lt;code&gt;git&lt;/code&gt; folder permission files encountered after reinstalling the system: &lt;strong&gt;Fatal error &amp;ldquo;unsafe repository (&amp;rsquo;/home/repon&amp;rsquo; is owned by someone else)&amp;rdquo;&lt;/strong&gt;.
+Most suggested solutions online originate from &lt;code&gt;stack overflow&lt;/code&gt;:&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;Add trust to the repository directory: &lt;code&gt;git config --global --add safe.directory /home/repon&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;Manually modify the configuration file &lt;code&gt;.gitconfig&lt;/code&gt;, specifying the directory to add trust&lt;/li&gt;
+&lt;/ol&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;[&lt;/span&gt;safe&lt;span class=&#34;o&#34;&gt;]&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;nv&#34;&gt;directory&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; /home/repon
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;After using this method, repository updates are normal, but there are many warning messages displayed in the console every time &lt;code&gt;git pull&lt;/code&gt; is executed, indicating owner errors.&lt;/p&gt;
+&lt;h3 id=&#34;desktop-system-reinstallation&#34;&gt;Desktop System Reinstallation
+&lt;/h3&gt;&lt;p&gt;Machines developed for a long time without system reinstallation, the system partition contained an explosion of garbage files, so I took some time to reinstall the system and encountered this permission issue again. Previous scripts would not run because the permissions were incomplete.&lt;/p&gt;
+&lt;p&gt;Using the new approach, directly add &lt;code&gt;*&lt;/code&gt;, so that &lt;code&gt;git&lt;/code&gt; automatically trusts all directories.&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git config --global --add safe.directory &lt;span class=&#34;s2&#34;&gt;&amp;#34;*&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;hr&gt;
+&lt;p&gt;It is suspected to be a user permission problem, or whether everyone has not adapted to the &lt;code&gt;windows&lt;/code&gt; platform. There are similar &lt;code&gt;chown&lt;/code&gt; commands.  You can modify folder ownership. Of course, if your directories are few, manually modifying ownership also works. However, this work computer has added domain information. I don&amp;rsquo;t know if it&amp;rsquo;s an abnormal domain deployed by the company or whether there is an anomaly in the local system settings. The user list cannot find the user used for login, and finally processed through command-line operations.&lt;/p&gt;
+&lt;p&gt;With administrator permissions, execute the &lt;code&gt;powershell&lt;/code&gt; script &lt;code&gt;change_ower.ps1&lt;/code&gt;, remember to adjust the script file encoding to &lt;code&gt;gbk&lt;/code&gt; so that it doesn&amp;rsquo;t display garbled characters in Chinese operating systems.&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c&#34;&gt;# Get the current user&amp;#39;s username&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nv&#34;&gt;$currentUserName&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;no&#34;&gt;System.Security.Principal.WindowsIdentity&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;]::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;GetCurrent&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;().&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;Name&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c&#34;&gt;# Set PowerShell&amp;#39;s character encoding to UTF-8&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;no&#34;&gt;Console&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;]::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;OutputEncoding&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;no&#34;&gt;System.Text.Encoding&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;]::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;UTF8&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c&#34;&gt;# The root directory path to change ownership&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nv&#34;&gt;$rootDirectory&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;G:\workspace&amp;#34;&lt;/span&gt;  &lt;span class=&#34;c&#34;&gt;# Replace with the actual directory path&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c&#34;&gt;# Recursively iterate through directories and change file and folder owners&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;Get-ChildItem&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;-Path&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$rootDirectory&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;-Recurse&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;|&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;ForEach-Object&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;nv&#34;&gt;$itemPath&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$_&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;FullName&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;c&#34;&gt;# Check if it&amp;#39;s a file or a folder&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$_&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;-is&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;no&#34;&gt;System.IO.DirectoryInfo&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;])&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;c&#34;&gt;# If it&amp;#39;s a folder, use icacls to change the owner permission&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;nv&#34;&gt;$icaclsResult&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;icacls&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$itemPath&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;setowner&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$currentUserName&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;2&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt;&lt;span class=&#34;mf&#34;&gt;1&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$LASTEXITCODE&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;-eq&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;nb&#34;&gt;Write-Host&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Changed the owner of folder &lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$itemPath&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt; to &lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$currentUserName&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;else&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;nb&#34;&gt;Write-Host&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Unable to change the owner of folder &lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$itemPath&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;. Error information: &lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$icaclsResult&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;else&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;c&#34;&gt;# If it&amp;#39;s a file, use icacls to change the owner permission&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;nv&#34;&gt;$takeownResult&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;icacls&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$itemPath&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;setowner&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$currentUserName&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;2&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt;&lt;span class=&#34;mf&#34;&gt;1&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$LASTEXITCODE&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;-eq&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;c&#34;&gt;# Write-Host &amp;#34;Changed the owner of file $itemPath to $currentUserName&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;else&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;nb&#34;&gt;Write-Host&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Unable to change the owner of file &lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$itemPath&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;. Error information: &lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$takeownResult&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Unexpected situations still occurred, and the Chinese information output by the script was garbled. I tried setting the console character encoding and adjusting the script encoding, but the output was all garbled.  It is likely that my brain wasn&amp;rsquo;t clear at all. I tried enabling the beta feature in Control Panel - Region - Language Settings to globally enable Unicode encoding, and the script executed normally. Several development software programs could not work properly. Later, when reviewing materials, I remembered to adjust the script file encoding to &lt;code&gt;gbk&lt;/code&gt;.&lt;/p&gt;
+&lt;h2 id=&#34;resources&#34;&gt;Resources
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://ganzhixiong.com/p/f1b9f4fc/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;https://ganzhixiong.com/p/f1b9f4fc/&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://stackoverflow.com/questions/71901632/fatal-error-unsafe-repository-home-repon-is-owned-by-someone-else&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;https://stackoverflow.com/questions/71901632/fatal-error-unsafe-repository-home-repon-is-owned-by-someone-else&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;</description>
         </item>
         
     </channel>

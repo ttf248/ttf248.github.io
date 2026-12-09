@@ -1,18 +1,18 @@
 <!DOCTYPE html>
 <html lang="en" dir="ltr" data-theme="editorial" data-code-copy="Copy code" data-code-copied="Copied" data-code-expand="Expand all" data-code-collapse="Collapse code">
 <head><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="This article analyzes why unordered_map::find can return the expected key while the value is updated from the wrong input. A function-local static lambda is initialized only once, so its reference capture continues to refer to the object bound during the first call. Later calls may therefore reuse stale data; accessing the object after its lifetime ends is what creates a dangling-reference error and undefined behavior. Pass the current input as an explicit lambda parameter instead.\n">
-<title>A Static Lambda in C&#43;&#43; Can Keep Using the First Input</title>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="There is one kind of C++ problem that is especially good at leading people astray: unordered_map::find plainly hits, it-&gt;first is right too, but then you look at the fields inside it-&gt;second and they look like the data of a completely different key — a symptom that usually makes people suspect the container itself first.\nThe first reaction is normally to think the map is broken, or that a hash collision scrambled the data. But unordered_map is not that mysterious. Once the lookup hits and the key and the value still do not match, the more common cause is not a failing container but that you were already writing to the wrong place while updating the value.\nThe trap recorded in this post is that a static lambda inside a function, on its very first initialization, captured through [&amp;] the object referenced by current_input. The closure gets reused by later calls, but the captures are never rebound; if a later call passes a different input object, it still reads the object from the first call. While that object is still alive you get writes of stale data; only accessing it after it has been destroyed forms a dangling reference and triggers undefined behavior.\n">
+<title>unordered_map Finds the Key but Returns the Wrong Value: A Memory Incident Caused by a Static Lambda</title>
 
 <link rel='canonical' href='https://ttf248.life/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/'>
 
-<link rel="stylesheet" href="/scss/style.min.5e91a07bf0a1c1ffa0430ff74cceaaefe6ed9cc945713ca2f65c04c837446a5e.css"><meta property='og:title' content="A Static Lambda in C++ Can Keep Using the First Input">
-<meta property='og:description' content="This article analyzes why unordered_map::find can return the expected key while the value is updated from the wrong input. A function-local static lambda is initialized only once, so its reference capture continues to refer to the object bound during the first call. Later calls may therefore reuse stale data; accessing the object after its lifetime ends is what creates a dangling-reference error and undefined behavior. Pass the current input as an explicit lambda parameter instead.\n">
+<link rel="stylesheet" href="/scss/style.min.5e91a07bf0a1c1ffa0430ff74cceaaefe6ed9cc945713ca2f65c04c837446a5e.css"><meta property='og:title' content="unordered_map Finds the Key but Returns the Wrong Value: A Memory Incident Caused by a Static Lambda">
+<meta property='og:description' content="There is one kind of C++ problem that is especially good at leading people astray: unordered_map::find plainly hits, it-&gt;first is right too, but then you look at the fields inside it-&gt;second and they look like the data of a completely different key — a symptom that usually makes people suspect the container itself first.\nThe first reaction is normally to think the map is broken, or that a hash collision scrambled the data. But unordered_map is not that mysterious. Once the lookup hits and the key and the value still do not match, the more common cause is not a failing container but that you were already writing to the wrong place while updating the value.\nThe trap recorded in this post is that a static lambda inside a function, on its very first initialization, captured through [&amp;] the object referenced by current_input. The closure gets reused by later calls, but the captures are never rebound; if a later call passes a different input object, it still reads the object from the first call. While that object is still alive you get writes of stale data; only accessing it after it has been destroyed forms a dangling reference and triggers undefined behavior.\n">
 <meta property='og:url' content='https://ttf248.life/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/'>
 <meta property='og:site_name' content='Uncle Xiang&#39;s Notebook'>
-<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='C&#43;&#43;' /><meta property='article:tag' content='troubleshooting' /><meta property='article:tag' content='lambda' /><meta property='article:published_time' content='2026-03-16T20:18:18&#43;08:00'/><meta property='article:modified_time' content='2026-12-08T14:03:05&#43;08:00'/>
-<meta name="twitter:title" content="A Static Lambda in C++ Can Keep Using the First Input">
-<meta name="twitter:description" content="This article analyzes why unordered_map::find can return the expected key while the value is updated from the wrong input. A function-local static lambda is initialized only once, so its reference capture continues to refer to the object bound during the first call. Later calls may therefore reuse stale data; accessing the object after its lifetime ends is what creates a dangling-reference error and undefined behavior. Pass the current input as an explicit lambda parameter instead.\n">
+<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='C&#43;&#43;' /><meta property='article:tag' content='troubleshooting' /><meta property='article:tag' content='lambda' /><meta property='article:published_time' content='2026-03-16T20:18:18&#43;08:00'/><meta property='article:modified_time' content='2026-12-09T10:40:28&#43;08:00'/>
+<meta name="twitter:title" content="unordered_map Finds the Key but Returns the Wrong Value: A Memory Incident Caused by a Static Lambda">
+<meta name="twitter:description" content="There is one kind of C++ problem that is especially good at leading people astray: unordered_map::find plainly hits, it-&gt;first is right too, but then you look at the fields inside it-&gt;second and they look like the data of a completely different key — a symptom that usually makes people suspect the container itself first.\nThe first reaction is normally to think the map is broken, or that a hash collision scrambled the data. But unordered_map is not that mysterious. Once the lookup hits and the key and the value still do not match, the more common cause is not a failing container but that you were already writing to the wrong place while updating the value.\nThe trap recorded in this post is that a static lambda inside a function, on its very first initialization, captured through [&amp;] the object referenced by current_input. The closure gets reused by later calls, but the captures are never rebound; if a later call passes a different input object, it still reads the object from the first call. While that object is still alive you get writes of stale data; only accessing it after it has been destroyed forms a dangling reference and triggers undefined behavior.\n">
     <link rel="shortcut icon" href="/favicon-16x16.png" />
 
       <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
@@ -28,7 +28,7 @@
           gtag('js', new Date());
           gtag('config', 'G-73CVP7MPC8');
         }
-      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/en/","name":"Uncle Xiang's Notebook","position":1},{"@type":"ListItem","item":"https://ttf248.life/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/","name":"A Static Lambda in C++ Can Keep Using the First Input","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Codex (GPT-5)"},"dateModified":"2026-12-08T14:03:05+08:00","datePublished":"2026-03-16T20:18:18+08:00","headline":"A Static Lambda in C++ Can Keep Using the First Input","inLanguage":"en","mainEntityOfPage":"https://ttf248.life/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/"}</script></head>
+      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/en/","name":"Uncle Xiang's Notebook","position":1},{"@type":"ListItem","item":"https://ttf248.life/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/","name":"unordered_map Finds the Key but Returns the Wrong Value: A Memory Incident Caused by a Static Lambda","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Codex (GPT-5)"},"dateModified":"2026-12-09T10:40:28+08:00","datePublished":"2026-03-16T20:18:18+08:00","headline":"unordered_map Finds the Key but Returns the Wrong Value: A Memory Incident Caused by a Static Lambda","inLanguage":"en","mainEntityOfPage":"https://ttf248.life/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/"}</script></head>
 <body class="
     article-page">
     <script>
@@ -227,31 +227,27 @@
     <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
         <div class="article-toc-rail__header">
             <span data-article-toc-current>On this page</span>
-            <small data-article-reading-remaining data-template="About #MINUTES min left">About 3 min left</small>
+            <small data-article-reading-remaining data-template="About #MINUTES min left">About 7 min left</small>
         </div>
         <nav id="article-toc-navigation">
   <ol>
-    <li><a href="#the-first-calls-input-can-be-reused">The First Call&rsquo;s Input Can Be Reused</a></li>
-    <li><a href="#technical-principle-analysis">Technical Principle Analysis</a></li>
-    <li><a href="#solutions-and-engineering-practices">Solutions and Engineering Practices</a>
-      <ol>
-        <li><a href="#1-eliminate-implicit-capture-use-explicit-parameters">1. Eliminate Implicit Capture, Use Explicit Parameters</a></li>
-        <li><a href="#2-do-not-store-call-specific-captures-in-a-static-closure">2. Do not store call-specific captures in a <code>static</code> closure</a></li>
-        <li><a href="#3-reinforcement-consistency-verification-and-dynamic-detection">3. Reinforcement Consistency Verification and Dynamic Detection</a></li>
-      </ol>
-    </li>
-    <li><a href="#conclusion">Conclusion</a></li>
+    <li><a href="#start-with-the-little-move-that-looks-like-an-optimization">Start With the Little Move That Looks Like an Optimization</a></li>
+    <li><a href="#why-the-symptom-looks-like-the-map-looked-up-the-wrong-key">Why the Symptom Looks Like the Map Looked Up the Wrong Key</a></li>
+    <li><a href="#do-not-let-a-static-closure-capture-the-data-of-the-current-call">Do Not Let a Static Closure Capture the Data of the Current Call</a></li>
+    <li><a href="#when-debugging-first-prove-that-the-key-and-the-value-are-the-same-thing">When Debugging, First Prove That the Key and the Value Are the Same Thing</a></li>
+    <li><a href="#the-real-lesson">The Real Lesson</a></li>
+    <li><a href="#references">References</a></li>
   </ol>
 </nav>
     </section>
 </aside>
 
-<article class="main-article has-lead" data-reading-minutes="3">
+<article class="main-article has-lead" data-reading-minutes="7">
     <header class="article-header">
     <div class="article-details">
     <div class="article-title-wrapper">
         
-            <h1 class="article-title">A Static Lambda in C&#43;&#43; Can Keep Using the First Input</h1>
+            <h1 class="article-title">unordered_map Finds the Key but Returns the Wrong Value: A Memory Incident Caused by a Static Lambda</h1>
         
     
         
@@ -288,7 +284,7 @@
 
 
 
-                    <time class="article-time--reading">2 minute read</time>
+                    <time class="article-time--reading">5 minute read</time>
                     
                 </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
                     <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
@@ -332,7 +328,7 @@
     
         
     <details id="post-archive-versions" class="post-archive-versions">
-        <summary>Version history · 4</summary>
+        <summary>Version history · 5</summary>
         
             
     <button type="button" class="post-review-button" data-review-open hidden
@@ -354,6 +350,9 @@
                         <option value="current" data-url="/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/">Current version</option>
                         
                             
+                            <option value="baaf12d4c07eda960cd511b1dbe54fed562433b8" data-url="/en/post-history/5c5a6baccabf1c9524aa/baaf12d4c07eda960cd511b1dbe54fed562433b8/">Dec 08, 2026 14:03 · baaf12d4</option>
+                        
+                            
                             <option value="f3f1277a765dd10862acf5a79eceaf6057bd012a" data-url="/en/post-history/5c5a6baccabf1c9524aa/f3f1277a765dd10862acf5a79eceaf6057bd012a/">Sep 29, 2026 10:32 · f3f1277a</option>
                         
                             
@@ -371,6 +370,9 @@
                 <label class="post-review__choice"><span id="post-review-label-1">Target version</span>
                     <select aria-labelledby="post-review-label-1">
                         <option value="current" data-url="/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/">Current version</option>
+                        
+                            
+                            <option value="baaf12d4c07eda960cd511b1dbe54fed562433b8" data-url="/en/post-history/5c5a6baccabf1c9524aa/baaf12d4c07eda960cd511b1dbe54fed562433b8/">Dec 08, 2026 14:03 · baaf12d4</option>
                         
                             
                             <option value="f3f1277a765dd10862acf5a79eceaf6057bd012a" data-url="/en/post-history/5c5a6baccabf1c9524aa/f3f1277a765dd10862acf5a79eceaf6057bd012a/">Sep 29, 2026 10:32 · f3f1277a</option>
@@ -403,6 +405,17 @@
         
         
             <ul class="post-archive-list">
+                
+                    <li>
+                        
+                            <a href="/en/post-history/5c5a6baccabf1c9524aa/baaf12d4c07eda960cd511b1dbe54fed562433b8/">A Static Lambda in C&#43;&#43; Can Keep Using the First Input</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-12-08T14:03:05&#43;08:00">Dec 08, 2026 14:03</time>
+
+                            <code>baaf12d4</code>
+                        </span>
+                    </li>
                 
                     <li>
                         
@@ -456,7 +469,9 @@
 
     
     <div class="article-lead article-prose">
-        <p>This article analyzes why <code>unordered_map::find</code> can return the expected key while the value is updated from the wrong input. A function-local <code>static</code> lambda is initialized only once, so its reference capture continues to refer to the object bound during the first call. Later calls may therefore reuse stale data; accessing the object after its lifetime ends is what creates a dangling-reference error and undefined behavior. Pass the current input as an explicit lambda parameter instead.</p>
+        <p>There is one kind of C++ problem that is especially good at leading people astray: <code>unordered_map::find</code> plainly hits, <code>it-&gt;first</code> is right too, but then you look at the fields inside <code>it-&gt;second</code> and they look like the data of a completely different key — a symptom that usually makes people suspect the container itself first.</p>
+<p>The first reaction is normally to think the map is broken, or that a hash collision scrambled the data. But <code>unordered_map</code> is not that mysterious. Once the lookup hits and the key and the value still do not match, the more common cause is not a failing container but that you were already writing to the wrong place while updating the value.</p>
+<p>The trap recorded in this post is that a <code>static lambda</code> inside a function, on its very first initialization, captured through <code>[&amp;]</code> the object referenced by <code>current_input</code>. The closure gets reused by later calls, but the captures are never rebound; if a later call passes a different input object, it still reads the object from the first call. While that object is still alive you get writes of stale data; only accessing it after it has been destroyed forms a dangling reference and triggers undefined behavior.</p>
     </div>
     
 </div>
@@ -469,16 +484,12 @@
         <summary>On this page</summary>
         <nav id="TableOfContents">
   <ol>
-    <li><a href="#the-first-calls-input-can-be-reused">The First Call&rsquo;s Input Can Be Reused</a></li>
-    <li><a href="#technical-principle-analysis">Technical Principle Analysis</a></li>
-    <li><a href="#solutions-and-engineering-practices">Solutions and Engineering Practices</a>
-      <ol>
-        <li><a href="#1-eliminate-implicit-capture-use-explicit-parameters">1. Eliminate Implicit Capture, Use Explicit Parameters</a></li>
-        <li><a href="#2-do-not-store-call-specific-captures-in-a-static-closure">2. Do not store call-specific captures in a <code>static</code> closure</a></li>
-        <li><a href="#3-reinforcement-consistency-verification-and-dynamic-detection">3. Reinforcement Consistency Verification and Dynamic Detection</a></li>
-      </ol>
-    </li>
-    <li><a href="#conclusion">Conclusion</a></li>
+    <li><a href="#start-with-the-little-move-that-looks-like-an-optimization">Start With the Little Move That Looks Like an Optimization</a></li>
+    <li><a href="#why-the-symptom-looks-like-the-map-looked-up-the-wrong-key">Why the Symptom Looks Like the Map Looked Up the Wrong Key</a></li>
+    <li><a href="#do-not-let-a-static-closure-capture-the-data-of-the-current-call">Do Not Let a Static Closure Capture the Data of the Current Call</a></li>
+    <li><a href="#when-debugging-first-prove-that-the-key-and-the-value-are-the-same-thing">When Debugging, First Prove That the Key and the Value Are the Same Thing</a></li>
+    <li><a href="#the-real-lesson">The Real Lesson</a></li>
+    <li><a href="#references">References</a></li>
   </ol>
 </nav>
     </details>
@@ -487,45 +498,107 @@
     <section class="article-content">
     
     
-    <p>When building high-performance market data services or distributed caches, developers may encounter a &ldquo;ghost event&rdquo;: <code>std::unordered_map</code> finds the expected key, but the value fields look as if they came from another key. One possible cause is a <code>static</code> lambda that keeps using the first call&rsquo;s input object.</p>
-<h2 id="the-first-calls-input-can-be-reused">The First Call&rsquo;s Input Can Be Reused
-</h2><p>When optimizing performance, some developers are accustomed to defining <code>static lambda</code> functions within a function to reduce closure creation overhead. However, when combined with implicit capture using <code>[&amp;]</code>, this can lay a dangerous trap:</p>
+    <h2 id="start-with-the-little-move-that-looks-like-an-optimization">Start With the Little Move That Looks Like an Optimization
+</h2><p>The problematic code looks something like this:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">UpdateCache</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span> <span class="n">Tick</span><span class="o">&gt;&amp;</span> <span class="n">cache</span><span class="p">,</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">current_input</span><span class="p">)</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// Dangerous: static extends the lambda&#39;s lifetime to process level
-</span></span></span><span class="line"><span class="cl">    <span class="c1">// [&amp;] keeps referring to the Tick object bound on the first call
-</span></span></span><span class="line"><span class="cl">    <span class="k">static</span> <span class="k">auto</span> <span class="n">patch_func</span> <span class="o">=</span> <span class="p">[</span><span class="o">&amp;</span><span class="p">](</span><span class="k">auto</span> <span class="n">it</span><span class="p">)</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">current_input</span><span class="p">.</span><span class="n">price</span><span class="p">;</span> <span class="c1">// Later calls still read the first input object
-</span></span></span><span class="line"><span class="cl">    <span class="p">};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">static</span> <span class="k">auto</span> <span class="n">patch</span> <span class="o">=</span> <span class="p">[</span><span class="o">&amp;</span><span class="p">](</span><span class="k">auto</span> <span class="n">it</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">current_input</span><span class="p">.</span><span class="n">price</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">volume</span> <span class="o">=</span> <span class="n">current_input</span><span class="p">.</span><span class="n">volume</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">};</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">cache</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">current_input</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">!=</span> <span class="n">cache</span><span class="p">.</span><span class="n">end</span><span class="p">())</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">patch_func</span><span class="p">(</span><span class="n">it</span><span class="p">);</span> 
+</span></span><span class="line"><span class="cl">        <span class="n">patch</span><span class="p">(</span><span class="n">it</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><h2 id="technical-principle-analysis">Technical Principle Analysis
-</h2><ol>
-<li><strong>Capture target:</strong> The C++ rules say that using a reference captured by reference refers to the entity that reference is bound to, not to the reference variable itself. The closure therefore keeps referring to the first call&rsquo;s <code>Tick</code> object; it does not rebind on later calls. <a class="link" href="https://eel.is/c&#43;&#43;draft/expr.prim.lambda.capture"  target="_blank" rel="noopener"
-    >C++ working draft: Lambda captures</a></li>
-<li><strong>Stale input or dangling access:</strong> If the first <code>Tick</code> object is still alive, the lambda reads old fields. If that object has been destroyed, accessing it is undefined behavior.</li>
-<li><strong>Misleading symptom:</strong> The map lookup can still find key A while the update copies fields from the first input object. This can make the value appear to belong to key B without the container lookup itself being wrong.</li>
-</ol>
-<h2 id="solutions-and-engineering-practices">Solutions and Engineering Practices
-</h2><h3 id="1-eliminate-implicit-capture-use-explicit-parameters">1. Eliminate Implicit Capture, Use Explicit Parameters
-</h3><p>The most reliable approach is to keep the Lambda “stateless” (Stateless), passing all dependent objects through parameters.</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="c1">// Recommended practice: Stateless lambda, explicitly pass src
-</span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">patch</span> <span class="o">=</span> <span class="p">[](</span><span class="k">auto</span> <span class="n">it</span><span class="p">,</span> <span class="k">const</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">src</span><span class="p">)</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">price</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="p">};</span>
-</span></span><span class="line"><span class="cl"><span class="n">patch</span><span class="p">(</span><span class="n">it</span><span class="p">,</span> <span class="n">current_input</span><span class="p">);</span>
-</span></span></code></pre></div><h3 id="2-do-not-store-call-specific-captures-in-a-static-closure">2. Do not store call-specific captures in a <code>static</code> closure
-</h3><p>Do not store a lambda that depends on the current call&rsquo;s input as a function-local <code>static</code>. If the update logic should be reused, keep the lambda stateless and pass the current input as a parameter.</p>
-<h3 id="3-reinforcement-consistency-verification-and-dynamic-detection">3. Reinforcement Consistency Verification and Dynamic Detection
-</h3><ul>
-<li><strong>Assertion Checking</strong>: After updating the logic, add <code>assert(it-&gt;first == it-&gt;second.symbol)</code> to intercept “identity inconsistency” issues during development.</li>
-<li><strong>Tool Assistance</strong>: Enable <code>ASan</code> (AddressSanitizer) and <code>UBSan</code> (UndefinedBehaviorSanitizer) in the test environment. These tools can accurately capture behavior of accessing invalid stack memory and immediately report errors.</li>
+</span></span></code></pre></div><p>The person who wrote this was probably not being lazy — they just wanted to create the lambda one fewer time. <code>patch</code> looks like a small update function, and turning it into <code>static</code> seems to save a bit of overhead.</p>
+<p>What is genuinely dangerous is these two things stacked on top of each other:</p>
+<ul>
+<li><code>static</code> makes this lambda initialize only once, and it stays alive until the process exits;</li>
+<li><code>[&amp;]</code> makes it capture the entity referenced by <code>current_input</code>; a reference capture does not extend that object&rsquo;s lifetime.</li>
 </ul>
-<h2 id="conclusion">Conclusion
-</h2><p>&ldquo;Table lookup errors&rdquo; in C++ can be symptoms of stale inputs or broken lifetime assumptions. <strong>A correct key lookup does not prove that the update used the current input.</strong> When a long-lived closure captures by reference, check which object it refers to and whether that object outlives every use.</p>
+<p>On the first call to <code>UpdateCache</code>, <code>patch</code> gets initialized. Under C++&rsquo;s rules for reference captures, the <code>current_input</code> inside the closure points at the <code>Tick</code> object that the parameter referenced on the first call — it does not store the reference variable of the function parameter itself into the closure — and later calls do not rebind it.</p>
+<p>After the function returns, whether the <code>Tick</code> object passed in the first time is still alive depends on the object lifetime on the caller&rsquo;s side. On the second call, <code>patch</code> still reads the object that was passed in the first time: if it is still alive, the update uses expired input; if it has already been destroyed, then accessing it is undefined behavior. The C++ working draft states explicitly that when a reference captured by reference is odr-used, the expression refers to the entity that reference is bound to. <a class="link" href="https://eel.is/c&#43;&#43;draft/expr.prim.lambda.capture"  target="_blank" rel="noopener"
+    >C++ working draft: Lambda captures</a></p>
+<h2 id="why-the-symptom-looks-like-the-map-looked-up-the-wrong-key">Why the Symptom Looks Like the Map Looked Up the Wrong Key
+</h2><p>What makes this bug confusing is that <code>find</code> may always have been right.</p>
+<p>You look up the map with the <code>symbol</code> of the current input and you get the correct iterator. At this point the container is not wrong. The wrongness happens inside the update function that follows: the <code>current_input.price</code> and <code>current_input.volume</code> it reads still come from the object of the first call; if that object&rsquo;s lifetime has already ended, the read itself triggers undefined behavior.</p>
+<p>If that dead stack memory happens to be reused, the symptom you observe gets very strange:</p>
+<ul>
+<li>The key is A;</li>
+<li>The iterator does indeed point at A;</li>
+<li>But the fields written in look like they came from B;</li>
+<li>And every now and then the behavior shifts because the stack layout changed.</li>
+</ul>
+<p>That easily leads people to misdiagnose it as &ldquo;the map&rsquo;s cache got polluted.&rdquo; The problem is not produced by the map itself but by update logic that keeps reading the object from the first call; only continuing to read after the object has expired turns it into a dangling-reference problem.</p>
+<p>Worse, this kind of problem does not necessarily crash right away. It may just get the field wrong once in a while, get the price wrong once in a while, or become more obvious under heavy concurrency or a different compiler optimization. The less it looks like a crash, the more easily it gets treated as a business data problem.</p>
+<h2 id="do-not-let-a-static-closure-capture-the-data-of-the-current-call">Do Not Let a Static Closure Capture the Data of the Current Call
+</h2><p>This lesson can be stated very directly: do not store a lambda with reference captures that depends on the input of the current call as <code>static</code>. If you want to reuse the update logic, keep the closure stateless and pass the dependencies in through parameters.</p>
+<p>The safe form is to make the lambda stateless and hand every dependency over through arguments:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">UpdateCache</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span> <span class="n">Tick</span><span class="o">&gt;&amp;</span> <span class="n">cache</span><span class="p">,</span> <span class="k">const</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">current_input</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="n">patch</span> <span class="o">=</span> <span class="p">[](</span><span class="k">auto</span> <span class="n">it</span><span class="p">,</span> <span class="k">const</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">src</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">price</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">volume</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">volume</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">};</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">cache</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">current_input</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">!=</span> <span class="n">cache</span><span class="p">.</span><span class="n">end</span><span class="p">())</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">patch</span><span class="p">(</span><span class="n">it</span><span class="p">,</span> <span class="n">current_input</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>If you really want to avoid writing this update logic twice, you can lift it into an ordinary function, or write it as a lambda that captures no local state at all:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">static</span> <span class="k">auto</span> <span class="n">patch</span> <span class="o">=</span> <span class="p">[](</span><span class="k">auto</span> <span class="n">it</span><span class="p">,</span> <span class="k">const</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">src</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">price</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">volume</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">volume</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">};</span>
+</span></span></code></pre></div><p>The key point is not that the word <code>static</code> must never appear, but that it must not quietly smuggle a short-lived object into a long-lived closure.</p>
+<h2 id="when-debugging-first-prove-that-the-key-and-the-value-are-the-same-thing">When Debugging, First Prove That the Key and the Value Are the Same Thing
+</h2><p>When I run into a &ldquo;found it, but the value is wrong&rdquo; problem these days, I first add a few dumb but effective checks.</p>
+<p>For instance, confirm the identity both before and after the update:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">cache</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">current_input</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">it</span> <span class="o">!=</span> <span class="n">cache</span><span class="p">.</span><span class="n">end</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">it</span><span class="o">-&gt;</span><span class="n">first</span> <span class="o">==</span> <span class="n">current_input</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="n">patch</span><span class="p">(</span><span class="n">it</span><span class="p">,</span> <span class="n">current_input</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">it</span><span class="o">-&gt;</span><span class="n">first</span> <span class="o">==</span> <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
+</span></span></code></pre></div><p>These assertions are not there to fix the bug, but to narrow down the scene: was it <code>find</code> that looked up the wrong thing, or was the value written incorrectly after the update?</p>
+<p>The test environment should also turn on the tools:</p>
+<ul>
+<li><code>AddressSanitizer</code> to catch accesses to dead stack memory;</li>
+<li><code>UndefinedBehaviorSanitizer</code> to catch undefined behavior;</li>
+<li>And if threads are involved, add <code>ThreadSanitizer</code> on top.</li>
+</ul>
+<p>If the sanitizer reports use-after-scope or something like it the moment you switch it on, stop circling around hash, bucket, and rehash. The container is usually just the scene of the crime, not necessarily the culprit.</p>
+<h2 id="the-real-lesson">The Real Lesson
+</h2><p>The lesson of this kind of problem is not just &ldquo;don&rsquo;t write static lambdas.&rdquo;</p>
+<p>More precisely, it is not to let a long-lived object quietly depend on per-call data. <code>static</code>, global callbacks, cached function objects, and async tasks all amplify this problem.</p>
+<p>Many baffling phenomena in C++ are not essentially about syntax being hard, but about lifetime boundaries never being written down. The code may look like a small optimization on the surface, while it actually pins the input object of the first call into a process-level closure.</p>
+<p>So the next time I meet an <code>unordered_map</code> that found the key but whose value looks like it carries the wrong number, the first thing I ask is:</p>
+<p>Did somebody, while updating the value, reach for a reference that should no longer exist?</p>
+<p>That is far more reliable than suspecting the container itself.</p>
+<h2 id="references">References
+</h2><ul>
+<li><a class="link" href="https://en.cppreference.com/w/cpp/language/lambda"  target="_blank" rel="noopener"
+    >cppreference: Lambda expressions</a></li>
+<li><a class="link" href="https://eel.is/c&#43;&#43;draft/expr.prim.lambda.capture"  target="_blank" rel="noopener"
+    >C++ working draft: Lambda captures</a></li>
+<li><a class="link" href="https://en.cppreference.com/w/cpp/language/storage_duration"  target="_blank" rel="noopener"
+    >cppreference: Storage duration</a></li>
+<li><a class="link" href="https://clang.llvm.org/docs/AddressSanitizer.html"  target="_blank" rel="noopener"
+    >Clang AddressSanitizer documentation</a></li>
+<li><a class="link" href="https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html"  target="_blank" rel="noopener"
+    >Clang UndefinedBehaviorSanitizer documentation</a></li>
+</ul>
+<details class="article-notes">
+    <summary>Writing Notes</summary>
+    <div class="article-notes__content">
+        <h3 id="original-prompt">Original Prompt
+</h3><blockquote>
+<p>The original prompt was not kept; this post was compiled from the surviving problem description, the sample code, and the direction of the fix.</p>
+</blockquote>
+    </div>
+</details>
 </section>
 
 
@@ -571,8 +644,18 @@
     <ol class="related-content__list">
             
                 <li class="related-content__item">
-                    <a href="/en/p/cpp-singleton-static-initialization/" class="related-content__link">
+                    <a href="/en/p/compiler-callback-performance-testing/" class="related-content__link">
                         <span class="related-content__index">01</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">Compilers, Callback Functions, and Performance Testing</h3>
+                            <time class="related-content__date" datetime='2023-02-15T13:59:25&#43;08:00'>Feb 15, 2023</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/en/p/cpp-singleton-static-initialization/" class="related-content__link">
+                        <span class="related-content__index">02</span>
                         <div class="related-content__body">
                             <h3 class="related-content__title">C&#43;&#43; Singleton: Initialization Guarantees Behind a Single `static` Line</h3>
                             <time class="related-content__date" datetime='2026-07-24T23:32:22&#43;08:00'>Jul 24, 2026</time>
@@ -582,7 +665,7 @@
             
                 <li class="related-content__item">
                     <a href="/en/p/ai-demo-fast-rework-faster/" class="related-content__link">
-                        <span class="related-content__index">02</span>
+                        <span class="related-content__index">03</span>
                         <div class="related-content__body">
                             <h3 class="related-content__title">When AI Writes the Demo, the Checkpoints Should Be Smaller Than the Code</h3>
                             <time class="related-content__date" datetime='2026-04-10T15:39:51&#43;08:00'>Apr 10, 2026</time>
@@ -591,31 +674,21 @@
                 </li>
             
                 <li class="related-content__item">
-                    <a href="/en/p/computer-black-screen-troubleshooting-log/" class="related-content__link">
-                        <span class="related-content__index">03</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">💻 Computer Black Screen Troubleshooting Log</h3>
-                            <time class="related-content__date" datetime='2025-10-27T23:45:58&#43;08:00'>Oct 27, 2025</time>
-                        </div>
-                    </a>
-                </li>
-            
-                <li class="related-content__item">
-                    <a href="/en/p/a-network-repair-incident-caused-by-being-too-lazytroublesome/" class="related-content__link">
+                    <a href="/en/p/vscode-cpp-debug-prelaunch-cmake-gdb-printer/" class="related-content__link">
                         <span class="related-content__index">04</span>
                         <div class="related-content__body">
-                            <h3 class="related-content__title">A network repair incident caused by “being too lazy/troublesome”</h3>
-                            <time class="related-content__date" datetime='2025-10-15T18:46:26&#43;08:00'>Oct 15, 2025</time>
+                            <h3 class="related-content__title">Debugging C&#43;&#43; in VS Code: Set Up CMake and the GDB Printer Together</h3>
+                            <time class="related-content__date" datetime='2026-04-09T19:21:36&#43;08:00'>Apr 09, 2026</time>
                         </div>
                     </a>
                 </li>
             
                 <li class="related-content__item">
-                    <a href="/en/p/desktop-boot-loader-failure/" class="related-content__link">
+                    <a href="/en/p/cpp-folder-namespace-what-is-it-called/" class="related-content__link">
                         <span class="related-content__index">05</span>
                         <div class="related-content__body">
-                            <h3 class="related-content__title">Desktop Boot Loader Failure</h3>
-                            <time class="related-content__date" datetime='2025-09-24T21:25:37&#43;08:00'>Sep 24, 2025</time>
+                            <h3 class="related-content__title">What is this process of layering folders and then wrapping them in a namespace called?</h3>
+                            <time class="related-content__date" datetime='2026-04-09T02:31:07&#43;08:00'>Apr 09, 2026</time>
                         </div>
                     </a>
                 </li>

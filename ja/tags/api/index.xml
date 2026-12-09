@@ -1,12 +1,166 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
     <channel>
-        <title>API on 向叔の手帳</title>
+        <title>Api on 向叔の手帳</title>
         <link>https://ttf248.life/ja/tags/api/</link>
-        <description>Recent content in API on 向叔の手帳</description>
+        <description>Recent content in Api on 向叔の手帳</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>ja</language>
-        <lastBuildDate>Tue, 08 Dec 2026 14:31:04 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/api/index.xml" rel="self" type="application/rss+xml" /><item>
+        <lastBuildDate>Wed, 09 Dec 2026 21:03:58 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/api/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>Claude Code を MiniMax の利用枠回復まで待たせる</title>
+        <link>https://ttf248.life/ja/p/claude-code-minimax-quota-retry/</link>
+        <pubDate>Tue, 08 Dec 2026 22:01:38 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/claude-code-minimax-quota-retry/</guid>
+        <description>&lt;p&gt;二十一時すぎ、Claude Code に「続け」と入力した。内側で十回リトライして、最後は次の二行で止まった。&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Goal paused · the request was rate limited · send a message to retry
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;その時点の自分のアカウントのリセット時刻から、次に試せるのは北京時間の 0 時だった。ターミナルが開いてさえいれば、0 時以降に自動で続きを走らせてほしいし、ウィンドウの中で実際に順番が来たかどうかも伝えてほしかった。今回は Windows 版 Claude Code 2.1.337 にユーザー単位のフックを 1 つ足した。ネイティブのリトライが尽き、そのターンの最終エラーとして MiniMax の &lt;code&gt;2056&lt;/code&gt; が返ってきたとき、フックが待ちを引き継ぐ。各セッションには、計時と起こし起こしを担当するプロセスが 1 つだけ立つ。&lt;/p&gt;
+&lt;h2 id=&#34;十回のリトライが終わったあと&#34;&gt;十回のリトライが終わったあと
+&lt;/h2&gt;&lt;p&gt;最初に考えたのはリトライの回数を上げることだった。しかし通常のレート制限とプラン上限の消費では、時間軸が違う。サーバーが一時的に混んでいるだけなら、少し間を置いたあとの再試行には意味がある。プランが上限に達したときは、次に試せる大体の時刻はもう分かっている。回数を増やすだけでは、二つの窓の間でリクエストを繰り返すだけになる。Claude Code のネイティブのリトライは他のエラーにも通常どおり対応しないといけないため、定時での待ちを &lt;code&gt;StopFailure&lt;/code&gt; に組み込んだ。このイベントは、一連のリクエストが最終的に API エラーで終了したときに発火する。スクリプトは MiniMax のサービスエンドポイント、&lt;code&gt;rate_limit&lt;/code&gt;、そしてエラー本文の末尾の &lt;code&gt;(2056)&lt;/code&gt; を確認し、三つとも一致したときだけ待ちを手配する。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code 自動リトライの説明&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;StopFailure フック&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;私の時刻表は北京時間の &lt;strong&gt;00:00、05:00、10:00、15:00、20:00&lt;/strong&gt; で、各時刻にはさらに 10 秒だけ余分に待つ。たとえば 19:59 に失敗すれば 20:00:10 まで待つ。21:30 に失敗すれば翌日の 00:00:10 まで待つ。ここでは単純に日内の次の時刻を次の候補として選ぶだけで、20 時から 0 時までまでは 4 時間しかない。&lt;/p&gt;
+&lt;aside class=&#34;rich-callout rich-callout--note&#34;&gt;
+    &lt;strong&gt;リセット時刻は自分のアカウントに合わせる&lt;/strong&gt;
+    &lt;p&gt;この表を作ったのは、このアカウントが提示した時刻を基準にしたからである。MiniMax の現行 M Plan のドキュメントには、初回利用を起点として数えるウィンドウや、独立にリセットされる週間枠についても書かれているので、利用者は自分のコンソールの基準に合わせてスクリプトの &lt;code&gt;RESET_HOURS&lt;/code&gt; を調整する必要がある。&lt;a class=&#34;link&#34; href=&#34;https://platform.minimax.cn/docs/m-plan/faq&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;MiniMax プランの利用量について&lt;/a&gt;&lt;/p&gt;
+
+&lt;/aside&gt;
+
+&lt;p&gt;時刻が来ると、タイマープロセスは終了コード 2 で終わり、続きを実行するための指示を標準エラー出力に書く。Claude Code の &lt;code&gt;asyncRewake&lt;/code&gt; はその指示を、開いたままの対話セッションに返し、次のリクエストを開始する。このターンでは既存の会話とツールの結果を引き継げるが、実際の実行はセッションの権限フローを通る。ウィンドウを閉じれば待ちは終わる。実測では &lt;code&gt;claude -p&lt;/code&gt; はエラー後にそのまま終了する。適用場面は通常の対話ターミナルになる。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code の非同期フック&lt;/a&gt;&lt;/p&gt;
+&lt;h2 id=&#34;待ちが紐づく先&#34;&gt;待ちが紐づく先
+&lt;/h2&gt;&lt;p&gt;フックは &lt;code&gt;~/.claude/settings.json&lt;/code&gt; に一度だけ登録される。最終失敗に入るたびに、Claude Code はスクリプトを 1 回呼び出せる。スクリプトは 2 つの識別子を使う。&lt;code&gt;session_id&lt;/code&gt; はこの待ちがどのセッションに属するかを決め、計時ロックの範囲でもある。&lt;code&gt;prompt_id&lt;/code&gt; はそのセッションのどのターンを再開するかを記録する。各計時計画には、プロセス ID、リクエスト識別子、リトライ時刻、起こし起こしフラグを記録する。&lt;/p&gt;
+&lt;p&gt;最初の版はプロセス単位で状態を書き、直近のプロンプトを比較して古いタスクを捨てていた。自分で手動リトライしたあとにまた &lt;code&gt;2056&lt;/code&gt; にぶつかると、古いタイマーが終わる前に別のタイマーが立ち上がることがあり得た。今は短いロックで計画を更新を直列化し、別の計時ロックを唯一の待ちプロセスが保持する。同じリクエストに対する重複イベントがあれば、すぐに返る。自分で新しいリクエストを送り、それも上限の消費で終わった場合でも、元の計画がまだ待っているなら、新しい失敗は再開対象のリクエスト ID を更新し、すでに決めていた起こし起こし時刻をそのまま使う。元のタイマーがすでに終了していた場合は、新しいイベントが引き継ぐ。実際に起こし起こし済みのリクエストには印が残るので、遅れて届いた重複イベントが次のラウンドを始めることはない。セッションごとにそれぞれのロックを使う。&lt;/p&gt;
+&lt;p&gt;アップグレードのときは、0 時のリトライを待っている古いプロセスを残すようにした。新版がその古い記録を見つけたら、古いプロセスにまず予定されていた待ちを完走させる。変更のあとでも、その待ちの時刻をステータスバーから読み取れた。&lt;/p&gt;
+&lt;h2 id=&#34;ウィンドウの中で実際に待っていることを確認する&#34;&gt;ウィンドウの中で実際に待っていることを確認する
+&lt;/h2&gt;&lt;p&gt;実機での最初の検証は誤読しやすい。ターミナルには &lt;code&gt;Goal paused&lt;/code&gt; と表示され、カーソルは入力欄に戻る。両方のリトライが止まったように見える。プロセスを確認して初めて、&lt;code&gt;StopFailure&lt;/code&gt; が Python のタイマーを起動していたとわかった。今は入力欄の下に予定時刻とカウントダウンが表示され、5 秒ごとに更新される。&lt;/p&gt;
+&lt;h3 id=&#34;ターミナルステータスバーのプレビュー&#34;&gt;ターミナルステータスバーのプレビュー
+&lt;/h3&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
+	width=&#34;1280&#34;
+	height=&#34;646&#34;
+	
+	loading=&#34;lazy&#34;
+	
+		alt=&#34;シミュレーションによるターミナルステータスバーのプレビュー。256k の入力は 1M のコンテキストでは 26%、圧縮ウィンドウでは 50% を占める。待機中はリトライ時刻とカウントダウンを表示し、応答を受け取ったあとは前回リトライ時刻を表示する。&#34;
+	
+	
+		class=&#34;gallery-image&#34; 
+		data-flex-grow=&#34;198&#34;
+		data-flex-basis=&#34;475px&#34;
+	
+&gt;&lt;/p&gt;
+&lt;p&gt;図中の token 使用量と待ちの時刻はシミュレーション試験からの値である。Claude Code 2.1.336 以降のローカルセッションでは、自動圧縮を有効にしたとき &lt;code&gt;used_percentage&lt;/code&gt; の分母は実際の圧縮ウィンドウになる。最初の版ではこれをモデルの総容量の隣に置いていた。今はモデル使用量は入力 token をモデル容量で割った値だけを単独で示し、圧縮の進捗は Claude Code のフィールドをそのまま使う。同じ 256k の入力でも、1M のモデルウィンドウでは約 26%、512k の圧縮ウィンドウでは 50% になる。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/statusline#context-window-fields&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code のコンテキストウィンドウ項目&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;現在のセッションに属し、最新のリクエストに対応し、プロセスも生きている記録だけが待ちとして表示される。時刻が来ると、フックは起こし起こしをコミットし、ステータスバーはメインスレッドの記録から、リクエストが送信されたかどうかを表示する。モデルの応答を受け取ってはじめて「応答を受信」と表示し、同じターンで再び API エラーが出れば「リトライ失敗」と表示する。手動で送った別のターンのリクエストや子タスクの返信は、このリトライの結果には数えない。12 月 9 日の実セッションでは北京時間 00:00:10 に自動で再開し、そのあとモデルの応答を受け取った。更新したステータスバーからこの記録も読み取れた。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/statusline&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code ステータスバー&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;最初、Claude Code を開き直す必要があると思っていた。後から、開いたままのセッションを 1 つ使ってわざと検証し、まずエラーを出し、その後、外側からユーザー設定を書き換えた。ログにはセッションが新しい設定を読み込んだことが記録されていた。元のウィンドウから次のリクエストを出し、再び &lt;code&gt;2056&lt;/code&gt; を受けたあと、フックは予定どおり同じセッションを引き継いだ。インストール前にすでに終了していた失敗のターンは、あとからトリガーされることはない。つまり設定の読み込み後は、元のウィンドウで「さっきのタスクを続けて」と送れば、新しいリクエストがこの流れに入る。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/settings#when-edits-take-effect&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Claude Code 設定のホットリロード&lt;/a&gt;&lt;/p&gt;
+&lt;h2 id=&#34;どう検証するか&#34;&gt;どう検証するか
+&lt;/h2&gt;&lt;p&gt;Anthropic 互換のモック API を &lt;code&gt;127.0.0.1&lt;/code&gt; だけで待ち受けるように立て、独立した &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、ダミーの token、テスト用の作業ディレクトリを使って本物の Claude Code を起動した。モックは &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt;、そしてそのままの &lt;code&gt;(2056)&lt;/code&gt; エラーを返す。テスト段階では &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; とモック応答の &lt;code&gt;X-Should-Retry: false&lt;/code&gt; を使って、最終失敗に先に到達させた。本番設定ではネイティブのリトライをそのまま使う。&lt;/p&gt;
+&lt;p&gt;テスト用のランチャはスクリプトのリトライ時刻だけ短くし、CLI のすべてのモデルリクエストはローカルのモック API に通す。最初の版の結合テストは 3 秒で起こし起こしを検証し、最終版は 13 秒まで伸ばして、ターミナルに表示とカウントダウンの更新の時間を残した。モックサービスは &lt;code&gt;[MiniMax 2056]&lt;/code&gt; の再開マークを含むリクエストにだけ成功ストリームを返し、そのストリームには固定の &lt;code&gt;MOCK-RECOVERY-OK&lt;/code&gt; が入っている。端末、Claude Code のデバッグログ、サーバー側の HTTP ステータスを同時に見た。&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;検証項目&lt;/th&gt;
+					&lt;th&gt;操作&lt;/th&gt;
+					&lt;th&gt;結果&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;時刻とエラーの振り分け&lt;/td&gt;
+					&lt;td&gt;5 つの時刻の前後、日をまたぐ年をまたぐ、UTC から北京時間への変換、通常の 429、&lt;code&gt;2062&lt;/code&gt;、そして他のサービスアドレスを測る&lt;/td&gt;
+					&lt;td&gt;指定した MiniMax のエラーだけが定時待ちに入る&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;同一セッションでの並行&lt;/td&gt;
+					&lt;td&gt;同じターンでフック呼び出し 12 個を同時に起動し、そのあと同一セッションの新しいリクエストに対して並行して 6 個のイベントを送る&lt;/td&gt;
+					&lt;td&gt;計時するのは 1 プロセスだけ、時刻は元のものを使い、最後の起こし起こしは 1 回だけ&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;別セッションと異常終了&lt;/td&gt;
+					&lt;td&gt;2 つのセッションが同時に待ち、もう 1 つのテスト用タイマープロセスを停止したのちにイベントを再送&lt;/td&gt;
+					&lt;td&gt;2 つのセッションはそれぞれ待ち、プロセスが終了するとシステムがロックを解放し、後続のイベントが引き継げる&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;元のウィンドウでのホットリロード&lt;/td&gt;
+					&lt;td&gt;既存セッションで最初にエラーが出たあとにユーザー設定を書き、続いて同じウィンドウから新しいリクエストを出す&lt;/td&gt;
+					&lt;td&gt;デバッグログに設定の更新が記録され、新しいリクエストのエラーと再開が同じセッションの中で起きる&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;ステータスバーと &lt;code&gt;/goal&lt;/code&gt;&lt;/td&gt;
+					&lt;td&gt;本物の CLI にモックの &lt;code&gt;2056&lt;/code&gt; を見せ、13 秒待つ&lt;/td&gt;
+					&lt;td&gt;ターミナルにまず &lt;code&gt;Goal paused&lt;/code&gt; とカウントダウンが出て、そのあと新しいモデルリクエストが送信され 200 を受け取る&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;コンテキストの分母とリトライ記録&lt;/td&gt;
+					&lt;td&gt;256k の入力と 512k の圧縮ウィンドウを再現し、ループバック API で失敗から成功まで 1 回流す&lt;/td&gt;
+					&lt;td&gt;モデルウィンドウの使用率は 26%、圧縮の進捗は 50% と表示され、同一セッションではモデルの応答を受け取ってはじめて記録が出る&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;非対話の境界&lt;/td&gt;
+					&lt;td&gt;&lt;code&gt;claude -p&lt;/code&gt; に同じモックエラーを与える&lt;/td&gt;
+					&lt;td&gt;コマンドはエラー後に終了する&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;details class=&#34;rich-details&#34;&gt;
+    &lt;summary&gt;なぜ 2 つ目のリクエストをそのまま通せなかったのか&lt;/summary&gt;
+    &lt;div&gt;&lt;p&gt;最初にモックサーバーには「1 回目は 429 を返し、2 回目からは通す」と指示した。ターミナルは確かに成功したが、デバッグログにフックが動いた記録はなかった。Claude Code 自身が出した次のリクエストが先に 200 を受け取 때문이다。通す条件をフックが埋め込むマークに変えたことで、受け入れテストでリクエストが誰のものかを区別できるようになった。&lt;/p&gt;
+&lt;/div&gt;
+&lt;/details&gt;
+
+&lt;p&gt;このテストが示しているのは、クライアントが時刻が来たら新しいリクエストを再送するということである。実際のプランが回復したかどうかは、あくまで MiniMax が返してきた使用量とプランの状態で決まる。&lt;/p&gt;
+&lt;h2 id=&#34;設定とスクリプトの添付ファイル&#34;&gt;設定とスクリプトの添付ファイル
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;a href=&#34;settings.json&#34; download=&#34;settings.json&#34;&gt;settings.json をダウンロード&lt;/a&gt;。MiniMax への接続、モデルのマッピング、ステータスバー、フックを含み、キー情報はプレースホルダーに置き換えてある。&lt;/li&gt;
+&lt;li&gt;&lt;a href=&#34;minimax-retry.py&#34; download=&#34;minimax-retry.py&#34;&gt;minimax-retry.py をダウンロード&lt;/a&gt;。定時での待ち、セッション単位の占有、コンテキストの比率、リトライ記録を含んでいる。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;スクリプトは &lt;code&gt;~/.claude/hooks/minimax-retry.py&lt;/code&gt; に保存する。Windows では &lt;code&gt;(Get-Command python.exe).Source&lt;/code&gt; で Python の絶対パスを調べられる。ダウンロードした設定ファイルを開いて、Python パス 2 か所、スクリプトパス 2 か所、そして &lt;code&gt;REPLACE_WITH_YOUR_MINIMAX_TOKEN_PLAN_KEY&lt;/code&gt; を自分の環境のものに置き換える。すでにユーザー設定がある場合は &lt;code&gt;env&lt;/code&gt;、&lt;code&gt;statusLine&lt;/code&gt;、&lt;code&gt;hooks.StopFailure&lt;/code&gt; にマージして、定時リトライの項目を 1 つだけ残す。保存後はターミナルで &lt;code&gt;/hooks&lt;/code&gt; と入力すると &lt;code&gt;StopFailure&lt;/code&gt; を確認できる。&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;timeout&lt;/code&gt; はフックの待ちの上限で、18,060 秒は最長 5 時間の間隔に 10 秒の余裕とわずかな起動コストを足しただけの値になっている。&lt;code&gt;refreshInterval&lt;/code&gt; の単位も秒で、ステータスバーの更新に使われる。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;執筆メモ&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;ローカルの claude code のリトライロジックをどう変更するか。現在使っているのは Minimax プランで、5 時間ごとにクォータが自動でリセットされる。毎日の 0 時、午前 5 時、午前 10 時、午後 3 時、午後 8 時が、それぞれクォータをリセットする。元の claude code のリトライ機構の上に、定時リトライのロジックを足したい。クォータが切れたときのエラーが出たら、次の時間区間に来たら自動でリトライを始めるように：&lt;code&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/code&gt;&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;$blog-writer-free さっき話をまとめて技術ブログを書いて。受け入れテストはどうやったかも書いて&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;今作ったフックはセッションを再起動させないと効かないのか。すでに開いているセッションでは効かないのか&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;まだ稿は書かない。さっきテストしたら、自動リトライが十回走った、元から入っていた仕組みで止まった：❯ 続行&lt;/p&gt;
+&lt;p&gt;∷ &lt;code&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/code&gt;&lt;/p&gt;
+&lt;p&gt;∷ Goal paused · the request was rate limited · send a message to retry&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;もう一段最適化してほしい。フックの状態をターミナルセッションの中で見たい。中継スクリプトが本当に効いたのかがわからないから&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;もう一つ、同じセッションに大量のフックを作ってしまうことはないだろうな。今のフックは何と結び付いているのか&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;最適化して。1 つのセッションにフックは 1 つだけ、複数あると混乱する。終わったら、このセッションの全内容を踏まえてブログを書いて。中に完全な claude code の設定とフックスクリプトを載せること。キーの情報は入れずにマスキングしておく&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;ブログ里面的完全なスクリプトと設定ファイルは、コードすべてを本文中に貼るのではなく、添付ファイルの形にして&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;現在の claude code と組み合わさった構成を分析して、ステータスバーをさらにどう最適化できるかを考える&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;見つけた問題を直して、ブログの内容と添付を更新し、ブログにプレビューも載せて&lt;/p&gt;
+&lt;/blockquote&gt;
+
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        <item>
         <title>低価格中継サービスが退場し、GPT-6 値下げ後も Claude はこの値段に見合うか</title>
         <link>https://ttf248.life/ja/p/gpt-6-price-vs-claude/</link>
         <pubDate>Wed, 23 Sep 2026 12:10:00 +0800</pubDate>
@@ -163,6 +317,103 @@
 
     &lt;/div&gt;
 &lt;/details&gt;</description>
+        </item>
+        <item>
+        <title>取引所インターフェースドキュメント集約</title>
+        <link>https://ttf248.life/ja/p/exchange-interface-documentation/</link>
+        <pubDate>Wed, 27 Jan 2021 14:35:21 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/exchange-interface-documentation/</guid>
+        <description>&lt;p&gt;金融ソフトウェア開発の5年目であり、最も取引するものが交易所とのインターフェースドキュメントである。慣れ親しんでいるのは香港証取引所のドキュメントであり、最近では中国通業務を処理することになり、一部の中国通業務に関連して、深セン証取引所および上海証取引所の資料も参照した。&lt;/p&gt;
+&lt;h2 id=&#34;香港交易所&#34;&gt;香港交易所
+&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;公式サイト&lt;/a&gt;&lt;/p&gt;
+&lt;h3 id=&#34;常用&#34;&gt;常用
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Mutual-Market/Stock-Connect/Reference-Materials/Trading-Hour,-Trading-and-Settlement-Calendar?sc_lang=zh-HK&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;取引時間、取引および決済カレンダー&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://sc.hkex.com.hk/TuniS/www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism?sc_lang=zh-CN&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;取引メカニズム&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/-/media/hkex-market/mutual-market/stock-connect/reference-materials/resources/glossary_c&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;中広金融用語対照表&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;2021-Calendar_pdf_c.pdf&#34; &gt;滬港通および深港通取引カレンダー PDF&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;2021-Calendar_csv_c.csv&#34; &gt;滬港通および深港通取引カレンダー CSV&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;glossary_c.pdf&#34; &gt;中広金融用語対照表 PDF&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;hr&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://sc.hkex.com.hk/TuniS/www.hkex.com.hk/chi/vcm/vcmtriggersecurity_c.aspx&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;市調メカニズム冷静期トリガー記録&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://sc.hkex.com.hk/TuniS/www.hkex.com.hk/chi/services/trading/securities/securitieslists/ListOfSecurities_c.xlsx&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;証券リスト：基本情報、証券分類&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://sc.hkex.com.hk/TuniS/www.hkex.com.hk/Services/Trading/Securities/Securities-Lists/Closing-Auction-Session-%28CAS%29-Securities?sc_lang=zh-CN&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;閉会競売取引時間帯証券&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://sc.hkex.com.hk/TuniS/www.hkex.com.hk/Services/Trading/Securities/Securities-Lists/Volatility-Control-Mechanism-%28VCM%29-Securities?sc_lang=zh-CN&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;市場変動調整メカニズム（市調メカニズム）証券&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://sc.hkex.com.hk/TuniS/www.hkex.com.hk/Services/Trading/Securities/Securities-Lists/Designated-Securities-Eligible-for-Short-Selling?sc_lang=zh-CN&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;短売り対象指定証券&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;ListOfSecurities_c.xlsx&#34; &gt;証券リスト：基本情報、証券分類 XLSX&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;行情インターフェースドキュメント香港株式--中華通&#34;&gt;行情インターフェースドキュメント：香港株式 + 中華通
+&lt;/h3&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Services/Market-Data-Services/Infrastructure/Overview?sc_lang=en&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;行情インターフェースドキュメント概要リンク&lt;/a&gt;
+よくある質問と解答、開発マニュアルの参照、過去の行情インターフェースドキュメントは検索バーからダウンロードアドレスを取得できます。バージョン履歴を検索してください。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Services/Market-Data-Services/Infrastructure/HKEX-Orion-Market-Data-Platform-Securities-Market-OMD-C?sc_lang=en&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;香港株式行情インターフェースドキュメント&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Mutual-Market/Stock-Connect/Reference-Materials/Technical-Documents/OMD_CC-Specifications?sc_lang=en&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;中華通行情インターフェースドキュメント&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEX_OMDC_Binary_Interface_Specifications_v_1,-d-,32c.pdf&#34; &gt;HKEX_OMDC_Binary_Interface_Specifications_v_1,-d-,32c.pdf&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEX_OMDC_Developers_Guide_1_11.pdf&#34; &gt;HKEX_OMDC_Developers_Guide_1_11.pdf&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;OMDC_Connectivity_Guide_Securities_Market-_Index_datafeed_%28v2_2%29.pdf&#34; &gt;OMDC_Connectivity_Guide_Securities_Market-&lt;em&gt;Index_datafeed&lt;/em&gt;(v2_2).pdf&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;OMD_Interface_Specification_China_Connect_Securities-%28v1-3%29.pdf&#34; &gt;OMD_Interface_Specification_China_Connect_Securities-(v1-3).pdf&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;OMD_Connectivity_Guide_China_Connect_Securities.pdf&#34; &gt;OMD_Connectivity_Guide_China_Connect_Securities.pdf&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;OMD_Developers_Guide_China_Connect_Securities.pdf&#34; &gt;OMD_Developers_Guide_China_Connect_Securities.pdf&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;報盤インターフェースドキュメント港股--中華通&#34;&gt;報盤インターフェースドキュメント：港股 + 中華通
+&lt;/h3&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Services/Trading/Securities/Infrastructure/Overview?sc_lang=en&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;報盤インターフェースドキュメント集約リンク&lt;/a&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEX_OCG_FIX_Trading_Interface_Specifications_v2_2-%28clean%29.pdf&#34; &gt;港股FIXプロトコルインターフェースドキュメント PDF&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEX_OCG_Binary_Trading_Interface_Specifications_v2_2-%28clean%29.pdf&#34; &gt;港股二級制プロトコルインターフェースドキュメント PDF&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;Reason_Text_List.xlsx&#34; &gt;港股取引所エラーコードリスト XLSX&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEx_CCCG_FIX_Trading_Interface_Specifications_v1_3-%28clean%29.pdf&#34; &gt;中華通FIXプロトコルインターフェースドキュメント PDF&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEx_CCCG_Binary_Trading_Interface_Specifications_v1_3-%28clean%29.pdf&#34; &gt;中華通二進制インターフェースドキュメント PDF&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;上交所&#34;&gt;上交所
+&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://www.sse.com.cn/services/tradingservice/tradingtech/technical/data/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;行情報盤インタフェースドキュメント&lt;/a&gt;
+エラーインターフェースドキュメントは、他のメニューで取得できます
+&lt;a class=&#34;link&#34; href=&#34;SSE_IS111_ErrorCode_CV3.15.xlsx&#34; &gt;報盤エラーインターフェースドキュメント XLSX&lt;/a&gt;&lt;/p&gt;
+&lt;h2 id=&#34;深谷証券取引所&#34;&gt;深谷証券取引所
+&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://www.szse.cn/marketServices/technicalservice/interface/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;行情報盤インタフェースドキュメント&lt;/a&gt;
+深谷証券取引所は、個別のエラーメッセージを提供していません。報盤インタフェースドキュメントの第6章に補足説明があります。
+&lt;a class=&#34;link&#34; href=&#34;P020201229686784934466.pdf&#34; &gt;深圳证券交易所Binary取引データインターフェース規範（Ver1.18）PDF&lt;/a&gt;&lt;/p&gt;
+&lt;h2 id=&#34;ニューヨーク証券取引所&#34;&gt;ニューヨーク証券取引所
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.nyse.com/markets/hours-calendars&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;休場スケジュール&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.nasdaq.com/market-activity/ipos?tab=upcoming&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;新規上場情報&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;終値&#34;&gt;終値
+&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://eoddata.com/stocklist/NASDAQ.htm&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;グローバル市場の終値&lt;/a&gt;&lt;/p&gt;
+</description>
         </item>
         
     </channel>

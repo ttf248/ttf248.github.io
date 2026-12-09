@@ -1,18 +1,18 @@
 <!DOCTYPE html>
 <html lang="ja" dir="ltr" data-theme="editorial" data-code-copy="コードをコピー" data-code-copied="コピーしました" data-code-expand="すべて展開" data-code-collapse="コードを折りたたむ">
 <head><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="本記事では、unordered_map::find が正しいキーを見つけても、値の更新に別の入力が使われる理由を説明します。関数内の static lambda は一度だけ初期化されるため、参照キャプチャは最初の呼び出しで束縛されたオブジェクトを参照し続けます。後続の呼び出しでは古いデータを使う可能性があり、そのオブジェクトの寿命が終わった後にアクセスした場合に、ダングリング参照と未定義動作が発生します。現在の入力は明示的な引数として渡すのが安全です。\n">
-<title>`static lambda` が最初の入力を使い続ける理由</title>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="ある C++ の問題は、とくに人を迷わせます。unordered_map::find は確かにヒットしているし、it-&gt;first も合っているのに、it-&gt;second の中身を見ると、別の key のデータに変わっているように見える――この種の現象は、とかく容器そのものを疑わせてしまうのです。\n第一反応としては、map が壊れた、あるいは hash の衝突でデータが乱れた、という疑いが浮かぶかもしれません。ただし unordered_map ほど魔法の呪文があるわけではありません。検索がヒットしたのに key と value が合わなくなるとき、より多い原因は容器の失霊ではなく、value を更新するときにすでに書き先を間違えていたことです。\nここで記録しておきたいのは、関数内部の static lambda が最初の初期化で [&amp;] によって current_input が参照しているオブジェクトを捕まえた、という点です。クロージャは以後の呼び出しで再利用されますが、キャプチャが結び直されることはありません。以降の入力オブジェクトが別物でも、依然として最初の呼び出しのオブジェクトを読みます。オブジェクトが生きている間は古いデータの書き込みになり、オブジェクトが破棄されたあとに触れたときだけ、ダングリング参照となって未定義動作が発生します。\n">
+<title>unordered_map が引けたのに値を取り違える——static lambda によるメモリ事故</title>
 
 <link rel='canonical' href='https://ttf248.life/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/'>
 
-<link rel="stylesheet" href="/scss/style.min.5e91a07bf0a1c1ffa0430ff74cceaaefe6ed9cc945713ca2f65c04c837446a5e.css"><meta property='og:title' content="`static lambda` が最初の入力を使い続ける理由">
-<meta property='og:description' content="本記事では、unordered_map::find が正しいキーを見つけても、値の更新に別の入力が使われる理由を説明します。関数内の static lambda は一度だけ初期化されるため、参照キャプチャは最初の呼び出しで束縛されたオブジェクトを参照し続けます。後続の呼び出しでは古いデータを使う可能性があり、そのオブジェクトの寿命が終わった後にアクセスした場合に、ダングリング参照と未定義動作が発生します。現在の入力は明示的な引数として渡すのが安全です。\n">
+<link rel="stylesheet" href="/scss/style.min.5e91a07bf0a1c1ffa0430ff74cceaaefe6ed9cc945713ca2f65c04c837446a5e.css"><meta property='og:title' content="unordered_map が引けたのに値を取り違える——static lambda によるメモリ事故">
+<meta property='og:description' content="ある C++ の問題は、とくに人を迷わせます。unordered_map::find は確かにヒットしているし、it-&gt;first も合っているのに、it-&gt;second の中身を見ると、別の key のデータに変わっているように見える――この種の現象は、とかく容器そのものを疑わせてしまうのです。\n第一反応としては、map が壊れた、あるいは hash の衝突でデータが乱れた、という疑いが浮かぶかもしれません。ただし unordered_map ほど魔法の呪文があるわけではありません。検索がヒットしたのに key と value が合わなくなるとき、より多い原因は容器の失霊ではなく、value を更新するときにすでに書き先を間違えていたことです。\nここで記録しておきたいのは、関数内部の static lambda が最初の初期化で [&amp;] によって current_input が参照しているオブジェクトを捕まえた、という点です。クロージャは以後の呼び出しで再利用されますが、キャプチャが結び直されることはありません。以降の入力オブジェクトが別物でも、依然として最初の呼び出しのオブジェクトを読みます。オブジェクトが生きている間は古いデータの書き込みになり、オブジェクトが破棄されたあとに触れたときだけ、ダングリング参照となって未定義動作が発生します。\n">
 <meta property='og:url' content='https://ttf248.life/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/'>
 <meta property='og:site_name' content='向叔の手帳'>
-<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='C&#43;&#43;' /><meta property='article:tag' content='トラブルシューティング' /><meta property='article:tag' content='lambda' /><meta property='article:published_time' content='2026-03-16T20:18:18&#43;08:00'/><meta property='article:modified_time' content='2026-12-08T20:18:19&#43;08:00'/>
-<meta name="twitter:title" content="`static lambda` が最初の入力を使い続ける理由">
-<meta name="twitter:description" content="本記事では、unordered_map::find が正しいキーを見つけても、値の更新に別の入力が使われる理由を説明します。関数内の static lambda は一度だけ初期化されるため、参照キャプチャは最初の呼び出しで束縛されたオブジェクトを参照し続けます。後続の呼び出しでは古いデータを使う可能性があり、そのオブジェクトの寿命が終わった後にアクセスした場合に、ダングリング参照と未定義動作が発生します。現在の入力は明示的な引数として渡すのが安全です。\n">
+<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='C&#43;&#43;' /><meta property='article:tag' content='トラブルシューティング' /><meta property='article:tag' content='lambda' /><meta property='article:published_time' content='2026-03-16T20:18:18&#43;08:00'/><meta property='article:modified_time' content='2026-12-09T10:50:11&#43;08:00'/>
+<meta name="twitter:title" content="unordered_map が引けたのに値を取り違える——static lambda によるメモリ事故">
+<meta name="twitter:description" content="ある C++ の問題は、とくに人を迷わせます。unordered_map::find は確かにヒットしているし、it-&gt;first も合っているのに、it-&gt;second の中身を見ると、別の key のデータに変わっているように見える――この種の現象は、とかく容器そのものを疑わせてしまうのです。\n第一反応としては、map が壊れた、あるいは hash の衝突でデータが乱れた、という疑いが浮かぶかもしれません。ただし unordered_map ほど魔法の呪文があるわけではありません。検索がヒットしたのに key と value が合わなくなるとき、より多い原因は容器の失霊ではなく、value を更新するときにすでに書き先を間違えていたことです。\nここで記録しておきたいのは、関数内部の static lambda が最初の初期化で [&amp;] によって current_input が参照しているオブジェクトを捕まえた、という点です。クロージャは以後の呼び出しで再利用されますが、キャプチャが結び直されることはありません。以降の入力オブジェクトが別物でも、依然として最初の呼び出しのオブジェクトを読みます。オブジェクトが生きている間は古いデータの書き込みになり、オブジェクトが破棄されたあとに触れたときだけ、ダングリング参照となって未定義動作が発生します。\n">
     <link rel="shortcut icon" href="/favicon-16x16.png" />
 
       <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
@@ -28,7 +28,7 @@
           gtag('js', new Date());
           gtag('config', 'G-73CVP7MPC8');
         }
-      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/","name":"`static lambda` が最初の入力を使い続ける理由","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Codex (GPT-5)"},"dateModified":"2026-12-08T20:18:19+08:00","datePublished":"2026-03-16T20:18:18+08:00","headline":"`static lambda` が最初の入力を使い続ける理由","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/"}</script></head>
+      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/","name":"unordered_map が引けたのに値を取り違える——static lambda によるメモリ事故","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Codex (GPT-5)"},"dateModified":"2026-12-09T10:50:11+08:00","datePublished":"2026-03-16T20:18:18+08:00","headline":"unordered_map が引けたのに値を取り違える——static lambda によるメモリ事故","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/"}</script></head>
 <body class="
     article-page">
     <script>
@@ -227,31 +227,27 @@
     <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
         <div class="article-toc-rail__header">
             <span data-article-toc-current>この記事の目次</span>
-            <small data-article-reading-remaining data-template="残り約 #MINUTES 分">残り約 3 分</small>
+            <small data-article-reading-remaining data-template="残り約 #MINUTES 分">残り約 6 分</small>
         </div>
         <nav id="article-toc-navigation">
   <ol>
-    <li><a href="#最初の呼び出しの入力が再利用される">最初の呼び出しの入力が再利用される</a></li>
-    <li><a href="#技術原理の剖析">技術原理の剖析</a></li>
-    <li><a href="#ソリューションとエンジニアリングプラクティス">ソリューションとエンジニアリングプラクティス</a>
-      <ol>
-        <li><a href="#1-隐式捕获消除改用显式参数传递">1. 隐式捕获消除，改用显式参数传递</a></li>
-        <li><a href="#2-呼び出しごとの入力を-static-クロージャーに捕捉させない">2. 呼び出しごとの入力を <code>static</code> クロージャーに捕捉させない</a></li>
-        <li><a href="#3-強化学制と動的検出">3. 強化学制と動的検出</a></li>
-      </ol>
-    </li>
-    <li><a href="#結論">結論</a></li>
+    <li><a href="#まず最適化に見える小さな操作から">まず、最適化に見える小さな操作から</a></li>
+    <li><a href="#なぜ現象が-map-の検索ミスに見えるのか">なぜ現象が map の検索ミスに見えるのか</a></li>
+    <li><a href="#static-クロージャーに現在の呼び出しのデータを捕捉させない">static クロージャーに現在の呼び出しのデータを捕捉させない</a></li>
+    <li><a href="#調査ではまず-key-と-value-の同一性を証明する">調査ではまず key と value の同一性を証明する</a></li>
+    <li><a href="#本当の教訓">本当の教訓</a></li>
+    <li><a href="#参考資料">参考資料</a></li>
   </ol>
 </nav>
     </section>
 </aside>
 
-<article class="main-article has-lead" data-reading-minutes="3">
+<article class="main-article has-lead" data-reading-minutes="6">
     <header class="article-header">
     <div class="article-details">
     <div class="article-title-wrapper">
         
-            <h1 class="article-title">`static lambda` が最初の入力を使い続ける理由</h1>
+            <h1 class="article-title">unordered_map が引けたのに値を取り違える——static lambda によるメモリ事故</h1>
         
     
         
@@ -288,7 +284,7 @@
 
 
 
-                    <time class="article-time--reading">読了時間: 5分</time>
+                    <time class="article-time--reading">読了時間: 10分</time>
                     
                 </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
                     <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
@@ -332,7 +328,7 @@
     
         
     <details id="post-archive-versions" class="post-archive-versions">
-        <summary>版の履歴 · 4</summary>
+        <summary>版の履歴 · 5</summary>
         
             
     <button type="button" class="post-review-button" data-review-open hidden
@@ -354,6 +350,9 @@
                         <option value="current" data-url="/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/">現在の版</option>
                         
                             
+                            <option value="ff04c09ec14ac63694f6b1d9023d99fe10fb846b" data-url="/ja/post-history/fa569119092317b60f3e/ff04c09ec14ac63694f6b1d9023d99fe10fb846b/">2026年12月08日 20:18 · ff04c09e</option>
+                        
+                            
                             <option value="baaf12d4c07eda960cd511b1dbe54fed562433b8" data-url="/ja/post-history/fa569119092317b60f3e/baaf12d4c07eda960cd511b1dbe54fed562433b8/">2026年12月08日 14:03 · baaf12d4</option>
                         
                             
@@ -371,6 +370,9 @@
                 <label class="post-review__choice"><span id="post-review-label-1">比較先</span>
                     <select aria-labelledby="post-review-label-1">
                         <option value="current" data-url="/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/">現在の版</option>
+                        
+                            
+                            <option value="ff04c09ec14ac63694f6b1d9023d99fe10fb846b" data-url="/ja/post-history/fa569119092317b60f3e/ff04c09ec14ac63694f6b1d9023d99fe10fb846b/">2026年12月08日 20:18 · ff04c09e</option>
                         
                             
                             <option value="baaf12d4c07eda960cd511b1dbe54fed562433b8" data-url="/ja/post-history/fa569119092317b60f3e/baaf12d4c07eda960cd511b1dbe54fed562433b8/">2026年12月08日 14:03 · baaf12d4</option>
@@ -403,6 +405,17 @@
         
         
             <ul class="post-archive-list">
+                
+                    <li>
+                        
+                            <a href="/ja/post-history/fa569119092317b60f3e/ff04c09ec14ac63694f6b1d9023d99fe10fb846b/">`static lambda` が最初の入力を使い続ける理由</a>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-12-08T20:18:19&#43;08:00">2026年12月08日 20:18</time>
+
+                            <code>ff04c09e</code>
+                        </span>
+                    </li>
                 
                     <li>
                         
@@ -456,7 +469,9 @@
 
     
     <div class="article-lead article-prose">
-        <p>本記事では、<code>unordered_map::find</code> が正しいキーを見つけても、値の更新に別の入力が使われる理由を説明します。関数内の <code>static</code> lambda は一度だけ初期化されるため、参照キャプチャは最初の呼び出しで束縛されたオブジェクトを参照し続けます。後続の呼び出しでは古いデータを使う可能性があり、そのオブジェクトの寿命が終わった後にアクセスした場合に、ダングリング参照と未定義動作が発生します。現在の入力は明示的な引数として渡すのが安全です。</p>
+        <p>ある C++ の問題は、とくに人を迷わせます。<code>unordered_map::find</code> は確かにヒットしているし、<code>it-&gt;first</code> も合っているのに、<code>it-&gt;second</code> の中身を見ると、別の key のデータに変わっているように見える――この種の現象は、とかく容器そのものを疑わせてしまうのです。</p>
+<p>第一反応としては、map が壊れた、あるいは hash の衝突でデータが乱れた、という疑いが浮かぶかもしれません。ただし <code>unordered_map</code> ほど魔法の呪文があるわけではありません。検索がヒットしたのに key と value が合わなくなるとき、より多い原因は容器の失霊ではなく、value を更新するときにすでに書き先を間違えていたことです。</p>
+<p>ここで記録しておきたいのは、関数内部の <code>static lambda</code> が最初の初期化で <code>[&amp;]</code> によって <code>current_input</code> が参照しているオブジェクトを捕まえた、という点です。クロージャは以後の呼び出しで再利用されますが、キャプチャが結び直されることはありません。以降の入力オブジェクトが別物でも、依然として最初の呼び出しのオブジェクトを読みます。オブジェクトが生きている間は古いデータの書き込みになり、オブジェクトが破棄されたあとに触れたときだけ、ダングリング参照となって未定義動作が発生します。</p>
     </div>
     
 </div>
@@ -469,16 +484,12 @@
         <summary>この記事の目次</summary>
         <nav id="TableOfContents">
   <ol>
-    <li><a href="#最初の呼び出しの入力が再利用される">最初の呼び出しの入力が再利用される</a></li>
-    <li><a href="#技術原理の剖析">技術原理の剖析</a></li>
-    <li><a href="#ソリューションとエンジニアリングプラクティス">ソリューションとエンジニアリングプラクティス</a>
-      <ol>
-        <li><a href="#1-隐式捕获消除改用显式参数传递">1. 隐式捕获消除，改用显式参数传递</a></li>
-        <li><a href="#2-呼び出しごとの入力を-static-クロージャーに捕捉させない">2. 呼び出しごとの入力を <code>static</code> クロージャーに捕捉させない</a></li>
-        <li><a href="#3-強化学制と動的検出">3. 強化学制と動的検出</a></li>
-      </ol>
-    </li>
-    <li><a href="#結論">結論</a></li>
+    <li><a href="#まず最適化に見える小さな操作から">まず、最適化に見える小さな操作から</a></li>
+    <li><a href="#なぜ現象が-map-の検索ミスに見えるのか">なぜ現象が map の検索ミスに見えるのか</a></li>
+    <li><a href="#static-クロージャーに現在の呼び出しのデータを捕捉させない">static クロージャーに現在の呼び出しのデータを捕捉させない</a></li>
+    <li><a href="#調査ではまず-key-と-value-の同一性を証明する">調査ではまず key と value の同一性を証明する</a></li>
+    <li><a href="#本当の教訓">本当の教訓</a></li>
+    <li><a href="#参考資料">参考資料</a></li>
   </ol>
 </nav>
     </details>
@@ -487,45 +498,107 @@
     <section class="article-content">
     
     
-    <p>高性能な行情サービスや分散型キャッシュでは、<code>std::unordered_map</code> が正しいキーを見つけているのに、更新後の値が別のキーのデータのように見えることがあります。その原因の一つは、<code>static</code> lambda が最初の呼び出しの入力オブジェクトを使い続けることです。</p>
-<h2 id="最初の呼び出しの入力が再利用される">最初の呼び出しの入力が再利用される
-</h2><p>パフォーマンスを最適化する際、一部の開発者は関数内で <code>static lambda</code> を定義してクロージャー作成のオーバーヘッドを削減することがあります。しかし、暗黙的なキャプチャによる参照捕獲 <code>[&amp;]</code> と組み合わせると、爆発的な問題が発生します：</p>
+    <h2 id="まず最適化に見える小さな操作から">まず、最適化に見える小さな操作から
+</h2><p>問題のあるコードは、おおよそ次の形です：</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">UpdateCache</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span> <span class="n">Tick</span><span class="o">&gt;&amp;</span> <span class="n">cache</span><span class="p">,</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">current_input</span><span class="p">)</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// 危険：static は lambda のライフサイクルをプロセスレベルまで延長する
-</span></span></span><span class="line"><span class="cl">    <span class="c1">// [&amp;] は最初の呼び出しで束縛された Tick オブジェクトを参照し続ける
-</span></span></span><span class="line"><span class="cl">    <span class="k">static</span> <span class="k">auto</span> <span class="n">patch_func</span> <span class="o">=</span> <span class="p">[</span><span class="o">&amp;</span><span class="p">](</span><span class="k">auto</span> <span class="n">it</span><span class="p">)</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">current_input</span><span class="p">.</span><span class="n">price</span><span class="p">;</span> <span class="c1">// 後続の呼び出しでも最初の入力を読む
-</span></span></span><span class="line"><span class="cl">    <span class="p">};</span>
+</span></span><span class="line"><span class="cl">    <span class="k">static</span> <span class="k">auto</span> <span class="n">patch</span> <span class="o">=</span> <span class="p">[</span><span class="o">&amp;</span><span class="p">](</span><span class="k">auto</span> <span class="n">it</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">current_input</span><span class="p">.</span><span class="n">price</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">volume</span> <span class="o">=</span> <span class="n">current_input</span><span class="p">.</span><span class="n">volume</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">};</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">cache</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">current_input</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">!=</span> <span class="n">cache</span><span class="p">.</span><span class="n">end</span><span class="p">())</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">patch_func</span><span class="p">(</span><span class="n">it</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="n">patch</span><span class="p">(</span><span class="n">it</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><h2 id="技術原理の剖析">技術原理の剖析
-</h2><ol>
-<li><strong>捕捉対象</strong>: C++ の規則では、参照を参照キャプチャした場合、その参照を使う式は参照変数ではなく、参照先のオブジェクトを指します。したがってクロージャーは最初の <code>Tick</code> オブジェクトを参照し続け、後続の呼び出しで再束縛されません。<a class="link" href="https://eel.is/c&#43;&#43;draft/expr.prim.lambda.capture"  target="_blank" rel="noopener"
-    >C++ 作業草案：Lambda captures</a></li>
-<li><strong>古い入力または寿命切れ後のアクセス</strong>: 最初の <code>Tick</code> オブジェクトがまだ有効なら古い値を読みます。すでに破棄されている場合にアクセスすると未定義動作になります。</li>
-<li><strong>誤解を招く症状</strong>: map がキー A を正しく見つけていても、更新処理が最初の入力から値をコピーすることがあります。その結果、コンテナ検索は正しくても、値がキー B のものに見えます。</li>
-</ol>
-<h2 id="ソリューションとエンジニアリングプラクティス">ソリューションとエンジニアリングプラクティス
-</h2><h3 id="1-隐式捕获消除改用显式参数传递">1. 隐式捕获消除，改用显式参数传递
-</h3><p>最も安全な方法は、Lambda を「ステートレス」（Stateless）に保ち、依存するオブジェクトをすべて引数で渡すことです。</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="c1">// 推荐做法：无状态 lambda，显式传递 src
-</span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">patch</span> <span class="o">=</span> <span class="p">[](</span><span class="k">auto</span> <span class="n">it</span><span class="p">,</span> <span class="k">const</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">src</span><span class="p">)</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">price</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="p">};</span>
-</span></span><span class="line"><span class="cl"><span class="n">patch</span><span class="p">(</span><span class="n">it</span><span class="p">,</span> <span class="n">current_input</span><span class="p">);</span>
-</span></span></code></pre></div><h3 id="2-呼び出しごとの入力を-static-クロージャーに捕捉させない">2. 呼び出しごとの入力を <code>static</code> クロージャーに捕捉させない
-</h3><p>現在の呼び出しの入力に依存する lambda を関数内の <code>static</code> として保存しないでください。更新処理を再利用する場合は、状態を持たない lambda にして、現在の入力を引数で渡します。</p>
-<h3 id="3-強化学制と動的検出">3. 強化学制と動的検出
-</h3><ul>
-<li><strong>主張チェック</strong>: 更新ロジック後に、<code>assert(it-&gt;first == it-&gt;second.symbol)</code>を追加し、開発段階で「同一性不一致」の問題を捕捉します。</li>
-<li><strong>ツール支援</strong>: テスト環境で <code>ASan</code> (AddressSanitizer) と <code>UBSan</code> (UndefinedBehaviorSanitizer) を有効にします。これらのツールは、無効なスタックメモリへのアクセスを正確に検出し、直ちにエラーを報告します。</li>
+</span></span></code></pre></div><p>このコードを書いた人がサボっていたわけではありません。lambda の生成を1回だけ済ませたいと思っただけです。<code>patch</code> は小さな更新関数にしか見えず、<code>static</code> にすれば多少はコストを削れそうに見えます。</p>
+<p>本当に危険なのは、この2つを組み合わせたときです：</p>
+<ul>
+<li><code>static</code> はこの lambda を一度だけ初期化し、プロセスが終わるまで生存させます。</li>
+<li><code>[&amp;]</code> は <code>current_input</code> が参照するエンティティを捕まえます。参照キャプチャは、そのオブジェクトの寿命を延ばしません。</li>
 </ul>
-<h2 id="結論">結論
-</h2><p>C++ の「テーブル検索エラー」は、古い入力やオブジェクト寿命の誤解から起きることがあります。**キー検索が正しくても、更新処理が現在の入力を使ったとは限りません。**長寿命のクロージャーが参照キャプチャを持つ場合、どのオブジェクトを参照しているか、そのオブジェクトが使用期間中に生存しているかを確認してください。</p>
+<p><code>UpdateCache</code> を最初に呼んだとき、<code>patch</code> が初期化されます。C++ の参照キャプチャの規則に従うと、クロージャ内の <code>current_input</code> は、最初の呼び出しで引数が参照していた <code>Tick</code> オブジェクトを指します。関数引数という参照変数そのものをクロージャに格納したわけではありません。以降の呼び出しでも再束縛は行われません。</p>
+<p>関数が戻ったあと、最初に渡された <code>Tick</code> オブジェクトが生きているかどうかは、呼び出し側のオブジェクトの寿命次第です。二回目の呼び出しでも <code>patch</code> は最初に渡されたオブジェクトを読みます。生きていれば更新には古い入力が使われ、破棄済みなら、触れた時点で未定義動作になります。C++ 作業草案では、参照キャプチャされた参照を odr-use したときの式は、その参照が束縛しているエンティティを指すと明記されています。<a class="link" href="https://eel.is/c&#43;&#43;draft/expr.prim.lambda.capture"  target="_blank" rel="noopener"
+    >C++ 作業草案：Lambda captures</a></p>
+<h2 id="なぜ現象が-map-の検索ミスに見えるのか">なぜ現象が map の検索ミスに見えるのか
+</h2><p>この bug の惑わしいところは、<code>find</code> がずっと正しい可能性があることです。</p>
+<p>現在の入力の <code>symbol</code> で map を引くと、正しい iterator が取れます。この段階では容器は間違っていません。誤りが起きるのはそのあとの更新関数の中です。読み込まれる <code>current_input.price</code> と <code>current_input.volume</code> は依然として最初の呼び出しのオブジェクト由来で、そのオブジェクトの寿命が終わっていれば、読み取り自体で未定義動作が発生します。</p>
+<p>もしその失効したスタックメモリがちょうど再利用されたら、見える現象は奇妙なものになります：</p>
+<ul>
+<li>key は A；</li>
+<li>iterator も確かに A を指している；</li>
+<li>でも書き込まれたフィールドは B 由来のように見える；</li>
+<li>スタックのレイアウトが変わると、挙動が不安定になることすらあります。</li>
+</ul>
+<p>これだと「map のキャッシュが汚染された」と誤診する人が出てきます。問題は map が生んだものではなく、更新ロジックがずっと最初の呼び出しのオブジェクトを読み続けていることにあります。オブジェクトが失効したあとも読み続けることで、ようやくダングリング参照の問題になります。</p>
+<p>もっと悪いのは、この種の問題がすぐにはクラッシュしないことです。たまにフィールドがおかしかったり、たまに価格がおかしかったり、高並行やコンパイラの最適化条件が変わるとより目立ったりします。落ちないバグほど、業務データの問題として片づけられていくのです。</p>
+<h2 id="static-クロージャーに現在の呼び出しのデータを捕捉させない">static クロージャーに現在の呼び出しのデータを捕捉させない
+</h2><p>この教訓はわりとはっきり言えます。現在の呼び出しの入力に依存する、参照キャプチャ付きの lambda を <code>static</code> として保存してはいけません。更新ロジックを再利用したいなら、クロージャーをステートレスにして、依存するものは引数で渡すことです。</p>
+<p>安全な書き方は、lambda をステートレスにして、依存するものをすべて引数で渡すことです：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">UpdateCache</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span> <span class="n">Tick</span><span class="o">&gt;&amp;</span> <span class="n">cache</span><span class="p">,</span> <span class="k">const</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">current_input</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="n">patch</span> <span class="o">=</span> <span class="p">[](</span><span class="k">auto</span> <span class="n">it</span><span class="p">,</span> <span class="k">const</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">src</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">price</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">volume</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">volume</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">};</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">cache</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">current_input</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">!=</span> <span class="n">cache</span><span class="p">.</span><span class="n">end</span><span class="p">())</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">patch</span><span class="p">(</span><span class="n">it</span><span class="p">,</span> <span class="n">current_input</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>本当にこの更新ロジックの重複を避けたいなら、通常の関数に切り出すか、ローカルの状態を一切キャプチャしない lambda として書くことです：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">static</span> <span class="k">auto</span> <span class="n">patch</span> <span class="o">=</span> <span class="p">[](</span><span class="k">auto</span> <span class="n">it</span><span class="p">,</span> <span class="k">const</span> <span class="n">Tick</span><span class="o">&amp;</span> <span class="n">src</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">price</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">price</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">volume</span> <span class="o">=</span> <span class="n">src</span><span class="p">.</span><span class="n">volume</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">};</span>
+</span></span></code></pre></div><p>要点は <code>static</code> という語を絶対に使ってはいけないことではなく、短い寿命のオブジェクトを、気づかないうちに長い寿命のクロージャーに引きずり込んではいけないというところです。</p>
+<h2 id="調査ではまず-key-と-value-の同一性を証明する">調査ではまず key と value の同一性を証明する
+</h2><p>「見つかったのに値がおかしい」という問題に出会ったとき、今ならとりあえず複雑そうだが有効なチェックをいくつか足します。</p>
+<p>たとえば、更新の前後でどちらも同一性を確認します：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">cache</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">current_input</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">it</span> <span class="o">!=</span> <span class="n">cache</span><span class="p">.</span><span class="n">end</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">it</span><span class="o">-&gt;</span><span class="n">first</span> <span class="o">==</span> <span class="n">current_input</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="n">patch</span><span class="p">(</span><span class="n">it</span><span class="p">,</span> <span class="n">current_input</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="n">assert</span><span class="p">(</span><span class="n">it</span><span class="o">-&gt;</span><span class="n">first</span> <span class="o">==</span> <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">symbol</span><span class="p">);</span>
+</span></span></code></pre></div><p>これらのアサーションは bug を直すためではなく、現場を狭めるためのものです。そもそも <code>find</code> が間違えたのか、それとも更新のあとに value が書き換えられたのかを切り分けます。</p>
+<p>テスト環境では次のようなツールを有効にしておくべきです：</p>
+<ul>
+<li><code>AddressSanitizer</code> は失効したスタックメモリへのアクセスを検出します；</li>
+<li><code>UndefinedBehaviorSanitizer</code> は未定義動作を検出します；</li>
+<li>スレッドが関係する場合は、さらに <code>ThreadSanitizer</code> も足します。</li>
+</ul>
+<p>sanitizer を入れた途端に use-after-scope のような問題が出たら、hash や bucket、rehash の周辺をさまようのはやめましょう。容器はたいてい犯罪現場にすぎず、真犯人とは限りません。</p>
+<h2 id="本当の教訓">本当の教訓
+</h2><p>この種の問題から得られる教訓は、「static lambda を書くな」だけに留まりません。</p>
+<p>より正確に言うと、長い寿命のオブジェクトが、呼び出し期のデータにこっそり依存してはいけません。<code>static</code> やグローバルなコールバック、キャッシュされた関数オブジェクト、非同期タスクは、この問題を大きくします。</p>
+<p>C++ の奇妙な挙動の多くは、本質的には構文が難しいからではなく、寿命の境界が書かれていないからです。表面上は小さな最適化に見えるコードが、実際には最初の呼び出しの入力オブジェクトをプロセス寿命のクロージャーに固定してしまうことがあります。</p>
+<p>したがって、今後 <code>unordered_map</code> が引けたのに value が番号違いのように見えるときは、先にこう聞きます：</p>
+<p>誰かが value を更新するときに、もう存在してはいけない参照を掴んでいないか？</p>
+<p>容器そのものを先に疑うより、はるかに確かです。</p>
+<h2 id="参考資料">参考資料
+</h2><ul>
+<li><a class="link" href="https://en.cppreference.com/w/cpp/language/lambda"  target="_blank" rel="noopener"
+    >cppreference: ラムダ式</a></li>
+<li><a class="link" href="https://eel.is/c&#43;&#43;draft/expr.prim.lambda.capture"  target="_blank" rel="noopener"
+    >C++ 作業草案：Lambda captures</a></li>
+<li><a class="link" href="https://en.cppreference.com/w/cpp/language/storage_duration"  target="_blank" rel="noopener"
+    >cppreference: 格納期間</a></li>
+<li><a class="link" href="https://clang.llvm.org/docs/AddressSanitizer.html"  target="_blank" rel="noopener"
+    >Clang AddressSanitizer ドキュメント</a></li>
+<li><a class="link" href="https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html"  target="_blank" rel="noopener"
+    >Clang UndefinedBehaviorSanitizer ドキュメント</a></li>
+</ul>
+<details class="article-notes">
+    <summary>執筆メモ</summary>
+    <div class="article-notes__content">
+        <h3 id="元のプロンプト">元のプロンプト
+</h3><blockquote>
+<p>元のプロンプトは残っていません。本稿は、現存する問題の説明とサンプルコード、修正方針をもとに整理しています。</p>
+</blockquote>
+    </div>
+</details>
 </section>
 
 
@@ -581,8 +654,28 @@
                 </li>
             
                 <li class="related-content__item">
-                    <a href="/ja/p/local-development-pain-why-cant-you-delete-nul-files-a-solution-to-the-composite-file-system-problem/" class="related-content__link">
+                    <a href="/ja/p/vscode-cpp-debug-prelaunch-cmake-gdb-printer/" class="related-content__link">
                         <span class="related-content__index">02</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">VS CodeでC&#43;&#43;を扱う際は、CMakeとGDB Printerを忘れないように。</h3>
+                            <time class="related-content__date" datetime='2026-04-09T19:21:36&#43;08:00'>2026年04月09日</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/cpp-folder-namespace-what-is-it-called/" class="related-content__link">
+                        <span class="related-content__index">03</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">フォルダの階層構造に名前空間を重ねる、これは一体何と呼ばれますか？</h3>
+                            <time class="related-content__date" datetime='2026-04-09T02:31:07&#43;08:00'>2026年04月09日</time>
+                        </div>
+                    </a>
+                </li>
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/local-development-pain-why-cant-you-delete-nul-files-a-solution-to-the-composite-file-system-problem/" class="related-content__link">
+                        <span class="related-content__index">04</span>
                         <div class="related-content__body">
                             <h3 class="related-content__title">ローカル開発の悩み：なぜ `nul` ファイルを削除できないのか？「複合型」ファイルシステム問題への解決策</h3>
                             <time class="related-content__date" datetime='2025-11-08T16:37:46&#43;08:00'>2025年11月08日</time>
@@ -592,30 +685,10 @@
             
                 <li class="related-content__item">
                     <a href="/ja/p/cpp-singleton-static-initialization/" class="related-content__link">
-                        <span class="related-content__index">03</span>
+                        <span class="related-content__index">05</span>
                         <div class="related-content__body">
                             <h3 class="related-content__title">C&#43;&#43; シングルトン：1行の static が提供する初期化保証</h3>
                             <time class="related-content__date" datetime='2026-07-24T23:32:22&#43;08:00'>2026年07月24日</time>
-                        </div>
-                    </a>
-                </li>
-            
-                <li class="related-content__item">
-                    <a href="/ja/p/computer-black-screen-troubleshooting-log/" class="related-content__link">
-                        <span class="related-content__index">04</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">💻 PCの黒い画面トラブルシューティング記録</h3>
-                            <time class="related-content__date" datetime='2025-10-27T23:45:58&#43;08:00'>2025年10月27日</time>
-                        </div>
-                    </a>
-                </li>
-            
-                <li class="related-content__item">
-                    <a href="/ja/p/desktop-boot-loader-failure/" class="related-content__link">
-                        <span class="related-content__index">05</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">デスクトップPCへのローディング失敗 (Desukutoppu Ki e no Roodingu Shibi)</h3>
-                            <time class="related-content__date" datetime='2025-09-24T21:25:37&#43;08:00'>2025年09月24日</time>
                         </div>
                     </a>
                 </li>

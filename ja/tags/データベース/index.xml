@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+    <channel>
+        <title>データベース on 向叔の手帳</title>
+        <link>https://ttf248.life/ja/tags/%E3%83%87%E3%83%BC%E3%82%BF%E3%83%99%E3%83%BC%E3%82%B9/</link>
+        <description>Recent content in データベース on 向叔の手帳</description>
+        <generator>Hugo -- gohugo.io</generator>
+        <language>ja</language>
+        <lastBuildDate>Wed, 09 Dec 2026 20:28:12 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/%E3%83%87%E3%83%BC%E3%82%BF%E3%83%99%E3%83%BC%E3%82%B9/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>データ同期のデッドロックで MySQL のギャップロックが腹に落ちた</title>
+        <link>https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/</link>
+        <pubDate>Tue, 18 Nov 2025 22:29:25 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/</guid>
+        <description>&lt;p&gt;システムサービス間のデータ同期で最近一連の変更を入れたところ、対象のインターフェースにトラフィックが乗ると途端に死鎖を頻発するようになりました。同僚が InnoDB のログを引っ張り出して原因を調べたところ、元凶はよくある「行ロックの順序が食い違う」ことではなく、&lt;strong&gt;MySQL のギャップロック（Gap Lock）&lt;/strong&gt; でした。&lt;/p&gt;
+&lt;p&gt;ふだんの業務で MySQL のチューニングを直接書く場面は多くないので、この運用での調査をきっかけに、ギャップロックの底層原理、主流の大手企業がなぜ一斉に RC モードへ移ったのか、そして金融・証券システムではどう選定すべきかまで、一度に整理します。&lt;/p&gt;
+&lt;h2 id=&#34;ギャップロックはそもそも何をロックするのか&#34;&gt;ギャップロックはそもそも何をロックするのか
+&lt;/h2&gt;&lt;p&gt;InnoDB のデフォルトの分離レベル &lt;strong&gt;RR（Repeatable Read、リピータブルリード）&lt;/strong&gt; のもとでは、行ロックがロックするのはテーブルにすでに存在するレコードだけではありません。&lt;/p&gt;
+&lt;p&gt;あるテーブルの主キーかセカンダリインデックスにいま &lt;code&gt;id = 10&lt;/code&gt; と &lt;code&gt;id = 20&lt;/code&gt; の 2 行しかなく、その間の &lt;code&gt;(10, 20)&lt;/code&gt; という開区間は実際には空だとします。RR モードで範囲の現在読み（たとえば &lt;code&gt;WHERE id &amp;gt; 10 AND id &amp;lt; 20 FOR UPDATE&lt;/code&gt;）を実行した場合や、&lt;strong&gt;そもそも存在しないレコード&lt;/strong&gt;にロックをかける場合（たとえば &lt;code&gt;WHERE id = 15 FOR UPDATE&lt;/code&gt;）、InnoDB は &lt;code&gt;(10, 20)&lt;/code&gt; の空き区間をロックします。これが**ギャップロック（Gap Lock）**です。&lt;/p&gt;
+&lt;p&gt;行ロック（Record Lock）が手前のギャップロックと合体して、左開右閉の区間 &lt;code&gt;(10, 20]&lt;/code&gt; になったときが、一般に言う **Next-Key Lock（ネクストキーロック）**です。&lt;/p&gt;
+&lt;h2 id=&#34;なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか&#34;&gt;なぜデータ同期は同時実行になるとギャップロックでデッドロックするのか
+&lt;/h2&gt;&lt;p&gt;ギャップロックでもっとも直感に反するルールは、&lt;strong&gt;ギャップロック同士は互いに互換である&lt;/strong&gt;という点です。2 つのトランザクションが同時に &lt;code&gt;(10, 20)&lt;/code&gt; のギャップロックを取得しても、互いにはブロックしません。ギャップロックの目的は「他人がこの隙間へ新しいレコードを挿すのを止める」ことであって、他人が同じ隙間を見張ることではないからです。&lt;/p&gt;
+&lt;p&gt;ところがデータ同期で最もよくある「レコードが存在するかを先に調べて、なければ挿入する」というロジックでは、この互換性がそのまま古典的な待ちの循環を生み出します。&lt;/p&gt;
+&lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;sequenceDiagram
+    participant T1 as トランザクション A
+    participant DB as InnoDB ギャップ (10,20)
+    participant T2 as トランザクション B
+
+    T1-&amp;gt;&amp;gt;DB: id=15 を FOR UPDATE で検索（存在しない）
+    Note right of DB: ギャップロック (10,20) を取得
+    T2-&amp;gt;&amp;gt;DB: id=15 を FOR UPDATE で検索（存在しない）
+    Note right of DB: 同じくギャップロック (10,20) を取得（互換）
+    T1-&amp;gt;&amp;gt;DB: id=15 を INSERT（挿入意向ロックを申請）
+    Note right of DB: T2 のギャップロックでブロック
+    T2-&amp;gt;&amp;gt;DB: id=15 を INSERT（挿入意向ロックを申請）
+    Note right of DB: T1 のギャップロックでブロックし、デッドロック発生
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;低並行のときは、2 つの同期タスクが同じミリ秒、同じ空き区間でぶつかることはまずありません。批量同期のトラフィックが伸びてさえすれば、デッドロックはまとめて発生します。&lt;/p&gt;
+&lt;h2 id=&#34;mysql-はなぜそこまで厄介なロックを設計したのか&#34;&gt;MySQL はなぜそこまで厄介なロックを設計したのか
+&lt;/h2&gt;&lt;p&gt;こんなにデッドロックを起こしやすいなら、InnoDB がなぜ RR モードでギャップロックを既定で有効にしているのか。理由は主に 2 つあります。&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;現在読みのファントム読み（Phantom Read）を防ぐ&lt;/strong&gt;：通常の &lt;code&gt;SELECT&lt;/code&gt;（スナップショット読み）は MVCC で履歴バージョンを読むので、挿入された新しい行の影響をうけません。しかし &lt;code&gt;SELECT ... FOR UPDATE&lt;/code&gt;、&lt;code&gt;UPDATE&lt;/code&gt;、&lt;code&gt;DELETE&lt;/code&gt; は現在読みで、直近のコミット済みデータを読み取る必要があります。隙間をロックしないと、同じトランザクション内の 2 回の範囲更新のあいだに、トランザクション B が条件を満たす新しい行を黙って挿入できてしまい、トランザクション A には唐突に現れる「ファントム行」が見えてしまいます。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Statement 形式の Binlog による当時の主従一致&lt;/strong&gt;：初期の MySQL の主従同期は、元の SQL をそのまま記録する Statement 形式が標準でした。主庫が範囲更新をする際に隙間をロックしていなければ、並行して挿入された新しい行が先にコミットされて Binlog に書き込まれ、従庫で再生するときにその行まで一緒に更新されてしまい、主従のデータがずれてしまうのです。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id=&#34;ギャップロックをどう無効化するか主流の大手企業が-rc-を好む理由&#34;&gt;ギャップロックをどう無効化するか。主流の大手企業が RC を好む理由
+&lt;/h2&gt;&lt;p&gt;ギャップロックを無効化するもっとも徹底した方法は、トランザクション分離レベルを &lt;strong&gt;RR から RC（Read Committed、リードコミット）&lt;/strong&gt; へ下げ、&lt;code&gt;binlog_format = ROW&lt;/code&gt;（現代の MySQL の既定値）を組み合わせることです。&lt;/p&gt;
+&lt;p&gt;RC に切り替えると、次の 3 つの重要な変化が起こります。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;InnoDB は通常のクエリと更新からギャップロックをなくします（外鍵チェックやユニークインデックスの競合検証など、ごくわずかな場面でのみ残ります）。並行書き込みでのデッドロックの確率は急激に落ちます。&lt;/li&gt;
+&lt;li&gt;走査のあいだ、&lt;code&gt;WHERE&lt;/code&gt; 条件に合わないレコードのロックは、トランザクション全体が終わらを待たずに、できるだけ早く解放されます。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;ROW&lt;/code&gt; 形式の Binlog は行ごとの実際の変更結果を記録するので、主従同期が順序を保つためにギャップロックに依存する必要がなくなります。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;そのため、中国の绝大多数の高並行インターネット大手の通常業務データベースでは、既定の規範が &lt;strong&gt;RC + ROW Binlog&lt;/strong&gt; になっています。短いトランザクションの API は、同じトランザクションの中で全量スナップショットを 2 度読む必要などないものが多く、「リピータブルリード」を諦まって高並行と低デッドロックを得るのは、かなり割に合う取引だからです。&lt;/p&gt;
+&lt;h2 id=&#34;金融証券システムチェーンごとに分けて選ぶ全部まとめてにはしない&#34;&gt;金融・証券システム：チェーンごとに分けて選ぶ、全部まとめてにはしない
+&lt;/h2&gt;&lt;p&gt;ただし証券会社のような金融業界のシステムに戻ると、アーキテクチャの選定をインターネットの「全員 RC」のまま鵜呑みにすることはできません。業務チェーンが本当に必要とする一貫性の要求に合わせて、分解して選ぶべきです。&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;高並行の取引・資金・データ同期チェーン&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;推奨案&lt;/strong&gt;：&lt;strong&gt;RC + ROW Binlog&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;誤り防止手段&lt;/strong&gt;：正確な主キー／ユニークインデックス＋悲観的行ロックまたは楽観的ロック（CAS のバージョン番号）＋ユニークキーによる重複排除と冪等性の担保。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;理由&lt;/strong&gt;：資金控除と同期書き込みは、デッドロックと並行の過剰販売をもっとも恐れるものです。正確な行ロックと条件付き更新（たとえば &lt;code&gt;balance &amp;gt;= amount&lt;/code&gt;）のほうが、ギャップロックに頼るより安全で、スループットも上がります。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;日終清算・照合・リスク管理レポートのチェーン&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;推奨案&lt;/strong&gt;：&lt;strong&gt;RR（読み取り専用の従庫、または独立したスナップショット DB に分離する）&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;誤り防止手段&lt;/strong&gt;：一貫性のあるスナップショット読み。オンラインの取引書き込みチェーンとは物理的に分離する。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;理由&lt;/strong&gt;：清算と照合は、1 つのバッチの中で何度も集計した結果が一貫している必要があります。総勘定を計算した直後に明細を引いたときに、途中に挿入された新規の取引で数字が合わなくあってはならないからです。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;実運用の調査と改修のための実践的な防御策&#34;&gt;実運用の調査と改修のための実践的な防御策
+&lt;/h2&gt;&lt;p&gt;類似のデータ同期のデッドロックを扱っているなら、全社で RC へ切り替えるかを決める前に、すぐに着手できる 4 つのエンジニアリング上のアクションがあります。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;空範囲のロックを排除する&lt;/strong&gt;：1 つの冪等な SQL 文で足りるなら（あるいは主キーでルーティングをシャードして、同じバッチの key を固定した消費者が順番に処理するようにする）、「先に空を調べてから挿入」を並行実行しない。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;データベース以外の処理をトランザクションの外へ出す&lt;/strong&gt;：RPC 呼び出し、シリアライズ、外部 API の検証はすべてトランザクションの外に置き、ロックを保持する時間を短くする。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;実行計画を確認する&lt;/strong&gt;：&lt;code&gt;EXPLAIN&lt;/code&gt; で同期 SQL が確実にインデックスをヒットしていることを確認し、インデックスが効かなくてロックが全テーブルのギャップロックへ拡大するのを防ぐ。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;負荷テストとリトライを加える&lt;/strong&gt;：高並行下のロック競合はコードレビューだけでは完全には見抜けないので、本番前に負荷テストツールでロック競合を再現させ（コネクションのモデルと負荷テストツールの選び方は&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/&#34; &gt;wrk と JMeter の選び方&lt;/a&gt;を参照）、同時に冪等な同期タスクには有限回数のデッドロック・バックオフのリトライを設定する。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;執筆メモ&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト
+&lt;/h3&gt;&lt;ul&gt;
+&lt;li&gt;元のメモ：システムサービス間のデータ同期インターフェースは、データ量が増えるたびにデッドロックが頻繁に発生し、調査の結果 MySQL InnoDB のギャップロックが原因だと判明しました。&lt;/li&gt;
+&lt;li&gt;元のプロンプト：
+&lt;blockquote&gt;
+&lt;p&gt;mysql ギャップロック、背景、原理、ギャップロックをどう無効化するか、無効化すると何が問題になるか。あなたは経験豊富なデータベース DBA として、私の問いに対して拡張的な分析と補完を提示してください。ファントム読みとは何ですか。主要な大手企業は RC モードと RR モードのどちらを選びますか。私は金融業界、証券会社のシステムを担当しており、どのようなソリューションを推奨しますか。上の問いを整理し、文書を作成してください。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;/li&gt;
+&lt;li&gt;書き換えの説明：今回は &lt;code&gt;blog-writer-free v1.2.0&lt;/code&gt; に従って書き換え、ギャップロックが「空を調べてから挿入」で引き起こすデッドロックの Mermaid シーケンス図を追加し、元原稿の散発的な問答形式を、障害現場から金融のチェーン別選定まで一貫したエンジニアリングノートへ整理しました。&lt;/li&gt;
+&lt;/ul&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        <item>
+        <title>Linuxサーバー、MySQLパスワードのリセット</title>
+        <link>https://ttf248.life/ja/p/linux-server-reset-mysql-password/</link>
+        <pubDate>Tue, 20 Sep 2022 14:27:35 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/linux-server-reset-mysql-password/</guid>
+        <description>&lt;p&gt;闲置の腾讯クラウドサーバーがあり、年末に契約が満了し、更新も考えていなかったので、開発用のデータベースとしてMySQLをデプロイすることにした。システムを再構築する際に、手間を省いて、腾讯クラウドから提供されている汎用イメージを選択した。すでにMySQLデータベースがインストールされていた。本来はシステム内にReadmeのようなファイルがあり、パスワードや設定ファイルの場所などを説明してくれるだろうと期待していた。&lt;/p&gt;
+&lt;p&gt;腾讯クラウドのシステム再構築は非常に速く、約1分で完了通知が来た。ログインして&lt;code&gt;systemctl status mysql&lt;/code&gt;コマンドを実行したところ、MySQLサービスが起動していることが確認できた。パスワードを探し回ったがどこにも見つからず、次第に焦り始めた。&lt;/p&gt;
+&lt;p&gt;そこで、サーバーにアクセスしているのであれば、root権限を使ってパスワードをリセットする方法があるはずだと考えた。資料を調べたり、阿里云フォーラムの投稿を参考にしたりして、さらに試行錯誤を続けた。&lt;/p&gt;
+&lt;h2 id=&#34;パスワードのリセット&#34;&gt;パスワードのリセット
+&lt;/h2&gt;&lt;p&gt;構成ファイル &lt;code&gt;vim /etc/my.cnf&lt;/code&gt; を編集し、&lt;code&gt;mysqld&lt;/code&gt; ノードに以下の設定を追加します：&lt;code&gt;skip-grant-tables&lt;/code&gt; 、&lt;code&gt;systemctl restart mysql&lt;/code&gt; コマンドを実行してデータベースを再起動します。
+その後、&lt;code&gt;mysql&lt;/code&gt; を直接使用してデータベースにログインし、通常の操作が続行できます。 &lt;code&gt;root&lt;/code&gt; ユーザーのパスワードをリセットし、同時にリモートログインを許可します。&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-sql&#34; data-lang=&#34;sql&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;USE&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;mysql&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;&lt;span class=&#34;w&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;UPDATE&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;user&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;SET&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;authentication_string&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;o&#34;&gt;=&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;password&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;s1&#34;&gt;&amp;#39;pass&amp;#39;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;WHERE&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;User&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;o&#34;&gt;=&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;s1&#34;&gt;&amp;#39;root&amp;#39;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;&lt;span class=&#34;w&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;GRANT&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;ALL&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;PRIVILEGES&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;ON&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;o&#34;&gt;*&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;*&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;TO&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;s1&#34;&gt;&amp;#39;root&amp;#39;&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;@&lt;/span&gt;&lt;span class=&#34;s1&#34;&gt;&amp;#39;%&amp;#39;&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;IDENTIFIED&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;BY&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;s1&#34;&gt;&amp;#39;pass&amp;#39;&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;WITH&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;GRANT&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;OPTION&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;&lt;span class=&#34;w&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;FLUSH&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;k&#34;&gt;PRIVILEGES&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;&lt;span class=&#34;w&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;変更した構成ファイルをロールバックし、データベースを再起動して完了です。&lt;/p&gt;
+&lt;h2 id=&#34;参照資料&#34;&gt;参照資料
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://help.aliyun.com/document_detail/42520.html&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;https://help.aliyun.com/document_detail/42520.html&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;</description>
+        </item>
+        
+    </channel>
+</rss>

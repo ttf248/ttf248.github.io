@@ -6,52 +6,116 @@
         <description>Recent content in Troubleshooting on Uncle Xiang&#39;s Notebook</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>en</language>
-        <lastBuildDate>Wed, 09 Dec 2026 01:05:47 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/troubleshooting/index.xml" rel="self" type="application/rss+xml" /><item>
-        <title>A Static Lambda in C&#43;&#43; Can Keep Using the First Input</title>
+        <lastBuildDate>Wed, 09 Dec 2026 20:28:12 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/tags/troubleshooting/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>unordered_map Finds the Key but Returns the Wrong Value: A Memory Incident Caused by a Static Lambda</title>
         <link>https://ttf248.life/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/</link>
         <pubDate>Mon, 16 Mar 2026 20:18:18 +0800</pubDate>
         
         <guid>https://ttf248.life/en/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/</guid>
-        <description>&lt;p&gt;This article analyzes why &lt;code&gt;unordered_map::find&lt;/code&gt; can return the expected key while the value is updated from the wrong input. A function-local &lt;code&gt;static&lt;/code&gt; lambda is initialized only once, so its reference capture continues to refer to the object bound during the first call. Later calls may therefore reuse stale data; accessing the object after its lifetime ends is what creates a dangling-reference error and undefined behavior. Pass the current input as an explicit lambda parameter instead.&lt;/p&gt;
-&lt;p&gt;When building high-performance market data services or distributed caches, developers may encounter a &amp;ldquo;ghost event&amp;rdquo;: &lt;code&gt;std::unordered_map&lt;/code&gt; finds the expected key, but the value fields look as if they came from another key. One possible cause is a &lt;code&gt;static&lt;/code&gt; lambda that keeps using the first call&amp;rsquo;s input object.&lt;/p&gt;
-&lt;h2 id=&#34;the-first-calls-input-can-be-reused&#34;&gt;The First Call&amp;rsquo;s Input Can Be Reused
-&lt;/h2&gt;&lt;p&gt;When optimizing performance, some developers are accustomed to defining &lt;code&gt;static lambda&lt;/code&gt; functions within a function to reduce closure creation overhead. However, when combined with implicit capture using &lt;code&gt;[&amp;amp;]&lt;/code&gt;, this can lay a dangerous trap:&lt;/p&gt;
+        <description>&lt;p&gt;There is one kind of C++ problem that is especially good at leading people astray: &lt;code&gt;unordered_map::find&lt;/code&gt; plainly hits, &lt;code&gt;it-&amp;gt;first&lt;/code&gt; is right too, but then you look at the fields inside &lt;code&gt;it-&amp;gt;second&lt;/code&gt; and they look like the data of a completely different key — a symptom that usually makes people suspect the container itself first.&lt;/p&gt;
+&lt;p&gt;The first reaction is normally to think the map is broken, or that a hash collision scrambled the data. But &lt;code&gt;unordered_map&lt;/code&gt; is not that mysterious. Once the lookup hits and the key and the value still do not match, the more common cause is not a failing container but that you were already writing to the wrong place while updating the value.&lt;/p&gt;
+&lt;p&gt;The trap recorded in this post is that a &lt;code&gt;static lambda&lt;/code&gt; inside a function, on its very first initialization, captured through &lt;code&gt;[&amp;amp;]&lt;/code&gt; the object referenced by &lt;code&gt;current_input&lt;/code&gt;. The closure gets reused by later calls, but the captures are never rebound; if a later call passes a different input object, it still reads the object from the first call. While that object is still alive you get writes of stale data; only accessing it after it has been destroyed forms a dangling reference and triggers undefined behavior.&lt;/p&gt;
+&lt;h2 id=&#34;start-with-the-little-move-that-looks-like-an-optimization&#34;&gt;Start With the Little Move That Looks Like an Optimization
+&lt;/h2&gt;&lt;p&gt;The problematic code looks something like this:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;c1&#34;&gt;// Dangerous: static extends the lambda&amp;#39;s lifetime to process level
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;c1&#34;&gt;// [&amp;amp;] keeps referring to the Tick object bound on the first call
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;static&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch_func&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;c1&#34;&gt;// Later calls still read the first input object
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;static&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;find&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;!=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;end&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;())&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;patch_func&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt; 
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;technical-principle-analysis&#34;&gt;Technical Principle Analysis
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;Capture target:&lt;/strong&gt; The C++ rules say that using a reference captured by reference refers to the entity that reference is bound to, not to the reference variable itself. The closure therefore keeps referring to the first call&amp;rsquo;s &lt;code&gt;Tick&lt;/code&gt; object; it does not rebind on later calls. &lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
-    &gt;C++ working draft: Lambda captures&lt;/a&gt;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Stale input or dangling access:&lt;/strong&gt; If the first &lt;code&gt;Tick&lt;/code&gt; object is still alive, the lambda reads old fields. If that object has been destroyed, accessing it is undefined behavior.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Misleading symptom:&lt;/strong&gt; The map lookup can still find key A while the update copies fields from the first input object. This can make the value appear to belong to key B without the container lookup itself being wrong.&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id=&#34;solutions-and-engineering-practices&#34;&gt;Solutions and Engineering Practices
-&lt;/h2&gt;&lt;h3 id=&#34;1-eliminate-implicit-capture-use-explicit-parameters&#34;&gt;1. Eliminate Implicit Capture, Use Explicit Parameters
-&lt;/h3&gt;&lt;p&gt;The most reliable approach is to keep the Lambda “stateless” (Stateless), passing all dependent objects through parameters.&lt;/p&gt;
-&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;// Recommended practice: Stateless lambda, explicitly pass src
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;2-do-not-store-call-specific-captures-in-a-static-closure&#34;&gt;2. Do not store call-specific captures in a &lt;code&gt;static&lt;/code&gt; closure
-&lt;/h3&gt;&lt;p&gt;Do not store a lambda that depends on the current call&amp;rsquo;s input as a function-local &lt;code&gt;static&lt;/code&gt;. If the update logic should be reused, keep the lambda stateless and pass the current input as a parameter.&lt;/p&gt;
-&lt;h3 id=&#34;3-reinforcement-consistency-verification-and-dynamic-detection&#34;&gt;3. Reinforcement Consistency Verification and Dynamic Detection
-&lt;/h3&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;Assertion Checking&lt;/strong&gt;: After updating the logic, add &lt;code&gt;assert(it-&amp;gt;first == it-&amp;gt;second.symbol)&lt;/code&gt; to intercept “identity inconsistency” issues during development.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Tool Assistance&lt;/strong&gt;: Enable &lt;code&gt;ASan&lt;/code&gt; (AddressSanitizer) and &lt;code&gt;UBSan&lt;/code&gt; (UndefinedBehaviorSanitizer) in the test environment. These tools can accurately capture behavior of accessing invalid stack memory and immediately report errors.&lt;/li&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;The person who wrote this was probably not being lazy — they just wanted to create the lambda one fewer time. &lt;code&gt;patch&lt;/code&gt; looks like a small update function, and turning it into &lt;code&gt;static&lt;/code&gt; seems to save a bit of overhead.&lt;/p&gt;
+&lt;p&gt;What is genuinely dangerous is these two things stacked on top of each other:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;static&lt;/code&gt; makes this lambda initialize only once, and it stays alive until the process exits;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;[&amp;amp;]&lt;/code&gt; makes it capture the entity referenced by &lt;code&gt;current_input&lt;/code&gt;; a reference capture does not extend that object&amp;rsquo;s lifetime.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;conclusion&#34;&gt;Conclusion
-&lt;/h2&gt;&lt;p&gt;&amp;ldquo;Table lookup errors&amp;rdquo; in C++ can be symptoms of stale inputs or broken lifetime assumptions. &lt;strong&gt;A correct key lookup does not prove that the update used the current input.&lt;/strong&gt; When a long-lived closure captures by reference, check which object it refers to and whether that object outlives every use.&lt;/p&gt;</description>
+&lt;p&gt;On the first call to &lt;code&gt;UpdateCache&lt;/code&gt;, &lt;code&gt;patch&lt;/code&gt; gets initialized. Under C++&amp;rsquo;s rules for reference captures, the &lt;code&gt;current_input&lt;/code&gt; inside the closure points at the &lt;code&gt;Tick&lt;/code&gt; object that the parameter referenced on the first call — it does not store the reference variable of the function parameter itself into the closure — and later calls do not rebind it.&lt;/p&gt;
+&lt;p&gt;After the function returns, whether the &lt;code&gt;Tick&lt;/code&gt; object passed in the first time is still alive depends on the object lifetime on the caller&amp;rsquo;s side. On the second call, &lt;code&gt;patch&lt;/code&gt; still reads the object that was passed in the first time: if it is still alive, the update uses expired input; if it has already been destroyed, then accessing it is undefined behavior. The C++ working draft states explicitly that when a reference captured by reference is odr-used, the expression refers to the entity that reference is bound to. &lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;C++ working draft: Lambda captures&lt;/a&gt;&lt;/p&gt;
+&lt;h2 id=&#34;why-the-symptom-looks-like-the-map-looked-up-the-wrong-key&#34;&gt;Why the Symptom Looks Like the Map Looked Up the Wrong Key
+&lt;/h2&gt;&lt;p&gt;What makes this bug confusing is that &lt;code&gt;find&lt;/code&gt; may always have been right.&lt;/p&gt;
+&lt;p&gt;You look up the map with the &lt;code&gt;symbol&lt;/code&gt; of the current input and you get the correct iterator. At this point the container is not wrong. The wrongness happens inside the update function that follows: the &lt;code&gt;current_input.price&lt;/code&gt; and &lt;code&gt;current_input.volume&lt;/code&gt; it reads still come from the object of the first call; if that object&amp;rsquo;s lifetime has already ended, the read itself triggers undefined behavior.&lt;/p&gt;
+&lt;p&gt;If that dead stack memory happens to be reused, the symptom you observe gets very strange:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;The key is A;&lt;/li&gt;
+&lt;li&gt;The iterator does indeed point at A;&lt;/li&gt;
+&lt;li&gt;But the fields written in look like they came from B;&lt;/li&gt;
+&lt;li&gt;And every now and then the behavior shifts because the stack layout changed.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;That easily leads people to misdiagnose it as &amp;ldquo;the map&amp;rsquo;s cache got polluted.&amp;rdquo; The problem is not produced by the map itself but by update logic that keeps reading the object from the first call; only continuing to read after the object has expired turns it into a dangling-reference problem.&lt;/p&gt;
+&lt;p&gt;Worse, this kind of problem does not necessarily crash right away. It may just get the field wrong once in a while, get the price wrong once in a while, or become more obvious under heavy concurrency or a different compiler optimization. The less it looks like a crash, the more easily it gets treated as a business data problem.&lt;/p&gt;
+&lt;h2 id=&#34;do-not-let-a-static-closure-capture-the-data-of-the-current-call&#34;&gt;Do Not Let a Static Closure Capture the Data of the Current Call
+&lt;/h2&gt;&lt;p&gt;This lesson can be stated very directly: do not store a lambda with reference captures that depends on the input of the current call as &lt;code&gt;static&lt;/code&gt;. If you want to reuse the update logic, keep the closure stateless and pass the dependencies in through parameters.&lt;/p&gt;
+&lt;p&gt;The safe form is to make the lambda stateless and hand every dependency over through arguments:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;find&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;!=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;end&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;())&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;If you really want to avoid writing this update logic twice, you can lift it into an ordinary function, or write it as a lambda that captures no local state at all:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;static&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;The key point is not that the word &lt;code&gt;static&lt;/code&gt; must never appear, but that it must not quietly smuggle a short-lived object into a long-lived closure.&lt;/p&gt;
+&lt;h2 id=&#34;when-debugging-first-prove-that-the-key-and-the-value-are-the-same-thing&#34;&gt;When Debugging, First Prove That the Key and the Value Are the Same Thing
+&lt;/h2&gt;&lt;p&gt;When I run into a &amp;ldquo;found it, but the value is wrong&amp;rdquo; problem these days, I first add a few dumb but effective checks.&lt;/p&gt;
+&lt;p&gt;For instance, confirm the identity both before and after the update:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;find&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;assert&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;!=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;end&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;());&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;assert&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;first&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;==&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;assert&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;first&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;==&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;These assertions are not there to fix the bug, but to narrow down the scene: was it &lt;code&gt;find&lt;/code&gt; that looked up the wrong thing, or was the value written incorrectly after the update?&lt;/p&gt;
+&lt;p&gt;The test environment should also turn on the tools:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;AddressSanitizer&lt;/code&gt; to catch accesses to dead stack memory;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;UndefinedBehaviorSanitizer&lt;/code&gt; to catch undefined behavior;&lt;/li&gt;
+&lt;li&gt;And if threads are involved, add &lt;code&gt;ThreadSanitizer&lt;/code&gt; on top.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;If the sanitizer reports use-after-scope or something like it the moment you switch it on, stop circling around hash, bucket, and rehash. The container is usually just the scene of the crime, not necessarily the culprit.&lt;/p&gt;
+&lt;h2 id=&#34;the-real-lesson&#34;&gt;The Real Lesson
+&lt;/h2&gt;&lt;p&gt;The lesson of this kind of problem is not just &amp;ldquo;don&amp;rsquo;t write static lambdas.&amp;rdquo;&lt;/p&gt;
+&lt;p&gt;More precisely, it is not to let a long-lived object quietly depend on per-call data. &lt;code&gt;static&lt;/code&gt;, global callbacks, cached function objects, and async tasks all amplify this problem.&lt;/p&gt;
+&lt;p&gt;Many baffling phenomena in C++ are not essentially about syntax being hard, but about lifetime boundaries never being written down. The code may look like a small optimization on the surface, while it actually pins the input object of the first call into a process-level closure.&lt;/p&gt;
+&lt;p&gt;So the next time I meet an &lt;code&gt;unordered_map&lt;/code&gt; that found the key but whose value looks like it carries the wrong number, the first thing I ask is:&lt;/p&gt;
+&lt;p&gt;Did somebody, while updating the value, reach for a reference that should no longer exist?&lt;/p&gt;
+&lt;p&gt;That is far more reliable than suspecting the container itself.&lt;/p&gt;
+&lt;h2 id=&#34;references&#34;&gt;References
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://en.cppreference.com/w/cpp/language/lambda&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;cppreference: Lambda expressions&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;C++ working draft: Lambda captures&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://en.cppreference.com/w/cpp/language/storage_duration&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;cppreference: Storage duration&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://clang.llvm.org/docs/AddressSanitizer.html&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Clang AddressSanitizer documentation&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Clang UndefinedBehaviorSanitizer documentation&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;Writing Notes&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;The original prompt was not kept; this post was compiled from the surviving problem description, the sample code, and the direction of the fix.&lt;/p&gt;
+&lt;/blockquote&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
         </item>
         <item>
         <title>Local Development Pain: Why Can&#39;t You Delete `nul` Files? A Solution to the “Composite” File System Problem</title>
@@ -129,32 +193,6 @@
 &lt;p&gt;After executing the command, the directory that had troubled me for so long – the one containing the &lt;code&gt;nul&lt;/code&gt; file and itself named illegally – was finally wiped out of my filesystem for good.&lt;/p&gt;</description>
         </item>
         <item>
-        <title>💻 Computer Black Screen Troubleshooting Log</title>
-        <link>https://ttf248.life/en/p/computer-black-screen-troubleshooting-log/</link>
-        <pubDate>Mon, 27 Oct 2025 23:45:58 +0800</pubDate>
-        
-        <guid>https://ttf248.life/en/p/computer-black-screen-troubleshooting-log/</guid>
-        <description>&lt;p&gt;My desktop computer is &lt;strong&gt;always kept on&lt;/strong&gt;. Usually, I only turn off the monitor when I leave or don&amp;rsquo;t use it at night.&lt;/p&gt;
-&lt;h2 id=&#34;-problem-description&#34;&gt;🚨 Problem Description
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;After a routine operation, I discovered that the display was consistently in a &lt;strong&gt;black screen&lt;/strong&gt; state.&lt;/li&gt;
-&lt;li&gt;Attempting to power cycle the monitor, the screen still displayed &amp;ldquo;&lt;strong&gt;No Signal Input&lt;/strong&gt;&amp;rdquo;.&lt;/li&gt;
-&lt;li&gt;Using UU Remote Control to view the status, I found that both the desktop PC and another mini host were showing as &lt;strong&gt;online&lt;/strong&gt;, indicating that the host itself may not have been shut down.&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id=&#34;troubleshooting-steps&#34;&gt;Troubleshooting Steps
-&lt;/h2&gt;&lt;p&gt;To resolve the &amp;ldquo;no signal&amp;rdquo; issue, I attempted the following:&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;Replugged&lt;/strong&gt; the DP data cable.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Switched&lt;/strong&gt; to using an HDMI data cable.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Switched&lt;/strong&gt; the source to the mini host (testing whether the display was faulty).&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id=&#34;-results-and-resolution&#34;&gt;🔍 Results and Resolution
-&lt;/h2&gt;&lt;p&gt;All previous attempts to &lt;strong&gt;resolve the issue&lt;/strong&gt; were unsuccessful.
-I searched on platforms like Douyin (TikTok) and saw suggestions stating “disconnect power for a few minutes and reconnect,” but after multiple trials, it was &lt;strong&gt;ineffective&lt;/strong&gt;.
-&lt;strong&gt;Final Solution:&lt;/strong&gt; &lt;strong&gt;Restarted&lt;/strong&gt; the desktop computer. After restarting, the display signal returned to normal, and the problem was solved.&lt;/p&gt;
-</description>
-        </item>
-        <item>
         <title>A network repair incident caused by “being too lazy/troublesome”</title>
         <link>https://ttf248.life/en/p/a-network-repair-incident-caused-by-being-too-lazytroublesome/</link>
         <pubDate>Wed, 15 Oct 2025 18:46:26 +0800</pubDate>
@@ -224,25 +262,56 @@ When I purchased the ASUS motherboard, it defaulted to UEFI mode. Over the many 
 </description>
         </item>
         <item>
-        <title>WeChat Backup Tool Local Network Recognition Failed</title>
+        <title>Win11 Pro Professional, Remote Desktop login error: Login failed</title>
+        <link>https://ttf248.life/en/p/win11-pro-professional-remote-desktop-login-error-login-failed/</link>
+        <pubDate>Tue, 22 Jul 2025 01:10:10 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/win11-pro-professional-remote-desktop-login-error-login-failed/</guid>
+        <description>&lt;p&gt;The host unexpectedly crashed with a blue screen, preventing it from booting. It’s using UEFI boot format and the system consistently fails to load properly. Switching to an MBR boot format (the older one) allows the system to start normally.&lt;/p&gt;
+&lt;p&gt;Following standard troubleshooting steps, we enabled remote desktop access, and another machine tested successfully – all network components were functioning correctly. Users log in as usual with their Microsoft accounts.&lt;/p&gt;
+&lt;p&gt;However, when attempting to log in via remote desktop, the error message &amp;ldquo;&lt;strong&gt;Login Failed&lt;/strong&gt;&amp;rdquo; appears without any further information.&lt;/p&gt;
+&lt;h2 id=&#34;solution&#34;&gt;Solution
+&lt;/h2&gt;&lt;p&gt;Because this is a system logged in with a Microsoft account, when using Remote Desktop login, it defaults to using the Microsoft account&amp;rsquo;s email address as the username. The system recommends enabling &lt;strong&gt;PIN&lt;/strong&gt; code login.&lt;/p&gt;
+&lt;p&gt;Referring to information found online, the first step is to disable security settings, specifically the &lt;code&gt;To improve security, only allow this device to use Windows Hello sign-in (recommended)&lt;/code&gt; option within the Sign-in Settings.  Disable it.&lt;/p&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/win11-pro-professional-remote-desktop-login-error-login-failed/20250721235800.png&#34;
+	width=&#34;470&#34;
+	height=&#34;259&#34;
+	
+	loading=&#34;lazy&#34;
+	
+		alt=&#34;Login Settings&#34;
+	
+	
+		class=&#34;gallery-image&#34; 
+		data-flex-grow=&#34;181&#34;
+		data-flex-basis=&#34;435px&#34;
+	
+&gt;&lt;/p&gt;
+&lt;p&gt;The key second step is to restart the system. At this point, you will see the login interface with PIN code login removed and an additional &lt;code&gt;Microsoft Account&lt;/code&gt; option. Select account login and manually enter your username and password.  Now, when attempting remote desktop login again, it works normally.&lt;/p&gt;
+&lt;h2 id=&#34;references&#34;&gt;References
+&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://learn.microsoft.com/zh-cn/answers/questions/2191955/question-2191955&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;https://learn.microsoft.com/zh-cn/answers/questions/2191955/question-2191955&lt;/a&gt;&lt;/p&gt;</description>
+        </item>
+        <item>
+        <title>WeChat Backup Tool Fails to Recognize the Local Network</title>
         <link>https://ttf248.life/en/p/wechat-backup-tool-local-network-recognition-failed/</link>
         <pubDate>Fri, 13 Jun 2025 23:04:42 +0800</pubDate>
         
         <guid>https://ttf248.life/en/p/wechat-backup-tool-local-network-recognition-failed/</guid>
-        <description>&lt;p&gt;I regularly clear out data on my phone, including photos and WeChat chat logs, backing them up to my computer. Previously, it worked seamlessly, allowing me to easily identify both my mobile phone and desktop PC within the same local network and directly back up the chat records to my computer. However, today everything has been failing.&lt;/p&gt;
-&lt;h2 id=&#34;tried-solutions&#34;&gt;Tried Solutions
+        <description>&lt;p&gt;Every once in a while I clear out the data on my phone — photos and WeChat chat logs all get backed up to my computer, and only the chat records I still need are kept on the phone.&lt;/p&gt;
+&lt;p&gt;It used to work fine: I could easily detect that the phone and the desktop were on the same local network and back up the chat logs straight to the computer. Today, everything just fails.&lt;/p&gt;
+&lt;h2 id=&#34;solutions-i-have-tried&#34;&gt;Solutions I Have Tried
 &lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;Computer connected to WIFI, phone connected to WIFI, both devices are within the same local network, but still cannot be recognized.&lt;/li&gt;
-&lt;li&gt;Phone turned on hotspot, computer connected to phone hotspot, still cannot be recognized.&lt;/li&gt;
+&lt;li&gt;The computer connects to WIFI and the phone connects to WIFI; both sit on the same local network, and it still cannot be recognized.&lt;/li&gt;
+&lt;li&gt;The phone turns on a hotspot and the computer connects to the phone&amp;rsquo;s hotspot, and it still cannot be recognized.&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;solutions&#34;&gt;Solutions
+&lt;h2 id=&#34;the-actual-fix&#34;&gt;The Actual Fix
 &lt;/h2&gt;&lt;blockquote&gt;
-&lt;p&gt;Desktops use a wired network, mobile phones use a wireless network, and when restoring WeChat backups, it cannot recognize this as a local area network. I have tested it, and the desktop can normally access the mobile phone&amp;rsquo;s IP address.&lt;/p&gt;
+&lt;p&gt;The desktop is on a wired network while the phone is on a wireless one, and when WeChat backs up and restores, it fails to recognize that this is a local network. I have tested this — the desktop can indeed reach the phone&amp;rsquo;s IP address.&lt;/p&gt;
 &lt;/blockquote&gt;
-&lt;h2 id=&#34;solutions-1&#34;&gt;Solutions
-&lt;/h2&gt;&lt;p&gt;Initially, I thought it was something from Tencent, so I asked “Junhun,” to see if he had any ideas. The results he provided were not helpful. I casually tossed it over to “Dubao,” and he offered a surprise – prompting me to realize that my local environment might have many virtual networks or multi-NIC environments.&lt;/p&gt;
-&lt;p&gt;This was indeed correct; my desktop has several virtual network cards, such as VMware, ZeroTier, Hyper-V, and Docker Desktop. My desktop also has multiple physical network cards, the primary network card connected to the router and a 2.5G network card forming a sub-local network for another machine.&lt;/p&gt;
-&lt;p&gt;Therefore, I disabled all virtual network cards and extra physical network cards on my desktop, retaining the primary network card, and reattempted the backup – it was successful!&lt;/p&gt;</description>
+&lt;p&gt;I figured this was a Tencent product, so I asked Hunyuan whether it had any ideas; what came back wasn&amp;rsquo;t much help. I tossed the question over to Doubao on a whim, and &lt;strong&gt;there was a pleasant surprise&lt;/strong&gt;: it suggested that I might have a lot of virtual networks or a multi-NIC environment locally.&lt;/p&gt;
+&lt;p&gt;That turned out to be right. My desktop has plenty of virtual network adapters — VMware, ZeroTier, Hyper-V, Docker Desktop and so on. It also has several physical NICs: the primary one connected to the router, and a 2.5G card that forms a sub-LAN with another machine.&lt;/p&gt;
+&lt;p&gt;So I disabled every virtual adapter and the extra physical NICs on the desktop, kept only the primary one, and tried the backup again. It worked.&lt;/p&gt;</description>
         </item>
         <item>
         <title>10.243.52.68 also belongs to the local area network.</title>
@@ -356,6 +425,60 @@ Some network devices (such as industrial switches and firewalls) may come with &
 &lt;p&gt;In essence both are local area network addresses; the difference lies only in the address space and the applicable scenario, with no technical superiority either way — it depends on the network planning requirements.&lt;/p&gt;</description>
         </item>
         <item>
+        <title>Git Submodule Merge History Lost</title>
+        <link>https://ttf248.life/en/p/git-submodule-merge-history-lost/</link>
+        <pubDate>Mon, 02 Jun 2025 16:44:58 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/git-submodule-merge-history-lost/</guid>
+        <description>&lt;p&gt;There’s a Git repository locally where submodules were in temporary branches during the initial pull. I made commits on that temporary branch, and then switched back to the &lt;code&gt;main&lt;/code&gt; branch. However, those committed changes seem to be lost and cannot be found within the &lt;code&gt;main&lt;/code&gt; branch. I also can&amp;rsquo;t find any record of that temporary branch.&lt;/p&gt;
+&lt;h2 id=&#34;solutions&#34;&gt;Solutions
+&lt;/h2&gt;&lt;p&gt;After committing to a temporary branch within the Git submodule and switching back to the &lt;code&gt;main&lt;/code&gt; branch, these commits are no longer found. This situation can be resolved by following the steps below:&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;Verify Commit History&lt;/strong&gt;: Navigate to the submodule directory and use &lt;code&gt;reflog&lt;/code&gt; to find the lost commits.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Create a New Branch to Save Commits&lt;/strong&gt;: Create a new branch based on the lost commit.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Merge or Cherry-Pick Commits to Main&lt;/strong&gt;: Integrate the code into the main branch.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;Here are the specific steps:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Enter the submodule directory&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; path/to/your/submodule
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# View reflog records all HEAD changes (including commits not associated with branches)&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git reflog
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;PS F:&lt;span class=&#34;se&#34;&gt;\d&lt;/span&gt;ev&lt;span class=&#34;se&#34;&gt;\n&lt;/span&gt;otebook&lt;span class=&#34;se&#34;&gt;\s&lt;/span&gt;cripts&lt;span class=&#34;se&#34;&gt;\h&lt;/span&gt;ugo-content-suite&amp;gt; git reflog
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;de05175 &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;HEAD -&amp;gt; main, origin/main, origin/HEAD&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt; HEAD@&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;0&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;: checkout: moving from c8d070651310e90d283cb64d98da088c5fe05e73 to main
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;c8d0706 HEAD@&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;1&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;: commit: feat: Add Markdown tag symbol usage documentation, provide detailed syntax examples and effect display
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;48250f5 HEAD@&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;2&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;: commit: feat: Remove article translation preview &lt;span class=&#34;k&#34;&gt;function&lt;/span&gt;, simplify the translation process
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;b8280b6 HEAD@&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;3&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;: commit: feat: Add absolute path acquisition &lt;span class=&#34;k&#34;&gt;function&lt;/span&gt;, support converting relative paths to absolute paths
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;92c354b HEAD@&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;4&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;: commit: fix: Fix article scanning logic, ensure scanning using absolute paths
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;de05175 &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;HEAD -&amp;gt; main, origin/main, origin/HEAD&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt; HEAD@&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;5&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;: checkout: moving from main to de05175d4ec0828e3ae95d726b09dfff18f67a23
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;de05175 &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;HEAD -&amp;gt; main, origin/main, origin/HEAD&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt; HEAD@&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;6&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;: clone: from https://cnb.cool/ttf248/hugo-content-suite.git
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Create a new branch based on the lost commit (e.g., using 456def commit)&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git checkout -b saved-work 456def
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Switch back to the main branch&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git checkout main
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Merge the saved work into main (or use cherry-pick to select specific commits)&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git merge saved-work
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Or&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git cherry-pick 456def
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Return to the parent project directory and commit submodule updates&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; ..
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git add path/to/your/submodule
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git commit -m &lt;span class=&#34;s2&#34;&gt;&amp;#34;Update submodule to include new changes&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;key-operational-instructions&#34;&gt;Key Operational Instructions
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;git reflog&lt;/strong&gt;: Displays the entire history of HEAD, including commits not associated with any branch.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;git checkout -b&lt;/strong&gt;: Creates a new branch from any commit and saves your work.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;git merge/cherry-pick&lt;/strong&gt;: Integrates saved commits into the target branch.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;If the reflog doesn&amp;rsquo;t contain records, you may need to try using &lt;code&gt;git fsck --lost-found&lt;/code&gt; to find orphaned commits, but this is a rare occurrence.&lt;/p&gt;
+</description>
+        </item>
+        <item>
         <title>Protobuf Zero Value Pitfalls: When Default Values Become an Invisible Killer of Business Logic</title>
         <link>https://ttf248.life/en/p/protobuf-zero-value-trap/</link>
         <pubDate>Thu, 20 Feb 2025 15:26:51 +0800</pubDate>
@@ -391,24 +514,24 @@ Assign actual business values starting from 1 to ensure they are distinguished f
 </description>
         </item>
         <item>
-        <title>Background Service TCP Communication Anomaly Troubleshooting</title>
+        <title>Backend Service TCP Communication Troubleshooting</title>
         <link>https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/</link>
         <pubDate>Fri, 14 Feb 2025 22:54:13 +0800</pubDate>
         
         <guid>https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/</guid>
-        <description>&lt;p&gt;Business Model: The backend service establishes a connection with the group’s market data gateway using TCP. Each time a connection is established, it must first send an authorization request and then continuously send heartbeat packages to maintain the connection status.&lt;/p&gt;
-&lt;p&gt;However, one day, an alert message was received indicating that the service had disconnected. After carefully examining the logs, it was discovered that the backend service was continuously sending heartbeat packages, but the other party did not respond at all, yet the connection remained open.&lt;/p&gt;
+        <description>&lt;p&gt;Business model: the backend service establishes a connection with the group&amp;rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.&lt;/p&gt;
+&lt;p&gt;Then one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.&lt;/p&gt;
 &lt;h2 id=&#34;field-summary&#34;&gt;Field Summary
-&lt;/h2&gt;&lt;p&gt;I was originally working in the office, pushing project progress, when an alarm message suddenly popped up in the company group. At first glance, I thought it was just a recurring issue – likely due to network timeouts causing heartbeat failures, leading to service disconnection. However, after careful log examination, the actual situation turned out to be different. The backend had sent an authorization login message, but hadn’t received a response; meanwhile, heartbeat packets continued to send persistently, yet the other party never replied with any heartbeat data. After in-depth analysis of the logs, several key issues were exposed:&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;I was working late at the office pushing the project along when an alert suddenly popped up in the work group. At first glance I assumed it was the same old problem — most likely a network timeout made the heartbeat fail to send, which then broke the connection. But after digging carefully through the logs, the actual situation turned out to be something else. The backend had sent its authorization login message, yet never received a reply; at the same time the heartbeat packets kept going out, and the other end never answered with a single heartbeat. Digging into the logs surfaced the following key problems:&lt;/p&gt;
 &lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;No Response to Authorization Message:&lt;/strong&gt; This was likely due to the other system being in the process of restarting, preventing the authorization message from being processed promptly.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Sending Heartbeat Data Without Successful Authorization:&lt;/strong&gt; Upon investigation, it was found that this was a logical flaw in the program’s logic. The heartbeat sending function&amp;rsquo;s judgment logic had a defect; it only checked the connection status but missed verifying the authorization status.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Service Did Not Disconnect:&lt;/strong&gt; If the service could have disconnected, it would have triggered a reconnection mechanism and re-sent the authorization message.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;No reply to the authorization message:&lt;/strong&gt; most likely the other system was restarting, so the authorization message never got processed in time.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Heartbeat data sent without a successful authorization:&lt;/strong&gt; digging into this, it turned out to be a hole in the program&amp;rsquo;s logic. The check inside the heartbeat function is defective: it only validates the connection state and misses the check on the authorization state.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;The service did not disconnect:&lt;/strong&gt; if it could have disconnected, that would have triggered the reconnection mechanism and the authorization message would have been sent again.&lt;/li&gt;
 &lt;/ol&gt;
-&lt;p&gt;Currently, there’s one remaining critical issue that needs to be resolved – why didn&amp;rsquo;t the service disconnect? Solving this problem requires more in-depth and detailed troubleshooting work.&lt;/p&gt;
+&lt;p&gt;For now, one last pressing question remains — why the service didn&amp;rsquo;t disconnect. Settling it calls for deeper and more painstaking troubleshooting.&lt;/p&gt;
 &lt;h2 id=&#34;analyzing-network-packets&#34;&gt;Analyzing Network Packets
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;tcpdump&lt;/code&gt; is a very powerful network packet capture tool that can be used to capture network packets. By analyzing network packets, we can gain a more intuitive understanding of the details of network communication. Here, we can use &lt;code&gt;tcpdump&lt;/code&gt; to capture network packets for further analysis.
-&lt;img src=&#34;https://ttf248.life/p/backend-service-tcp-communication-troubleshooting/20250220151952.png&#34;
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;tcpdump&lt;/code&gt; is a very powerful packet capture tool and can be used to capture network packets. By analyzing the packets, we can understand the details of the network communication far more directly. Here we can use &lt;code&gt;tcpdump&lt;/code&gt; to capture the packets so that we can analyze them further.&lt;/p&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/backend-service-tcp-communication-troubleshooting/20250220151952.png&#34;
 	width=&#34;1126&#34;
 	height=&#34;202&#34;
 	
@@ -421,53 +544,74 @@ Assign actual business values starting from 1 to ensure they are distinguished f
 		data-flex-grow=&#34;557&#34;
 		data-flex-basis=&#34;1337px&#34;
 	
-&gt;
-Analyzing the data in the diagram, I see that the heartbeat is constantly being sent normally, and the other server did not respond with any data, but it sent an &lt;code&gt;ACK&lt;/code&gt;, which prevents the connection from disconnecting proactively.&lt;/p&gt;
+&gt;&lt;/p&gt;
+&lt;p&gt;Looking at the data in the image, I can see the heartbeat is being sent normally all along; the server on the other side isn&amp;rsquo;t replying with any data, but it does send an &lt;code&gt;ACK&lt;/code&gt;, and that is what keeps the connection from tearing itself down.&lt;/p&gt;
 &lt;h2 id=&#34;common-flag-bit-explanations&#34;&gt;Common Flag Bit Explanations
-&lt;/h2&gt;&lt;p&gt;In the TCP protocol, &lt;code&gt;PSH&lt;/code&gt; (Push) and &lt;code&gt;ACK&lt;/code&gt; (Acknowledgment) are two important flag bits used to control data transmission and traffic confirmation, respectively. Their functions are as follows:&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;In the TCP protocol, &lt;code&gt;PSH&lt;/code&gt; (Push) and &lt;code&gt;ACK&lt;/code&gt; (Acknowledgment) are two important flag bits, used to control data transmission and flow acknowledgment respectively. Their roles are as follows:&lt;/p&gt;
+&lt;hr&gt;
 &lt;h3 id=&#34;1-psh-push-flag&#34;&gt;&lt;strong&gt;1. PSH (Push Flag)&lt;/strong&gt;
 &lt;/h3&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;Function:&lt;/strong&gt; The &lt;code&gt;PSH&lt;/code&gt; flag’s purpose is to &lt;strong&gt;request that the receiver immediately push data from its buffer to the upper-layer application&lt;/strong&gt; (rather than waiting for the buffer to fill). This means that once a data segment with the &lt;code&gt;PSH&lt;/code&gt; flag is received, the receiver will process and transmit it as quickly as possible to the application, rather than storing it in an operating system buffer.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Typical Scenarios:&lt;/strong&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Function:&lt;/strong&gt;&lt;br&gt;
+The &lt;code&gt;PSH&lt;/code&gt; flag is there to &lt;strong&gt;ask the receiver to push the data in its buffer up to the application layer right away&lt;/strong&gt; (rather than waiting for the buffer to fill up). That means that once a segment carrying the &lt;code&gt;PSH&lt;/code&gt; flag arrives, the receiver processes it and hands it over to the application as fast as it can, instead of parking it in the operating system&amp;rsquo;s buffer.&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Typical scenarios:&lt;/strong&gt;&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;HTTP/HTTPS Requests:&lt;/strong&gt; Clients setting the &lt;code&gt;PSH&lt;/code&gt; when sending requests (e.g., &lt;code&gt;GET /index.html&lt;/code&gt;) to ensure immediate response from the server.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;SSH Protocol:&lt;/strong&gt; Each keystroke triggers a &lt;code&gt;PSH&lt;/code&gt;, ensuring real-time transmission of input characters.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Real-Time Communication:&lt;/strong&gt; Low-latency scenarios like video streaming or online games may utilize &lt;code&gt;PSH&lt;/code&gt; to reduce latency.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;HTTP/HTTPS requests:&lt;/strong&gt; when a client sends a request (such as &lt;code&gt;GET /index.html&lt;/code&gt;) it sets &lt;code&gt;PSH&lt;/code&gt;, hoping the server responds right away.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;SSH protocol:&lt;/strong&gt; every keystroke triggers a &lt;code&gt;PSH&lt;/code&gt;, making sure the typed characters go out in real time.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Real-time communication:&lt;/strong&gt; low-latency scenarios such as video streaming or online games may use &lt;code&gt;PSH&lt;/code&gt; to cut latency.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Note:&lt;/strong&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Note:&lt;/strong&gt;&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;&lt;code&gt;PSH&lt;/code&gt; is not mandatory; the receiver can choose to ignore this flag (but still process the data normally).&lt;/li&gt;
-&lt;li&gt;The sender may not set &lt;code&gt;PSH&lt;/code&gt;, in which case the receiver will determine when to push data based on its own buffering strategy.&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;PSH&lt;/code&gt; is not mandatory; the receiver is free to ignore the flag (but it still has to process the data normally).&lt;/li&gt;
+&lt;li&gt;The sender may not set &lt;code&gt;PSH&lt;/code&gt; at all, in which case the receiver decides when to push the data according to its own buffering strategy.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
+&lt;hr&gt;
 &lt;h3 id=&#34;2-ack-acknowledgment-flag&#34;&gt;&lt;strong&gt;2. ACK (Acknowledgment Flag)&lt;/strong&gt;
 &lt;/h3&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;Function:&lt;/strong&gt; The ACK flag indicates that &lt;strong&gt;the previous data segment has been correctly received&lt;/strong&gt;. Each ACK contains an acknowledgment number (Acknowledgment Number), which represents the next byte sequence expected to be received. It is the core mechanism of TCP reliable transmission.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Working Principle:&lt;/strong&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Function:&lt;/strong&gt;&lt;br&gt;
+The &lt;code&gt;ACK&lt;/code&gt; flag means &lt;strong&gt;that the preceding data segment has been correctly received&lt;/strong&gt;. Every &lt;code&gt;ACK&lt;/code&gt; carries an acknowledgment number (&lt;code&gt;Acknowledgment Number&lt;/code&gt;), which is the sequence number of the next byte expected. It is the core mechanism behind TCP&amp;rsquo;s reliable delivery.&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;How it works:&lt;/strong&gt;&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;When the sender sends a data segment, it carries the expected ACK value from the receiver (e.g., &lt;code&gt;ACK = Sequence Number + Data Length&lt;/code&gt;).&lt;/li&gt;
-&lt;li&gt;Upon receiving the data, the receiver generates an ACK message to confirm the received byte sequence number.&lt;/li&gt;
-&lt;li&gt;The sender only retransmits unacknowledged data after receiving the corresponding ACK.&lt;/li&gt;
+&lt;li&gt;When the sender sends a data segment, it carries the &lt;code&gt;ACK&lt;/code&gt; value it expects the receiver to have (for example &lt;code&gt;ACK = sequence number + data length&lt;/code&gt;).&lt;/li&gt;
+&lt;li&gt;After receiving the data, the receiver generates an &lt;code&gt;ACK&lt;/code&gt; segment confirming the sequence number of what it has received.&lt;/li&gt;
+&lt;li&gt;Only once the matching &lt;code&gt;ACK&lt;/code&gt; comes back does the sender retransmit the unacknowledged data.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Example:&lt;/strong&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Example:&lt;/strong&gt;&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;If the sender sends a data segment with sequence numbers &lt;code&gt;100~199&lt;/code&gt;, then the expected ACK from the receiver should be &lt;code&gt;200&lt;/code&gt;.&lt;/li&gt;
-&lt;li&gt;If the receiver has not received some of the data in &lt;code&gt;100~199&lt;/code&gt;, it will inform the sender to retransmit via &lt;code&gt;ACK=150&lt;/code&gt;.&lt;/li&gt;
+&lt;li&gt;If the sender sends a segment numbered &lt;code&gt;100~199&lt;/code&gt;, the &lt;code&gt;ACK&lt;/code&gt; it expects back from the receiver should be &lt;code&gt;200&lt;/code&gt;.&lt;/li&gt;
+&lt;li&gt;If the receiver didn&amp;rsquo;t get some of the data in &lt;code&gt;100~199&lt;/code&gt;, it tells the sender to retransmit with &lt;code&gt;ACK=150&lt;/code&gt;.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;3-combination-of-psh-and-ack&#34;&gt;&lt;strong&gt;3. Combination of PSH and ACK&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;In the TCP header, &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; can appear simultaneously, commonly seen in the following scenarios:&lt;/p&gt;
+&lt;hr&gt;
+&lt;h3 id=&#34;3-combining-psh-and-ack&#34;&gt;&lt;strong&gt;3. Combining PSH and ACK&lt;/strong&gt;
+&lt;/h3&gt;&lt;p&gt;In a TCP segment, &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; can show up together, commonly in the following scenarios:&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;HTTP Request Response&lt;/strong&gt;:
-When a client sends a &lt;code&gt;POST&lt;/code&gt; request (including data), it sets both &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; (to acknowledge previous responses).&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Command Transfer after SSH Handshake&lt;/strong&gt;:
-After the client enters a command, it sends a data segment with &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; to ensure that the command is immediately transmitted and processed by the server.&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;HTTP request/response:&lt;/strong&gt;&lt;br&gt;
+When a client sends a &lt;code&gt;POST&lt;/code&gt; request (with a body), it sets both &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; (acknowledging the previous response).&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-plaintext&#34; data-lang=&#34;plaintext&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Client → Server: SYN, ACK=1 → 建立连接
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Client → Server: PSH, ACK=1, 数据 → 发送请求数据
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Server → Client: PSH, ACK=数据长度+1 → 返回响应
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Sending commands after the SSH handshake:&lt;/strong&gt;&lt;br&gt;
+After the client types a command, it sends a data segment carrying &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt;, making sure the command goes out immediately and gets processed by the server.&lt;/p&gt;
+&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;4-other-flagged-associations&#34;&gt;&lt;strong&gt;4. Other Flagged Associations&lt;/strong&gt;
+&lt;hr&gt;
+&lt;h3 id=&#34;4-related-flags&#34;&gt;&lt;strong&gt;4. Related Flags&lt;/strong&gt;
 &lt;/h3&gt;&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -480,165 +624,32 @@ After the client enters a command, it sends a data segment with &lt;code&gt;PSH&
 			&lt;tr&gt;
 					&lt;td&gt;SYN&lt;/td&gt;
 					&lt;td&gt;Synchronize&lt;/td&gt;
-					&lt;td&gt;Initiate connection (three-way handshake)&lt;/td&gt;
+					&lt;td&gt;Initialize the connection (three-way handshake)&lt;/td&gt;
 			&lt;/tr&gt;
-	&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h3 id=&#34;4-other-flagged-associations-1&#34;&gt;&lt;strong&gt;4. Other Flagged Associations&lt;/strong&gt;
-&lt;/h3&gt;&lt;table&gt;
-	&lt;thead&gt;
-			&lt;tr&gt;
-					&lt;th&gt;Flag&lt;/th&gt;
-					&lt;th&gt;Name&lt;/th&gt;
-					&lt;th&gt;Brief Description&lt;/th&gt;
-			&lt;/tr&gt;
-	&lt;/thead&gt;
-	&lt;tbody&gt;
 			&lt;tr&gt;
 					&lt;td&gt;FIN&lt;/td&gt;
-					&lt;td&gt;End&lt;/td&gt;
-					&lt;td&gt;Graceful connection closure&lt;/td&gt;
+					&lt;td&gt;Finish&lt;/td&gt;
+					&lt;td&gt;Gracefully close the connection&lt;/td&gt;
 			&lt;/tr&gt;
-	&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h3 id=&#34;4-other-flagged-associations-2&#34;&gt;&lt;strong&gt;4. Other Flagged Associations&lt;/strong&gt;
-&lt;/h3&gt;&lt;table&gt;
-	&lt;thead&gt;
-			&lt;tr&gt;
-					&lt;th&gt;Flag&lt;/th&gt;
-					&lt;th&gt;Name&lt;/th&gt;
-					&lt;th&gt;Brief Description&lt;/th&gt;
-			&lt;/tr&gt;
-	&lt;/thead&gt;
-	&lt;tbody&gt;
 			&lt;tr&gt;
 					&lt;td&gt;RST&lt;/td&gt;
 					&lt;td&gt;Reset&lt;/td&gt;
-					&lt;td&gt;Forcefully terminates the connection (exceptional circumstances)&lt;/td&gt;
+					&lt;td&gt;Forcefully terminate the connection (abnormal cases)&lt;/td&gt;
 			&lt;/tr&gt;
-	&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h3 id=&#34;4-other-flagged-associations-3&#34;&gt;&lt;strong&gt;4. Other Flagged Associations&lt;/strong&gt;
-&lt;/h3&gt;&lt;table&gt;
-	&lt;thead&gt;
-			&lt;tr&gt;
-					&lt;th&gt;Flag&lt;/th&gt;
-					&lt;th&gt;Name&lt;/th&gt;
-					&lt;th&gt;Brief Description&lt;/th&gt;
-			&lt;/tr&gt;
-	&lt;/thead&gt;
-	&lt;tbody&gt;
 			&lt;tr&gt;
 					&lt;td&gt;URG&lt;/td&gt;
 					&lt;td&gt;Urgent&lt;/td&gt;
-					&lt;td&gt;Marks an urgent pointer (rarely used)&lt;/td&gt;
+					&lt;td&gt;Marks the urgent pointer (very rarely used)&lt;/td&gt;
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h3 id=&#34;4-other-flagged-associations-4&#34;&gt;&lt;strong&gt;4. Other Flagged Associations&lt;/strong&gt;
-&lt;/h3&gt;&lt;h3 id=&#34;summary&#34;&gt;Summary
+&lt;hr&gt;
+&lt;h3 id=&#34;summary&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;
 &lt;/h3&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;PSH&lt;/strong&gt; focuses on &lt;strong&gt;data arriving at the application layer as quickly as possible&lt;/strong&gt;, reducing latency.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;ACK&lt;/strong&gt; focuses on &lt;strong&gt;reliable data transmission&lt;/strong&gt;, avoiding packet loss or out-of-order delivery.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;PSH&lt;/strong&gt; is about &lt;strong&gt;getting the data up to the application layer as fast as possible&lt;/strong&gt;, lowering latency.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;ACK&lt;/strong&gt; is about &lt;strong&gt;reliable delivery of the data&lt;/strong&gt;, avoiding packet loss and out-of-order arrival.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;p&gt;The two work together to balance TCP protocol efficiency and reliability.&lt;/p&gt;</description>
-        </item>
-        <item>
-        <title>Visual Studio loading a mismatched PDB file</title>
-        <link>https://ttf248.life/en/p/visual-studio-load-unmatched-pdb/</link>
-        <pubDate>Thu, 23 Jan 2025 20:04:33 +0800</pubDate>
-        
-        <guid>https://ttf248.life/en/p/visual-studio-load-unmatched-pdb/</guid>
-        <description>&lt;p&gt;When debugging programs under Windows using Visual Studio, if the PDB file does not match the executable file, Visual Studio will display &amp;ldquo;Unable to load symbol file.&amp;rdquo; The program crashes and generates a crash dump. If it&amp;rsquo;s an mismatched PDB file, Visual Studio cannot smoothly enter the crash site.&lt;/p&gt;
-&lt;h2 id=&#34;what-is-a-pdb-file&#34;&gt;What is a PDB File?
-&lt;/h2&gt;&lt;p&gt;A PDB file is a debugging information file created by Microsoft, used for debugging programs. It contains information such as the symbol table, source code filenames, line numbers, and other debugging data. A PDB file can be generated during program compilation to aid in debugging.&lt;/p&gt;
-&lt;h2 id=&#34;windbg-debugging&#34;&gt;WinDbg Debugging
-&lt;/h2&gt;&lt;p&gt;WinDbg is a debugging tool from Microsoft that can be used to debug Windows programs. WinDbg can load mismatched PDB files, but this requires manual loading. The &lt;code&gt;.reload /f /i&lt;/code&gt; command forces the loading of mismatched PDB files.&lt;/p&gt;
-&lt;p&gt;However, WinDbg is less convenient to use than Visual Studio, so we want Visual Studio to also be able to load mismatched PDB files.&lt;/p&gt;
-&lt;h2 id=&#34;visual-studio-cannot-load-matching-pdb-files&#34;&gt;Visual Studio Cannot Load Matching PDB Files
-&lt;/h2&gt;&lt;p&gt;Source code is now generally managed through Git, allowing you to find the corresponding version of the code and recompile it to generate matching PDB files. Why can’t they be loaded? The main reason is that metadata doesn&amp;rsquo;t match.&lt;/p&gt;
-&lt;p&gt;There’s a small tool that can modify metadata, generating a new PDB file based on the EXE file information so that Visual Studio can load it.&lt;/p&gt;
-&lt;p&gt;ChkMatch download address: &lt;a class=&#34;link&#34; href=&#34;https://www.debuginfo.com/tools/chkmatch.html&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
-    &gt;https://www.debuginfo.com/tools/chkmatch.html&lt;/a&gt;
-Site cache address: &lt;a class=&#34;link&#34; href=&#34;chkmatch.zip&#34; &gt;chkmatch.zip&lt;/a&gt;&lt;/p&gt;
-&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;The ChkMatch utility can be used to check whether an executable and debug information file match. It can also be used to enforce matching between an executable and a debug information file &lt;span class=&#34;k&#34;&gt;if&lt;/span&gt; they are compatible.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;For more information about debug information matching and related issues, see this article.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Supported debug information formats: DBG, PDB 2.0, PDB 7.0.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;chkmatch &lt;span class=&#34;o&#34;&gt;[&lt;/span&gt;-c ExeFile DebugInfoFile &lt;span class=&#34;o&#34;&gt;]&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;|&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;         &lt;span class=&#34;o&#34;&gt;[&lt;/span&gt;-m ExeFile DebugInfoFile&lt;span class=&#34;o&#34;&gt;]&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;-c
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Check matching between the executable and the debug information file.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;-m
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Make the executable and the debug information file match.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;ExeFile
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;The name of the executable file.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;DebugInfoFile
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;The name of the debug information file.
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;using-chkmatch&#34;&gt;Using chkmatch
-&lt;/h2&gt;&lt;p&gt;First, perform the check operation to analyze the cause of mismatches and prompt signature mismatch.&lt;/p&gt;
-&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;C:&lt;span class=&#34;se&#34;&gt;\U&lt;/span&gt;sers&lt;span class=&#34;se&#34;&gt;\t&lt;/span&gt;ianlong.xiang&lt;span class=&#34;se&#34;&gt;\D&lt;/span&gt;ownloads&lt;span class=&#34;se&#34;&gt;\c&lt;/span&gt;hkmatch&amp;gt;ChkMatch.exe -c &lt;span class=&#34;s2&#34;&gt;&amp;#34;D:\Program Files\Rolan\trade\UAT_YinStrade\YinTrade.Main.exe&amp;#34;&lt;/span&gt; E:&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTech&lt;span class=&#34;se&#34;&gt;\y&lt;/span&gt;kcz_securities_trading_client&lt;span class=&#34;se&#34;&gt;\S&lt;/span&gt;ec_Trade&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main&lt;span class=&#34;se&#34;&gt;\b&lt;/span&gt;in&lt;span class=&#34;se&#34;&gt;\R&lt;/span&gt;elease&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main.pdb
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;ChkMatch - version 1.0
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Copyright &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;C&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;m&#34;&gt;2004&lt;/span&gt; Oleg Starodumov
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;http://www.debuginfo.com/
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Executable: D:&lt;span class=&#34;se&#34;&gt;\P&lt;/span&gt;rogram Files&lt;span class=&#34;se&#34;&gt;\R&lt;/span&gt;olan&lt;span class=&#34;se&#34;&gt;\t&lt;/span&gt;rade&lt;span class=&#34;se&#34;&gt;\U&lt;/span&gt;AT_YinStrade&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main.exe
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Debug info file: E:&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTech&lt;span class=&#34;se&#34;&gt;\y&lt;/span&gt;kcz_securities_trading_client&lt;span class=&#34;se&#34;&gt;\S&lt;/span&gt;ec_Trade&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main&lt;span class=&#34;se&#34;&gt;\b&lt;/span&gt;in&lt;span class=&#34;se&#34;&gt;\R&lt;/span&gt;elease&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main.pdb
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Executable:
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;TimeDateStamp: c26d9be3
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Debug info: &lt;span class=&#34;m&#34;&gt;2&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt; CodeView &lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;TimeStamp: f86b0a4f  Characteristics: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  MajorVer: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  MinorVer: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Size: &lt;span class=&#34;m&#34;&gt;122&lt;/span&gt;  RVA: 001cdc44  FileOffset: 001cbe44
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;CodeView format: RSDS
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Signature: &lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;428c9b95-39a3-4a8d-a8e5-7be453684757&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;  Age: &lt;span class=&#34;m&#34;&gt;1&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;PdbFile: D:&lt;span class=&#34;se&#34;&gt;\s&lt;/span&gt;tock_UAT&lt;span class=&#34;se&#34;&gt;\y&lt;/span&gt;kcz_securities_trading_client&lt;span class=&#34;se&#34;&gt;\S&lt;/span&gt;ec_Trade&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main&lt;span class=&#34;se&#34;&gt;\o&lt;/span&gt;bj&lt;span class=&#34;se&#34;&gt;\R&lt;/span&gt;elease&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main.pdb
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Debug info: &lt;span class=&#34;m&#34;&gt;16&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt; Unknown &lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;TimeStamp: &lt;span class=&#34;m&#34;&gt;00000000&lt;/span&gt;  Characteristics: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  MajorVer: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  MinorVer: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Size: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  RVA: &lt;span class=&#34;m&#34;&gt;00000000&lt;/span&gt;  FileOffset: &lt;span class=&#34;m&#34;&gt;00000000&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Debug information file:
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Format: PDB 7.00
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Signature: &lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;06fae08e-c0a2-4f3d-9c7c-dfc684445dd1&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;  Age: &lt;span class=&#34;m&#34;&gt;1&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Result: Unmatched &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;reason: Signature mismatch&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Then perform the modify operation to match the pdb file with the exe file.&lt;/p&gt;
-&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;C:&lt;span class=&#34;se&#34;&gt;\U&lt;/span&gt;sers&lt;span class=&#34;se&#34;&gt;\t&lt;/span&gt;ianlong.xiang&lt;span class=&#34;se&#34;&gt;\D&lt;/span&gt;ownloads&lt;span class=&#34;se&#34;&gt;\c&lt;/span&gt;hkmatch&amp;gt;ChkMatch.exe -m &lt;span class=&#34;s2&#34;&gt;&amp;#34;D:\Program Files\Rolan\trade\UAT_YinStrade\YinTrade.Main.exe&amp;#34;&lt;/span&gt; E:&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTech&lt;span class=&#34;se&#34;&gt;\y&lt;/span&gt;kcz_securities_trading_client&lt;span class=&#34;se&#34;&gt;\S&lt;/span&gt;ec_Trade&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main&lt;span class=&#34;se&#34;&gt;\b&lt;/span&gt;in&lt;span class=&#34;se&#34;&gt;\R&lt;/span&gt;elease&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main.pdb
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;ChkMatch - version 1.0
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Copyright &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;C&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;m&#34;&gt;2004&lt;/span&gt; Oleg Starodumov
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;http://www.debuginfo.com/
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Executable: D:&lt;span class=&#34;se&#34;&gt;\P&lt;/span&gt;rogram Files&lt;span class=&#34;se&#34;&gt;\R&lt;/span&gt;olan&lt;span class=&#34;se&#34;&gt;\t&lt;/span&gt;rade&lt;span class=&#34;se&#34;&gt;\U&lt;/span&gt;AT_YinStrade&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main.exe
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Debug info file: E:&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTech&lt;span class=&#34;se&#34;&gt;\y&lt;/span&gt;kcz_securities_trading_client&lt;span class=&#34;se&#34;&gt;\S&lt;/span&gt;ec_Trade&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main&lt;span class=&#34;se&#34;&gt;\b&lt;/span&gt;in&lt;span class=&#34;se&#34;&gt;\R&lt;/span&gt;elease&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main.pdb
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Executable:
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;TimeDateStamp: c26d9be3
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Debug info: &lt;span class=&#34;m&#34;&gt;2&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt; CodeView &lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;TimeStamp: f86b0a4f  Characteristics: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  MajorVer: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  MinorVer: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Size: &lt;span class=&#34;m&#34;&gt;122&lt;/span&gt;  RVA: 001cdc44  FileOffset: 001cbe44
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;CodeView format: RSDS
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Signature: &lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;428c9b95-39a3-4a8d-a8e5-7be453684757&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;  Age: &lt;span class=&#34;m&#34;&gt;1&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;PdbFile: D:&lt;span class=&#34;se&#34;&gt;\s&lt;/span&gt;tock_UAT&lt;span class=&#34;se&#34;&gt;\y&lt;/span&gt;kcz_securities_trading_client&lt;span class=&#34;se&#34;&gt;\S&lt;/span&gt;ec_Trade&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main&lt;span class=&#34;se&#34;&gt;\o&lt;/span&gt;bj&lt;span class=&#34;se&#34;&gt;\R&lt;/span&gt;elease&lt;span class=&#34;se&#34;&gt;\Y&lt;/span&gt;inTrade.Main.pdb
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Debug info: &lt;span class=&#34;m&#34;&gt;16&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt; Unknown &lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;TimeStamp: &lt;span class=&#34;m&#34;&gt;00000000&lt;/span&gt;  Characteristics: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  MajorVer: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  MinorVer: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Size: &lt;span class=&#34;m&#34;&gt;0&lt;/span&gt;  RVA: &lt;span class=&#34;m&#34;&gt;00000000&lt;/span&gt;  FileOffset: &lt;span class=&#34;m&#34;&gt;00000000&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Debug information file:
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Format: PDB 7.00
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Signature: &lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;06fae08e-c0a2-4f3d-9c7c-dfc684445dd1&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;  Age: &lt;span class=&#34;m&#34;&gt;1&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Writing to the debug information file...
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Result: Success.
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://stackoverflow.com/questions/38147487/forcing-to-load-unmatched-symbols-in-visual-studio-2015-debugger&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
-    &gt;forcing-to-load-unmatched-symbols-in-visual-studio-2015-debugger&lt;/a&gt;&lt;/li&gt;
-&lt;/ul&gt;
-</description>
+&lt;p&gt;The two work together, balancing the efficiency and the reliability of the TCP protocol.&lt;/p&gt;</description>
         </item>
         <item>
         <title>Linux backend services handling large volumes of string data – performance is slow.</title>
@@ -668,8 +679,7 @@ Site cache address: &lt;a class=&#34;link&#34; href=&#34;chkmatch.zip&#34; &gt;c
 &lt;blockquote&gt;
 &lt;p&gt;When running the code on different machines, direct comparison between the two datasets is meaningless; instead, we can compare the differences between the various concatenation methods.&lt;/p&gt;
 &lt;/blockquote&gt;
-&lt;h3 id=&#34;key-points-explanation&#34;&gt;Key Points Explanation
-&lt;/h3&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Windows platform under VS2022 compiler
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;windows platform under the vs2022 compiler
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----------------------------------------
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Data Generation Time: 0.054 seconds.
@@ -688,7 +698,7 @@ Site cache address: &lt;a class=&#34;link&#34; href=&#34;chkmatch.zip&#34; &gt;c
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----------------------------------------
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Program finished.
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Linux platform under gcc8.5 compiler
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;linux platform under the gcc8.5 compiler
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----------------------------------------
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Data Generation Time: 0.108 seconds.
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----------------------------------------
@@ -706,7 +716,8 @@ Site cache address: &lt;a class=&#34;link&#34; href=&#34;chkmatch.zip&#34; &gt;c
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----------------------------------------
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Program finished.
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;complete-code&#34;&gt;Complete Code
+&lt;/h2&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;string&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;vector&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;random&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
@@ -801,11 +812,23 @@ Site cache address: &lt;a class=&#34;link&#34; href=&#34;chkmatch.zip&#34; &gt;c
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;c1&#34;&gt;// Method 1: Using &amp;#39;+=&amp;#39; string concatenation
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;start_merge&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;chrono&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;high_resolution_&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;start_merge&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;chrono&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;high_resolution_clock&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;now&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;();&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;bodys&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;s&#34;&gt;&amp;#34;&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;k&#34;&gt;for&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;nl&#34;&gt;vec&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;:&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;requestPackage&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;DataBody&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;body&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;s&#34;&gt;&amp;#34;This is a test string&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;k&#34;&gt;for&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;nl&#34;&gt;item&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;:&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;vec&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;                &lt;span class=&#34;n&#34;&gt;body&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;+=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;item&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;+&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;&amp;#34; &amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;n&#34;&gt;bodys&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;+=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;body&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;+&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;se&#34;&gt;\n&lt;/span&gt;&lt;span class=&#34;s&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;end_merge&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;chrono&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;high_resolution_clock&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;now&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;();&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;chrono&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;duration&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;kt&#34;&gt;double&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;duration_merge&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;end_merge&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;-&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;start_merge&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;cout&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;&amp;#34;+ Data merging (+=) took: &amp;#34;&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;fixed&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;setprecision&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;mi&#34;&gt;3&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;duration_merge&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;count&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;()&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;&amp;#34; seconds.&lt;/span&gt;&lt;span class=&#34;se&#34;&gt;\n&lt;/span&gt;&lt;span class=&#34;s&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;err&#34;&gt;```&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;markdown&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;## Complete Code
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;c1&#34;&gt;// Method 2: Using ostringstream
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;start_merge&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;chrono&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;high_resolution_clock&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;now&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;();&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;ostringstream&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;bodys&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
@@ -867,7 +890,7 @@ Site cache address: &lt;a class=&#34;link&#34; href=&#34;chkmatch.zip&#34; &gt;c
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;cout&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;&amp;#34;----------------------------------------&lt;/span&gt;&lt;span class=&#34;se&#34;&gt;\n&lt;/span&gt;&lt;span class=&#34;s&#34;&gt;&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;main&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;()&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;main&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;()&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;try&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
@@ -934,6 +957,7 @@ Site cache address: &lt;a class=&#34;link&#34; href=&#34;chkmatch.zip&#34; &gt;c
 		data-flex-basis=&#34;352px&#34;
 	
 &gt;&lt;/p&gt;
+&lt;hr&gt;
 &lt;h2 id=&#34;installing-the-driver&#34;&gt;Installing the Driver
 &lt;/h2&gt;&lt;p&gt;In the device manager interface, click: Update driver, then click: Browse my computer to find drivers, and you’ll arrive at the following interface:&lt;/p&gt;
 &lt;hr&gt;
@@ -986,211 +1010,69 @@ Site cache address: &lt;a class=&#34;link&#34; href=&#34;chkmatch.zip&#34; &gt;c
 		data-flex-grow=&#34;65&#34;
 		data-flex-basis=&#34;157px&#34;
 	
-&gt;&lt;/p&gt;
-</description>
+&gt;&lt;/p&gt;</description>
         </item>
         <item>
-        <title>Why does a newly installed gigabit fiber to the home (FTTH) connection only test at 100 Mbps?</title>
-        <link>https://ttf248.life/en/p/gigabit-fiber-slow-speed/</link>
-        <pubDate>Mon, 18 Mar 2024 00:29:02 +0800</pubDate>
+        <title>Logitech Headset Driver Installation Failed</title>
+        <link>https://ttf248.life/en/p/logitech-headphone-driver-installation-failure/</link>
+        <pubDate>Fri, 31 May 2024 21:46:12 +0800</pubDate>
         
-        <guid>https://ttf248.life/en/p/gigabit-fiber-slow-speed/</guid>
-        <description>&lt;p&gt;Want your home network to be lightning fast? The key is understanding cable selection, optical terminals (ONTs), and router configuration, as well as those seemingly insignificant details. This blog post will guide you through easily learning how to build a gigabit network using six types of cables, and how to ensure your network speed isn&amp;rsquo;t restricted by simple device checks and configurations. Let’s explore together and make your home network fly!&lt;/p&gt;
-&lt;hr&gt;
-&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/gigabit-fiber-slow-speed/image.png&#34;
-	width=&#34;1001&#34;
-	height=&#34;590&#34;
+        <guid>https://ttf248.life/en/p/logitech-headphone-driver-installation-failure/</guid>
+        <description>&lt;p&gt;If you completely don&amp;rsquo;t understand these things, contacting official customer service first will also avoid wasting several hours.&lt;/p&gt;
+&lt;h2 id=&#34;main-text&#34;&gt;Main Text
+&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220709.png&#34;
+	width=&#34;693&#34;
+	height=&#34;489&#34;
 	
 	loading=&#34;lazy&#34;
 	
-		alt=&#34;Manual Repair&#34;
+		alt=&#34;GHUB&#34;
 	
 	
 		class=&#34;gallery-image&#34; 
-		data-flex-grow=&#34;169&#34;
-		data-flex-basis=&#34;407px&#34;
+		data-flex-grow=&#34;141&#34;
+		data-flex-basis=&#34;340px&#34;
 	
 &gt;&lt;/p&gt;
-&lt;hr&gt;
-&lt;h2 id=&#34;chapter-1-an-in-depth-analysis-of-network-transmission-media&#34;&gt;Chapter 1: An In-Depth Analysis of Network Transmission Media
-&lt;/h2&gt;&lt;p&gt;When discussing achieving gigabit network access, the carrier that supports high-speed information transmission – cables – plays a crucial role. Below we will provide detailed interpretations of Cat5, Cat6, and Cat7 cables.&lt;/p&gt;
-&lt;h3 id=&#34;1-five-category-cables-cat5&#34;&gt;1. &lt;strong&gt;Five-Category Cables (CAT5)&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;CAT5 cables, also known as CAT5, are an earlier and more widely adopted type of twisted pair cable. Each pair of wire pairs is designed with a precise helical structure to reduce crosstalk. It’s primarily used for 10/100Mbps Fast Ethernet, with a maximum transmission frequency of approximately 100MHz. While it was once widely applied, CAT5 cables cannot meet current demands for gigabit and even higher speeds due to physical limitations.&lt;/p&gt;
-&lt;h3 id=&#34;2-six-category-cables-cat6&#34;&gt;2. &lt;strong&gt;Six-Category Cables (CAT6)&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;With the development of technology, six-category cables have emerged. Compared to five-category cables, six-cable materials adopted stricter manufacturing standards and more advanced structural designs, significantly improving anti-interference capability and transmission efficiency, supporting data transfer rates up to 1Gbps, and with a transmission distance of up to 100 meters under ideal conditions, which perfectly meets the access requirements of Gigabit networks.&lt;/p&gt;
-&lt;h3 id=&#34;3-seven-category-cables-cat7&#34;&gt;3. &lt;strong&gt;Seven-Category Cables (CAT7)&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;Seven-category cables represent the current cutting edge of twisted pair cabling technology. It not only offers a significant leap in transmission rates, theoretically supporting speeds up to 10Gbps, but also incorporates a complete shielding system, including shielding between each pair and overall external shielding, which greatly reduces external electromagnetic interference and near-end crosstalk, ensuring data transmission stability and accuracy. However, CAT7 cables are primarily used for future 10 Gigabit Ethernet or specific high-requirement scenarios.&lt;/p&gt;
-&lt;p&gt;When setting up a gigabit home network environment, choosing six-category cables is the most economical and efficient choice to fully unleash the potential of the gigabit fiber optic.  Furthermore, ensuring that all cabling materials meet quality standards and strictly adhering to standard wiring practices are also crucial elements in guaranteeing network performance.&lt;/p&gt;
-&lt;h2 id=&#34;chapter-two-deep-dive-into-core-network-devices--the-impact-of-optical-cat-pon-and-router-lan-port-bandwidth&#34;&gt;Chapter Two: Deep Dive into Core Network Devices – The Impact of Optical Cat (PON) and Router LAN Port Bandwidth
-&lt;/h2&gt;&lt;h3 id=&#34;the-importance-of-optical-cat-ont-and-its-lan-port-bandwidth&#34;&gt;The Importance of Optical Cat (ONT) and its LAN Port Bandwidth
-&lt;/h3&gt;&lt;p&gt;An Optical Cat, or Optical Network Terminal (ONT), is the core device for home broadband access. Its function is to convert optical signals from fiber optic cables into digital signals for use by home network devices. For users with gigabit fiber connections, whether the ONT supports gigabit transmission is particularly important. If the ONT’s WAN port only supports 100 Mbps, even if the incoming fiber rate is high, it will be limited to 100 Mbps due to this bottleneck. Similarly, the ONT’s LAN port also needs to have a gigabit output capability; otherwise, routers or other devices connected to it cannot obtain the true gigabit rate.&lt;/p&gt;
-&lt;h3 id=&#34;the-role-of-bandwidth-on-router-lan-ports&#34;&gt;The Role of Bandwidth on Router LAN Ports
-&lt;/h3&gt;&lt;p&gt;The router’s LAN ports are responsible for distributing the data received to various terminal devices. When a router&amp;rsquo;s LAN port is only 100 Mbps, even if other devices are configured well, it can only achieve 100 Mbps local network communication. Therefore, when building a Gigabit home network, it’s crucial to ensure that the router’s WAN port can receive 1 Gbps data and that the LAN ports also provide data output capabilities at the Gigabit level, allowing all smart devices in your home to enjoy the smooth experience brought by high-speed networks.&lt;/p&gt;
-&lt;p&gt;Furthermore, it&amp;rsquo;s important to note that some older or low-end routers may have a LAN port rate auto-negotiation mechanism, which means that even if the router itself supports 1 Gbps, it might be downgraded to 100 Mbps mode due to cable issues, device compatibility, and other factors. Therefore, correctly configuring router parameters, enabling forced Gigabit mode, and pairing it with a Gigabit switch or direct connection devices are key steps in achieving a full Gigabit network.&lt;/p&gt;
-&lt;p&gt;After upgrading to gigabit fiber optic, be sure to check and replace them with a gigabit optical gateway and a gigabit router, ensuring that all device interfaces reach the Gigabit level.&lt;/p&gt;
-&lt;h2 id=&#34;chapter-three-the-hidden-mystery--how-a-broken-subline-impacts-gigabit-network-speed&#34;&gt;Chapter Three: The Hidden Mystery – How a Broken Subline Impacts Gigabit Network Speed
-&lt;/h2&gt;&lt;h3 id=&#34;line-fault-and-network-performance-degradation&#34;&gt;Line Fault and Network Performance Degradation
-&lt;/h3&gt;&lt;p&gt;During the speed tests, the network consistently maintained a connection without any apparent disconnects. As it was a newly deployed broadband for residential customers, the distribution box was cluttered with equipment, and the technician frequently adjusted the fiber optic ONT’s cabling and power adapter placements. This occasionally resulted in speed test results reaching gigabit speeds.&lt;/p&gt;
-&lt;p&gt;Based on the previous analysis, we had already investigated and ruled out network cable types and ONT LAN port speeds. Ultimately, the culprit was discovered to be a brown sub-cable within the network cable that had fractured.&lt;/p&gt;
-&lt;p&gt;The cause of the break: When the technician installed the crystal head, he applied a little too much force, causing one of the sub-cables to snap in half. It wasn’t completely severed, and subsequent adjustments to the ONT position caused it to eventually break off entirely.&lt;/p&gt;
-&lt;h3 id=&#34;six-category-cable-lines-function-analysis&#34;&gt;Six Category Cable Lines Function Analysis
-&lt;/h3&gt;&lt;p&gt;Six category cables adhere to the TIA/EIA-568-B standard and contain eight twisted pairs of wires, color-coded as follows:&lt;/p&gt;
-&lt;ol&gt;
-&lt;li&gt;White Orange / Orange&lt;/li&gt;
-&lt;li&gt;White Green / Green&lt;/li&gt;
-&lt;li&gt;White Blue / Blue&lt;/li&gt;
-&lt;li&gt;White Brown / Brown&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;Under the standard of Gigabit Ethernet (1000BASE-T), these eight lines consist of four pairs working simultaneously, with the following division of labor:&lt;/p&gt;
+&lt;p&gt;Recently, the C drive on my desktop computer, which I use for development, had run out of space. I specially took out a 256GB semi-retired solid state hard drive and used it as the C drive. Unfortunately, I kept messing around with it. Since moving to Shanghai, I’ve been busy with various things, and last week I finally took some time to reinstall the system.&lt;/p&gt;
+&lt;p&gt;The system reinstallation went smoothly, and installing everyday software and deploying development environments didn&amp;rsquo;t encounter any problems. A few days later, I planned to relax and play a few games when I realized that the drivers for my mouse and headphones hadn’t been installed. Both devices are from Logitech, so I downloaded the GHUB software, which can automatically identify hardware and install drivers.&lt;/p&gt;
+&lt;p&gt;However, an unexpected problem occurred. The mouse driver installed successfully, but the headphone driver kept displaying “Loading…”. I suspected that the latest version of Windows 11 might be incompatible with Logitech’s drivers, causing the installation to fail. So, I started searching for information and trying to manually install the drivers, but the problem remained unresolved.&lt;/p&gt;
+&lt;p&gt;Let&amp;rsquo;s briefly explain what the functions of these two devices’ drivers are:&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;The White Orange and Orange pair of wires (1&amp;amp;2) is used for transmitting data (Tx+/-);&lt;/li&gt;
-&lt;li&gt;The White Green and Green pair of wires (3&amp;amp;6) is used for receiving data (Rx+/-);&lt;/li&gt;
-&lt;li&gt;The White Blue and Blue pair of wires (4&amp;amp;5) and the White Brown and Brown pair of wires (7&amp;amp;8) were not originally primary in Gigabit Ethernet, but may be enabled in certain advanced applications (such as some PoE power delivery or future technology expansions). In traditional 100 Mbps networks, only four lines – 1, 2, 3, and 6 – could be used.&lt;/li&gt;
+&lt;li&gt;The mouse driver is mainly used to adjust mouse movement speed and other functions. I rarely use macro functions; I just need to restore previously remembered parameters.&lt;/li&gt;
+&lt;li&gt;The headphone driver primarily focuses on the headset function, which is very useful during team voice chats, allowing me to hear my own voice. Although there’s a similar listening function in the system&amp;rsquo;s microphone settings, it doesn’t perform as well as the driver implementation.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;impact-of-breakaway-pairs-on-network-speed&#34;&gt;Impact of Breakaway Pairs on Network Speed
-&lt;/h3&gt;&lt;p&gt;In the above scenarios, if a brown sub-cable (i.e., a brown or brown-white wire) breaks, theoretically it will cause speed degradation in gigabit networks, as gigabit networks require all four pairs of wires to transmit bidirectionally simultaneously to achieve full speed. However, due to the automatic negotiation function often found in home network devices, when a cable issue is detected, they will revert to a lower operating mode that can still function normally, namely 100 Mbps mode. This explains why even with a broken sub-cable, the network remains connected and operates at 100 Mbps speeds.&lt;/p&gt;
-&lt;p&gt;In short, while a broken brown sub-cable does not affect the basic operation of a 100 Mbps network, it can become a key limiting factor for network speed in a gigabit environment. Until thorough diagnostics and repairs are performed, the full potential of a gigabit fiber optic cable cannot be realized. This also reminds us that when encountering similar situations, we should not ignore any potential network infrastructure issues, even seemingly minor faults that do not affect basic connectivity, as they can become hidden obstacles to high-speed network performance.&lt;/p&gt;
-</description>
-        </item>
-        <item>
-        <title>WPF UI Thread Blocking Issues and Solutions</title>
-        <link>https://ttf248.life/en/p/wpf-ui-thread-and-freezing-solutions/</link>
-        <pubDate>Tue, 12 Mar 2024 07:12:21 +0800</pubDate>
-        
-        <guid>https://ttf248.life/en/p/wpf-ui-thread-and-freezing-solutions/</guid>
-        <description>&lt;p&gt;When developing desktop applications, particularly when using the Windows Presentation Foundation (WPF) framework to build rich client applications, properly handling the user interface (UI) thread is crucial for ensuring the application’s smoothness and responsiveness. The UI thread, also known as the main thread, is the core thread responsible for processing window and control events, layout calculations, and rendering the UI. Any interaction with UI elements should be executed on the UI thread; this is a fundamental principle followed by WPF and most other GUI frameworks.&lt;/p&gt;
-&lt;h2 id=&#34;what-is-the-ui-thread&#34;&gt;What is the UI Thread?
-&lt;/h2&gt;&lt;p&gt;The UI thread is created by the operating system when a WPF application starts and initializes the main application window. It’s the only thread within the application that can directly access and modify the state of UI components. This means all user interactions, such as button clicks, text box input, and window size changes, are processed in this thread context. Furthermore, WPF&amp;rsquo;s dependency property system, data binding mechanism, and layout logic are all synchronized on the UI thread.&lt;/p&gt;
-&lt;h2 id=&#34;screen-stuttering-and-its-causes&#34;&gt;Screen Stuttering and Its Causes
-&lt;/h2&gt;&lt;p&gt;When the UI thread is heavily occupied or blocked for an extended period, such as when performing time-consuming calculations, loading large amounts of data, database queries, or other I/O-intensive tasks, it becomes unable to promptly respond to user interaction requests. This results in the UI freezing – what we commonly refer to as &amp;ldquo;stuttering.&amp;rdquo; In this situation, users will noticeably feel the application&amp;rsquo;s lag and lack of fluidity, and in severe cases, an “Application Not Responding” (ANR) warning may appear.&lt;/p&gt;
-&lt;h2 id=&#34;two-basic-rules-for-the-ui-thread&#34;&gt;Two Basic Rules for the UI Thread
-&lt;/h2&gt;&lt;p&gt;To avoid the above scenarios, WPF developers should adhere to the following two key rules:&lt;/p&gt;
-&lt;ol&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;Do not perform time-consuming operations on the UI thread:&lt;/strong&gt; Any operation that could cause the UI thread to block should be moved to a background thread as much as possible to ensure the UI thread can promptly respond to user input and render screen changes.&lt;/p&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;Do not directly update UI elements from non-UI threads:&lt;/strong&gt; Due to WPF’s security mechanism design, only the UI thread has permission to modify UI elements. Attempting to change UI state directly from another thread will throw an exception. Therefore, even if a background thread completes calculations or data preparation, you must use appropriate cross-thread communication mechanisms to display the results on the UI.&lt;/p&gt;
-&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id=&#34;solutions-asynchronous-programming-and-thread-safe-updates&#34;&gt;Solutions: Asynchronous Programming and Thread-Safe Updates
-&lt;/h2&gt;&lt;p&gt;To execute time-consuming tasks while maintaining UI fluency, WPF provides various asynchronous programming models and tools to assist developers in achieving this goal:&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;Dispatcher Object:&lt;/strong&gt; The WPF Dispatcher class allows you to schedule work items into the UI thread&amp;rsquo;s task queue for execution. You can use the &lt;code&gt;Dispatcher.Invoke&lt;/code&gt; or &lt;code&gt;Dispatcher.BeginInvoke&lt;/code&gt; methods to safely update the UI from a background thread.&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;async/await Keywords:&lt;/strong&gt; Leveraging C#’s asynchronous features, you can write asynchronous methods and utilize the &lt;code&gt;await&lt;/code&gt; keyword within them to wait for background tasks to complete, automatically returning to the UI thread to execute subsequent UI update code upon completion.&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id=&#34;case-studies&#34;&gt;Case Studies
-&lt;/h2&gt;&lt;h3 id=&#34;updating-the-ui-using-dispatcherinvoke-method&#34;&gt;Updating the UI using &lt;code&gt;Dispatcher.Invoke&lt;/code&gt; method
-&lt;/h3&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-csharp&#34; data-lang=&#34;csharp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kd&#34;&gt;private&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Button_Click&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;kt&#34;&gt;object&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;sender&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;RoutedEventArgs&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;e&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;c1&#34;&gt;// Assume this is a time-consuming operation&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;Task&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Run&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(()&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&amp;gt;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;kt&#34;&gt;var&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;result&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;LongRunningOperation&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;();&lt;/span&gt; &lt;span class=&#34;c1&#34;&gt;// This is a simulated long-running calculation method&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;c1&#34;&gt;// When the time-consuming operation is complete, update the UI on the UI thread&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;Application&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Current&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Dispatcher&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Invoke&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(()&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&amp;gt;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;            &lt;span class=&#34;n&#34;&gt;LabelStatus&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Text&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;$&amp;#34;Calculation Result: {result}&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;p&#34;&gt;});&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;});&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kd&#34;&gt;private&lt;/span&gt; &lt;span class=&#34;kt&#34;&gt;string&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;LongRunningOperation&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;()&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;c1&#34;&gt;// Simulate a long-running operation&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;Thread&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Sleep&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;m&#34;&gt;5000&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;return&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;&amp;#34;Completed&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;using-the-asyncawait-keyword-with-taskrun&#34;&gt;Using the &lt;code&gt;async/await&lt;/code&gt; keyword with &lt;code&gt;Task.Run&lt;/code&gt;
-&lt;/h3&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-csharp&#34; data-lang=&#34;csharp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kd&#34;&gt;private&lt;/span&gt; &lt;span class=&#34;kd&#34;&gt;async&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Button_ClickAsync&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;kt&#34;&gt;object&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;sender&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;RoutedEventArgs&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;e&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;Button&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;button&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;sender&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;as&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Button&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;button&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;IsEnabled&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;kc&#34;&gt;false&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;c1&#34;&gt;// Prevent duplicate clicks by the user&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;try&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;c1&#34;&gt;// Start a background task&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;kt&#34;&gt;var&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;result&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;await&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Task&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Run&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(()&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&amp;gt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;LongRunningOperation&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;());&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;c1&#34;&gt;// Automatically switch back to the UI thread to update the UI after the background task completes&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;LabelStatus&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Text&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;$&amp;#34;Calculation Result: {result}&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;catch&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Exception&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;ex&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;MessageBox&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Show&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;s&#34;&gt;$&amp;#34;An error occurred: {ex.Message}&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;finally&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;button&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;IsEnabled&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;kc&#34;&gt;true&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;c1&#34;&gt;// Re-enable the button&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;</description>
-        </item>
-        <item>
-        <title>Upgrading the GCC version caused program crashes: hidden issues due to code non-compliance.</title>
-        <link>https://ttf248.life/en/p/gcc-upgrade-causes-program-crash-code-irregularities/</link>
-        <pubDate>Sun, 10 Mar 2024 23:19:06 +0800</pubDate>
-        
-        <guid>https://ttf248.life/en/p/gcc-upgrade-causes-program-crash-code-irregularities/</guid>
-        <description>&lt;p&gt;In the same business code scenario, the program compiled and ran normally in a CentOS 7 environment. However, when switching to CentOS 8 and using an updated version of GCC for compilation, the program crashed. It’s worth noting that the issue only occurs in &lt;strong&gt;Release mode&lt;/strong&gt;, while &lt;strong&gt;Debug mode&lt;/strong&gt; does not exhibit any problems. This is the first time we&amp;rsquo;ve encountered a situation like this; after three days of investigation, we finally identified the root cause.&lt;/p&gt;
-&lt;h3 id=&#34;problem-identification&#34;&gt;Problem Identification
-&lt;/h3&gt;&lt;p&gt;After investigation, the root cause of the issue was &lt;strong&gt;the function lacked a return value&lt;/strong&gt;. In Release mode, new versions of GCC perform more optimizations, which caused an unknown logic to occur within the function that originally did not have an explicit return value during execution, ultimately triggering a crash. Our conclusion is that &lt;strong&gt;compiler warnings should not be ignored, especially in legacy projects where some warnings may be dismissed, but it’s also important to avoid suppressing all warnings.&lt;/strong&gt;&lt;/p&gt;
-&lt;h3 id=&#34;environment-details&#34;&gt;Environment Details
-&lt;/h3&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;CentOS 7 GCC Version:&lt;/strong&gt;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;CentOS 8 GCC Version:&lt;/strong&gt;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id=&#34;crash-phenomena&#34;&gt;Crash Phenomena
-&lt;/h3&gt;&lt;p&gt;When analyzing the stack information for program crashes, we observed the following stack details:&lt;/p&gt;
-&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;[&lt;/span&gt;New LWP 1385902&lt;span class=&#34;o&#34;&gt;]&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;[&lt;/span&gt;Thread debugging using libthread_db enabled&lt;span class=&#34;o&#34;&gt;]&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Using host libthread_db library &lt;span class=&#34;s2&#34;&gt;&amp;#34;/lib64/libthread_db.so.1&amp;#34;&lt;/span&gt;.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Core was generated by &lt;span class=&#34;sb&#34;&gt;`&lt;/span&gt;./pstack_main&lt;span class=&#34;sb&#34;&gt;`&lt;/span&gt;.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Program terminated with signal SIGSEGV, Segmentation fault.
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;#0  0x00007ffe894b4420 in ?? ()&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;gdb&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt; bt
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;#0  0x00007ffe894b4420 in ?? ()&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;#1  0x00000000004008e9 in main ()&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;This stack doesn&amp;rsquo;t appear intuitive; the crash function’s stack information shows a &lt;code&gt;??&lt;/code&gt;, which makes troubleshooting even more complex.&lt;/p&gt;
-&lt;h3 id=&#34;code-example&#34;&gt;Code Example
-&lt;/h3&gt;&lt;p&gt;To better understand the issue, here is a minimal code example that reproduces the crash:&lt;/p&gt;
-&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;map&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;test&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;()&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;cout&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;s&#34;&gt;&amp;#34;1&amp;#34;&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;endl&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;main&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;()&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;test&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;();&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;return&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;The &lt;code&gt;test()&lt;/code&gt; function in this code clearly does not explicitly return a value, and its return type is &lt;code&gt;int&lt;/code&gt;. According to the C++ standard, when a function is declared as an &lt;code&gt;int&lt;/code&gt; type, it must have a return value, otherwise it may lead to undefined behavior.&lt;/p&gt;
-&lt;h3 id=&#34;compilation-warning&#34;&gt;Compilation Warning
-&lt;/h3&gt;&lt;p&gt;In our project, the CMake script suppresses many compile-time warnings, including the following:&lt;/p&gt;
-&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;/root/pstack/main.cpp: In &lt;span class=&#34;k&#34;&gt;function&lt;/span&gt; ‘int test&lt;span class=&#34;o&#34;&gt;()&lt;/span&gt;’:
-&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;/root/pstack/main.cpp:7:1: warning: no &lt;span class=&#34;k&#34;&gt;return&lt;/span&gt; statement in &lt;span class=&#34;k&#34;&gt;function&lt;/span&gt; returning non-void &lt;span class=&#34;o&#34;&gt;[&lt;/span&gt;-Wreturn-type&lt;span class=&#34;o&#34;&gt;]&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;This warning indicates that the &lt;code&gt;test()&lt;/code&gt; function does not return a value, which is the root cause of the problem. Newer versions of GCC (such as 8.5.0) may make unstable optimizations with this undefined behavior when optimizing code, potentially leading to program crashes.&lt;/p&gt;
-&lt;h3 id=&#34;assembly-code-differences&#34;&gt;Assembly Code Differences
-&lt;/h3&gt;&lt;p&gt;To explain the differences in GCC compiler optimization behavior, we compared assembly code generated by different versions of GCC:&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;GCC 4.8.5 Generated Assembly Code:&lt;/strong&gt;&lt;/p&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;The assembly code is relatively verbose and includes handling logic for standard output streams (such as &lt;code&gt;std::cout&lt;/code&gt;). This indicates that the compiler performed more conservative optimizations, not optimizing excessively for the missing return value issue in the &lt;code&gt;test()&lt;/code&gt; function, possibly to avoid a crash.&lt;/p&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;GCC 8.5.0 Generated Assembly Code:&lt;/strong&gt;&lt;/p&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;The new version of GCC performed more optimizations, reducing the code volume. However, this optimization may have resulted in unpredictable behavior when executing functions without returning values, leading to program crashes.&lt;/p&gt;
-&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id=&#34;conclusion&#34;&gt;Conclusion
-&lt;/h3&gt;&lt;p&gt;Through this troubleshooting process, we deeply realized that in C++, &lt;strong&gt;function return values must be explicit&lt;/strong&gt;, particularly when a function is declared as &lt;code&gt;int&lt;/code&gt;, a return value must be provided. When upgrading from older versions of compilers to newer versions of GCC, more optimization and stricter warning mechanisms may be encountered. Therefore, we recommend not &lt;strong&gt;disabling all warnings&lt;/strong&gt; during compilation, but rather selectively addressing them, especially common issues such as function return values and type matching.
-Ultimately, by adding a return value to the &lt;code&gt;test()&lt;/code&gt; function, the problem was resolved, and the program returned to normal operation.&lt;/p&gt;
+&lt;p&gt;Despite repeatedly trying, the headphone driver always failed to load properly. Today, I finally thought of contacting customer support to inquire about the situation and see if there were any solutions. The customer service representative told me that their servers had recently experienced an issue, causing driver downloads to be abnormal. They are currently working on resolving the problem, asking me not to panic, and promising a solution with the next update.&lt;/p&gt;
+&lt;p&gt;Although the headphone driver issue hasn’t been resolved yet, at least I now know the cause, and I hope the problem can be solved as soon as possible.&lt;/p&gt;
+&lt;h2 id=&#34;mouse-driver-settings&#34;&gt;Mouse Driver Settings
+&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220930.png&#34;
+	width=&#34;1024&#34;
+	height=&#34;768&#34;
+	
+	loading=&#34;lazy&#34;
+	
+		alt=&#34;G502&#34;
+	
+	
+		class=&#34;gallery-image&#34; 
+		data-flex-grow=&#34;133&#34;
+		data-flex-basis=&#34;320px&#34;
+	
+&gt;
+&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220903.png&#34;
+	width=&#34;1024&#34;
+	height=&#34;768&#34;
+	
+	loading=&#34;lazy&#34;
+	
+		alt=&#34;G502&#34;
+	
+	
+		class=&#34;gallery-image&#34; 
+		data-flex-grow=&#34;133&#34;
+		data-flex-basis=&#34;320px&#34;
+	
+&gt;&lt;/p&gt;
 </description>
         </item>
         <item>
@@ -1296,7 +1178,44 @@ Ultimately, by adding a return value to the &lt;code&gt;test()&lt;/code&gt; func
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;#0  0x00007eff36eaa6cd in __pthread_timedjoin_ex () from /lib64/libpthread.so.0&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;#1  0x00007eff36bceda7 in std::thread::join() () from /lib64/libstdc++.so.6&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;#2  0x00000000004029d2 in main () at /root/pstack/main.cpp:13&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;It can be seen that the program is in a false death state because of the infinite loop, the main thread enters an infinite loop, and the child thread cannot&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;It can be seen that the program is in a false death state because of the infinite loop, the child thread enters the infinite loop and cannot exit, and the main thread waits in the join, leaving the process hung.&lt;/p&gt;</description>
+        </item>
+        <item>
+        <title>Office migration, the servers are inaccessible.</title>
+        <link>https://ttf248.life/en/p/office-move-server-inaccessible/</link>
+        <pubDate>Sat, 11 Mar 2023 01:42:05 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/office-move-server-inaccessible/</guid>
+        <description>&lt;p&gt;Administrative notice, office relocation from the second floor to the fifteenth floor – a standard, routine desk move.&lt;/p&gt;
+&lt;h2 id=&#34;design-sense&#34;&gt;Design Sense
+&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/office-move-server-inaccessible/20230311014537.png&#34;
+	width=&#34;511&#34;
+	height=&#34;916&#34;
+	
+	loading=&#34;lazy&#34;
+	
+		alt=&#34;Office Building&#34;
+	
+	
+		class=&#34;gallery-image&#34; 
+		data-flex-grow=&#34;55&#34;
+		data-flex-basis=&#34;133px&#34;
+	
+&gt;&lt;/p&gt;
+&lt;h2 id=&#34;migration&#34;&gt;Migration
+&lt;/h2&gt;&lt;p&gt;Closing up shop, packing everything away, a familiar route, a new workstation – adjusting computer cabling, finding a comfortable posture to start working.
+(ÒωÓױ)! – Connecting the network cable, the servers frequently used by the team were inaccessible. I tried switching to wireless networking, and access was normal again.&lt;/p&gt;
+&lt;p&gt;Initially, I thought it was a problem with the server’s IP address range settings. The wired network at the new workstation wasn&amp;rsquo;t included in the firewall configuration list. After contacting IT colleagues to adjust it, the issue was resolved. This IP address range wasn’t just for one server; when trying to access other servers, they were all functioning normally. Gradually, I began to feel confused? Let professional people handle professional matters – eventually, the operations department colleague identified that this server had &lt;code&gt;docker&lt;/code&gt; deployed, and the default network of the &lt;code&gt;docker0&lt;/code&gt; service conflicted with the wired network configuration of the office, causing data packets sent to it to not receive responses and being routed to the &lt;code&gt;docker&lt;/code&gt; service.&lt;/p&gt;
+&lt;p&gt;Other servers didn’t have the &lt;code&gt;docker&lt;/code&gt; service deployed, so only this one was affected. I frequently used it, and occasionally used containers to deploy some testing services – I never expected to encounter such a scenario. Later, thinking about it in detail, since the entire group was located within the same office building, IT colleagues divided IP address ranges using addresses starting with &lt;code&gt;172&lt;/code&gt;, which wasn’t unusual.&lt;/p&gt;
+&lt;h2 id=&#34;docker0&#34;&gt;docker0
+&lt;/h2&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# vim /etc/docker/daemon.json&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;s2&#34;&gt;&amp;#34;bip&amp;#34;&lt;/span&gt;:&lt;span class=&#34;s2&#34;&gt;&amp;#34;172.200.0.1/24&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Restart the service and switch to the new network; the server recovers normal access.&lt;/p&gt;
+&lt;h2 id=&#34;references&#34;&gt;References
+&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://yeasy.gitbook.io/docker_practice/advanced_network/docker0&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;Docker from Beginner to Advanced - docker0&lt;/a&gt;&lt;/p&gt;
 </description>
         </item>
         
