@@ -1,0 +1,545 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+    <channel>
+        <title>Strata on 向叔记事簿</title>
+        <link>https://ttf248.life/tags/strata/</link>
+        <description>Recent content in Strata on 向叔记事簿</description>
+        <generator>Hugo -- gohugo.io</generator>
+        <language>zh-cn</language>
+        <lastBuildDate>Fri, 11 Dec 2026 18:14:38 +0800</lastBuildDate><atom:link href="https://ttf248.life/tags/strata/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>跑一次 Strata 读了 3.35 TB 硬盘之后</title>
+        <link>https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/</link>
+        <pubDate>Fri, 11 Dec 2026 18:10:00 +0800</pubDate>
+        
+        <guid>https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/</guid>
+        <description>&lt;p&gt;上一篇聊完 &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/why-strata-requires-adapted-models/&#34; &gt;为什么 Strata 不能直接拖个 HF 模型就跑&lt;/a&gt;，我把 Strata 真正在自己这台老台式机上跑了起来——配置很典型：&lt;strong&gt;Intel i7-10700K + Z490 主板 + RTX 3060 12GB + 40GB DDR4 内存&lt;/strong&gt;，本地拉了 &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; 的 &lt;code&gt;Compact&lt;/code&gt;、&lt;code&gt;Balanced&lt;/code&gt;、&lt;code&gt;UD-Q4_K_XL&lt;/code&gt; 三个档位。&lt;/p&gt;
+&lt;p&gt;本以为只要装上就能安心跑本地模型，结果翻了一眼引擎日志，人直接清醒了：其中一次会话，光读取专家权重块就从 SSD 狂读了 &lt;strong&gt;&lt;code&gt;3,349,979.7 MB&lt;/code&gt;（约 3.35 TB）&lt;/strong&gt;——而且这还没算上 PLE 词表的直读流量。另一次更夸张，刚处理完一条 23 token 的短请求，SSD 读盘量就已经飙到了 &lt;strong&gt;9.86 GB&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;照这个读法，模型还没调明白，系统盘先要折寿。顺着日志一路往下查，把预设配置、三档模型在本机的真实驻留情况、内存条混插通道，以及未来到底该先升级内存还是先换显卡，全拆了一遍。&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;故障单次会话读盘&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;3.35&lt;/strong&gt; &lt;span&gt;TB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;UD-Q4_K_XL 退回直读 SSD，不含 PLE 流量&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;切换后推理期读盘&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;0&lt;/strong&gt; &lt;span&gt;B&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;Compact 128K，专家与 PLE 全锁显存/内存&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;显存热点专家命中&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;99.4–99.9&lt;/strong&gt; &lt;span&gt;%&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;RTX 3060 12GB 动态调度实测&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;一为什么会疯狂读写-ssd&#34;&gt;一、为什么会疯狂读写 SSD？
+&lt;/h2&gt;&lt;p&gt;查下来原因其实挺具体，是&lt;strong&gt;启动预设回退&lt;/strong&gt;叠加&lt;strong&gt;内存容量不足&lt;/strong&gt;撞在了一起。&lt;/p&gt;
+&lt;h3 id=&#34;1-以为跑的是-balanced-128k其实静默回退到了-ud-q4_k_xl&#34;&gt;1. 以为跑的是 &lt;code&gt;Balanced 128K&lt;/code&gt;，其实静默回退到了 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;
+&lt;/h3&gt;&lt;p&gt;我原本打算跑 &lt;code&gt;Balanced 128K&lt;/code&gt;，但启动脚本读取的是同目录下的 &lt;code&gt;strata-preset.txt&lt;/code&gt;。目录里实际放着的是改过名字的 &lt;code&gt;strata-preset-Balanced 128K.txt&lt;/code&gt;，找不到默认文件名，启动器就回退成无预设参数启动，顺手沿用了上次选中的 &lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;（对应主引擎 &lt;code&gt;strata.exe&lt;/code&gt;）。&lt;/p&gt;
+&lt;h3 id=&#34;2-40gb-内存装不下专家-arena被迫退回硬盘直读&#34;&gt;2. 40GB 内存装不下专家 Arena，被迫退回硬盘直读
+&lt;/h3&gt;&lt;p&gt;翻开 &lt;code&gt;ud-q4_k_xl-128k.engine.log&lt;/code&gt;，整个退化链路写得明明白白：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;专家权重退回 &lt;code&gt;FileExpertSource&lt;/code&gt;&lt;/strong&gt;：&lt;code&gt;UD-Q4_K_XL&lt;/code&gt; 的全部专家权重需要 &lt;strong&gt;27.92 GiB&lt;/strong&gt; 内存，加上 Windows 保护余量（&lt;code&gt;--ram-keep-gib 8.00&lt;/code&gt;），至少要约 36 GiB 空闲内存（官方建议 64 GB）。但我启动时系统加上浏览器、IDE、微信已经占掉了 &lt;strong&gt;20.9 GiB&lt;/strong&gt;，只剩 &lt;strong&gt;14.91 ~ 16.06 GiB&lt;/strong&gt; 可用。专家 Arena 分配直接差了十几 GiB，引擎只好退回硬盘直读模式：
+&lt;ul&gt;
+&lt;li&gt;RTX 3060 显存只塞下 &lt;code&gt;2607 / 10240&lt;/code&gt; 个专家（&lt;code&gt;5.07 GiB&lt;/code&gt;，约 &lt;code&gt;25.5%&lt;/code&gt;）；&lt;/li&gt;
+&lt;li&gt;锁页内存留住 &lt;code&gt;3691&lt;/code&gt; 个专家（&lt;code&gt;7.18 GiB&lt;/code&gt;）；&lt;/li&gt;
+&lt;li&gt;剩下约 &lt;strong&gt;3942 个专家（约 7.67 GiB）&lt;/strong&gt; 以及 &lt;strong&gt;858 / 858 个长提示词借用槽位&lt;/strong&gt; 全留在硬盘里，推理和读长上下文时全靠 SSD 无缓冲直读顶着。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;PLE 词表也在持续直读 SSD&lt;/strong&gt;：&lt;code&gt;strata.exe&lt;/code&gt; 默认用 &lt;code&gt;--ple-io direct&lt;/code&gt;，那份 &lt;strong&gt;10.73 GiB&lt;/strong&gt; 的 PLE n-gram 表根本不进内存，推理全程直接读 SSD，还附带每 &lt;code&gt;100 ms&lt;/code&gt; 一次的 SSD 防休眠保活读取。就算强行加 &lt;code&gt;--ple-io ram&lt;/code&gt;，&lt;code&gt;27.92 + 10.73 + 1.29 (KV) + ~1.5&lt;/code&gt; 也要约 &lt;strong&gt;41.4 GiB&lt;/strong&gt;，早就超过 40 GB 物理内存上限了。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;系统虚拟内存被挤到见底&lt;/strong&gt;：运行期间进程虚拟提交内存（&lt;code&gt;PageFileUsage&lt;/code&gt;）冲到约 &lt;code&gt;22.9 GB&lt;/code&gt;，Windows &lt;code&gt;Memory Compression&lt;/code&gt; 占了 &lt;code&gt;4.9 GB&lt;/code&gt;，系统可用虚拟内存一度跌到 &lt;code&gt;1.78 GB&lt;/code&gt;。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;说白了，Strata 的“显存 + 内存 + SSD”三级分层，在内存够用时 SSD 只承担冷启动加载和极轻量查表；一旦内存兜不住专家库，它为了不直接 OOM 崩溃，就会把 SSD 当慢速内存狂刷，这就是单次会话读出 3.35 TB 的由来。&lt;/p&gt;
+&lt;h2 id=&#34;二本地三档模型实测对比怎么做到推理期零读盘&#34;&gt;二、本地三档模型实测对比：怎么做到推理期零读盘？
+&lt;/h2&gt;&lt;p&gt;既然 &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; 的三个档位我都下在本地了，直接把它们在同一台机器（RTX 3060 12GB + 40GB 内存）上的真实运行日志拉出来横向对比。先看 12GB 显存里能直接驻留多少专家：&lt;/p&gt;
+&lt;figure class=&#34;rich-chart&#34;&gt;
+    &lt;figcaption id=&#34;chart-81b42211d645f191ac1b50a4f3a637b8-1-caption&#34;&gt;&lt;strong&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例&lt;/strong&gt; &lt;span&gt;（%）&lt;/span&gt;&lt;/figcaption&gt;
+    &lt;div class=&#34;rich-chart__scroll&#34; tabindex=&#34;0&#34; role=&#34;region&#34; aria-label=&#34;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例，可横向滚动&#34;&gt;
+    &lt;svg viewBox=&#34;0 0 640 173&#34; role=&#34;img&#34; aria-labelledby=&#34;chart-81b42211d645f191ac1b50a4f3a637b8-1-title chart-81b42211d645f191ac1b50a4f3a637b8-1-desc&#34;&gt;
+        &lt;title id=&#34;chart-81b42211d645f191ac1b50a4f3a637b8-1-title&#34;&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例&lt;/title&gt;
+        &lt;desc id=&#34;chart-81b42211d645f191ac1b50a4f3a637b8-1-desc&#34;&gt;单位：%。Compact 128K（8453 / 10240）：82.5；Balanced 128K（3092 / 10240）：30.2；UD-Q4_K_XL 128K（2607 / 10240）：25.5；完整数据见下表。&lt;/desc&gt;&lt;line x1=&#34;150&#34; x2=&#34;150&#34; y1=&#34;20&#34; y2=&#34;143&#34; class=&#34;rich-chart__axis&#34;/&gt;&lt;text x=&#34;140&#34; y=&#34;38&#34; text-anchor=&#34;end&#34;&gt;Compact 128K（8453 / 10240）&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;20&#34; width=&#34;420&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;Compact 128K（8453 / 10240）：82.5 %&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;38&#34;&gt;82.5&lt;/text&gt;&lt;text x=&#34;140&#34; y=&#34;74&#34; text-anchor=&#34;end&#34;&gt;Balanced 128K（3092 / 10240）&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;56&#34; width=&#34;153.74545454545455&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;Balanced 128K（3092 / 10240）：30.2 %&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;74&#34;&gt;30.2&lt;/text&gt;&lt;text x=&#34;140&#34; y=&#34;110&#34; text-anchor=&#34;end&#34;&gt;UD-Q4_K_XL 128K（2607 / 10240）&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;92&#34; width=&#34;129.8181818181818&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;UD-Q4_K_XL 128K（2607 / 10240）：25.5 %&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;110&#34;&gt;25.5&lt;/text&gt;&lt;text x=&#34;150&#34; y=&#34;165&#34; text-anchor=&#34;middle&#34;&gt;0&lt;/text&gt;&lt;/svg&gt;
+    &lt;/div&gt;
+    &lt;p class=&#34;rich-caption&#34;&gt;来源与口径：本机 Strata 引擎日志实测（总专家数 10240，RTX 3060 12GB &amp;#43; 40GB DDR4）&lt;/p&gt;
+    &lt;details class=&#34;rich-details rich-chart__data&#34;&gt;&lt;summary&gt;查看完整数据&lt;/summary&gt;
+        &lt;table&gt;&lt;caption&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例（%）&lt;/caption&gt;&lt;thead&gt;&lt;tr&gt;&lt;th scope=&#34;col&#34;&gt;项目&lt;/th&gt;&lt;th scope=&#34;col&#34;&gt;数值&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+        &lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Compact 128K（8453 / 10240）&lt;/th&gt;&lt;td&gt;82.5&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Balanced 128K（3092 / 10240）&lt;/th&gt;&lt;td&gt;30.2&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;UD-Q4_K_XL 128K（2607 / 10240）&lt;/th&gt;&lt;td&gt;25.5&lt;/td&gt;&lt;/tr&gt;
+        &lt;/tbody&gt;&lt;/table&gt;
+    &lt;/details&gt;
+&lt;/figure&gt;
+&lt;p&gt;再结合动态调度命中率、内存占用和 SSD 读盘量一起看，三档之间的差别非常悬殊：&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;预设名称&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;引擎程序&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;显存驻留专家与命中率&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;内存占用（专家 + PLE + 运行时）&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;推理期读 SSD&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;对 40 GB 内存的适配度&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata-q4-lite.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;初始 &lt;strong&gt;82.5%&lt;/strong&gt;（&lt;code&gt;8453 / 10240&lt;/code&gt;，&lt;code&gt;6.69 GiB&lt;/code&gt;）；动态调度后命中率 &lt;strong&gt;99.4% ~ 99.9%&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;2.5 + 10.7 (PLE 锁页) + ~1.3&lt;/code&gt; ≈ &lt;strong&gt;14.5 GiB&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;0 字节&lt;/strong&gt;（&lt;code&gt;drive reads of experts: 0&lt;/code&gt; + PLE 锁内存）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;最优&lt;/strong&gt;：日常开着 IDE 和浏览器也能全量驻留，不触发换页，速度最快&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata-q4-lite.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;初始 &lt;strong&gt;30.2%&lt;/strong&gt;（&lt;code&gt;3092 / 10240&lt;/code&gt;，&lt;code&gt;6.52 GiB&lt;/code&gt;）；动态调度后命中率 &lt;strong&gt;49.5%&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;12.9 + 10.7 (PLE 锁页) + ~1.3&lt;/code&gt; ≈ &lt;strong&gt;25 GiB&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;引擎自身 0 字节&lt;/strong&gt;（内存紧张时 Windows 会把其他软件换出到 &lt;code&gt;pagefile.sys&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;勉强&lt;/strong&gt;：启动前须关掉重型后台，保证空闲内存 &amp;gt; &lt;code&gt;26 ~ 28 GiB&lt;/code&gt;；约一半专家走内存/CPU，明显更慢&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;初始 &lt;strong&gt;25.5%&lt;/strong&gt;（&lt;code&gt;2607 / 10240&lt;/code&gt;，&lt;code&gt;5.07 GiB&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;专家需 &lt;code&gt;27.92 GiB&lt;/code&gt; + PLE &lt;code&gt;10.73 GiB&lt;/code&gt;（无法全驻留，被迫回退）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;极高&lt;/strong&gt;（实测单次会话达 &lt;strong&gt;3.35 TB&lt;/strong&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;不适配&lt;/strong&gt;：40 GB 内存装不下，官方推荐 64 GB&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;结论很干脆：在 &lt;strong&gt;12GB 显存 + 40GB 内存&lt;/strong&gt; 这套配置下，&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt; 才是真正的甜点档&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;在 &lt;code&gt;compact-128k.engine.log&lt;/code&gt; 里可以看到，&lt;code&gt;strata-q4-lite.exe&lt;/code&gt; 启动时会把 &lt;code&gt;10.7 GiB&lt;/code&gt; PLE 词表和全部溢出专家（仅 &lt;code&gt;1.31 GiB&lt;/code&gt;，含池开销约 &lt;code&gt;2.5 GiB&lt;/code&gt;）一次性锁进内存（&lt;code&gt;locked in RAM&lt;/code&gt;），剩下的热点专家几乎全部在 RTX 3060 显存里命中（&lt;code&gt;99.4% ~ 99.9%&lt;/code&gt;）。日志直接打出：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;推理期间真正做到 &lt;strong&gt;0 字节读 SSD&lt;/strong&gt;，而且内存只吃约 14.5 GiB，日常开着代码编辑器和一堆网页标签也完全不卡。&lt;/p&gt;
+&lt;h3 id=&#34;切换与调优步骤&#34;&gt;切换与调优步骤
+&lt;/h3&gt;&lt;ol&gt;
+&lt;li&gt;先停止当前正在运行的 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; 服务（运行目录里的 &lt;code&gt;Stop-Strata.bat&lt;/code&gt;）。&lt;/li&gt;
+&lt;li&gt;在 Strata 工作根目录新建 &lt;code&gt;strata-preset.txt&lt;/code&gt;，只写一行预设名称：
+&lt;ul&gt;
+&lt;li&gt;首选稳妥方案写：&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;追求更高精度且愿意先清后台时写：&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;重新运行启动脚本（如 &lt;code&gt;Start-Strata.bat&lt;/code&gt; 或代理启动脚本），确认日志里加载的是对应预设且出现 &lt;code&gt;PLE table: locked in RAM&lt;/code&gt; 与 &lt;code&gt;drive reads of experts: 0&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;如果日志里显示当前预设还是 &lt;code&gt;not tuned&lt;/code&gt;，可以在 Strata 目录的 PowerShell 里跑一次快速调优：&lt;/li&gt;
+&lt;/ol&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nv&#34;&gt;$env:STRATA_COMPONENTS_DIR&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;Join-Path&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$PWD&lt;/span&gt; &lt;span class=&#34;s1&#34;&gt;&amp;#39;components&amp;#39;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;.\&lt;/span&gt;&lt;span class=&#34;nb&#34;&gt;strata-control&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;bin&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;cmd&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;launch&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-preset&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Compact 128K&amp;#34;&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-tune&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;quick&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;确认长期只用某一个档位后，可以把同目录下另外两套几十 GB 的旧权重清理掉，省下不少 SSD 空间。&lt;/p&gt;
+&lt;h2 id=&#34;三顺手查了内存硬件混插通道频率和时序影响有多大&#34;&gt;三、顺手查了内存硬件：混插、通道、频率和时序影响有多大？
+&lt;/h2&gt;&lt;p&gt;排障过程中我顺手用 &lt;code&gt;Win32_PhysicalMemory&lt;/code&gt; 查了一下自己这 40GB 内存到底是怎么组成的，结果发现也是个历史遗留的“缝合怪”——Z490 主板 4 个 DDR4 槽（最大支持 64 GB），插了 3 根：&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;插槽位置&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;品牌与型号&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;容量&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;当前频率&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;电压 / Rank&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;通道交织状态（SMBIOS）&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelA-DIMM1&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;em&gt;空置&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelA-DIMM2&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Kingston &lt;code&gt;KHX2400C15/8G&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;8 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / 单 Rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;双通道（&lt;code&gt;Depth=2&lt;/code&gt;）&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelB-DIMM1&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;A-DATA &lt;code&gt;DDR4 3200&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;16 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / 单 Rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;单通道（&lt;code&gt;Depth=0&lt;/code&gt;）&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelB-DIMM2&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;A-DATA &lt;code&gt;DDR4 3200&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;16 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / 单 Rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;双通道（&lt;code&gt;Depth=2&lt;/code&gt;）&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;这组混插直接踩了两个带宽坑：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;原生 2400 MHz 的 8GB 金士顿，把两条 3200 MHz 的 16GB 威刚一起拖降到了 &lt;strong&gt;2400 MHz&lt;/strong&gt;；&lt;/li&gt;
+&lt;li&gt;两根 16GB 全插在 B 通道，结果只有前 16GB（8+8）走双通道，剩下 &lt;strong&gt;24GB 等效于单通道带宽&lt;/strong&gt;。日志里 CPU 7 核池实测吞吐只有约 &lt;strong&gt;&lt;code&gt;18.3 GB/s&lt;/code&gt;&lt;/strong&gt;，而 DDR4-3200 对称双通道的理论峰值是 &lt;strong&gt;&lt;code&gt;51.2 GB/s&lt;/code&gt;&lt;/strong&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;顺带记录一个排查细节：Windows 原生 WMI / SMBIOS 接口&lt;strong&gt;不暴露实时生效的 DRAM 时序（CL-tRCD-tRP-tRAS）&lt;/strong&gt;，不装带内核驱动的工具没法靠命令行读出来。按 &lt;code&gt;1.20V&lt;/code&gt; 和金士顿 2400 CL15 推算，未开 XMP 的混插基本跑在保守的 JEDEC 2400（约 CL15 ~ CL17）；想看精确时序还是得开 CPU-Z、HWiNFO64 或进主板 BIOS。&lt;/p&gt;
+&lt;aside class=&#34;rich-callout rich-callout--note&#34;&gt;
+    &lt;strong&gt;内存参数对本地大模型的影响力排序&lt;/strong&gt;
+    &lt;p&gt;&lt;strong&gt;避免读写 SSD 硬盘 ≫ 对称双通道 + 高频率（内存带宽） ≫ 内存时序（CL 延迟）&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;内存时序（CL 值）影响微乎其微（约 1% ~ 3%）&lt;/strong&gt;：本地模型推理和权重搬运属于连续大块&lt;strong&gt;带宽受限型任务&lt;/strong&gt;，不是游戏那种随机小块访存，压小参几乎换不来可感知的 tok/s 提升。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;频率与对称双通道取决于你在跑哪个档位&lt;/strong&gt;：跑 &lt;code&gt;Compact 128K&lt;/code&gt; 时 99%+ 热专家在显存里，内存带宽感知很小；跑 &lt;code&gt;Balanced 128K&lt;/code&gt; 这类约一半专家走内存/CPU 的混合推理时，拉回对称双通道 3200 MHz 能直接改善吞吐。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;p&gt;如果确定以后只跑 &lt;code&gt;Compact 128K&lt;/code&gt;，甚至有一个不花钱的折腾法：拔掉那根 8GB 金士顿，把两根 16GB 威刚分插在 A/B 对应双通道槽位（第 2、4 槽）并开 XMP，变成 &lt;strong&gt;32GB 对称双通道 3200 MHz&lt;/strong&gt;（代价是总容量变 32GB，不再适合 &lt;code&gt;Balanced&lt;/code&gt;）。&lt;/p&gt;
+&lt;h2 id=&#34;四如果准备花钱升级先升-64gb-内存还是先换-24gb-显卡&#34;&gt;四、如果准备花钱升级：先升 64GB 内存，还是先换 24GB 显卡？
+&lt;/h2&gt;&lt;p&gt;既然老机器的瓶颈已经量清楚了，顺手推演一下两条最常见的升级路线，免得花冤枉钱。&lt;/p&gt;
+&lt;h3 id=&#34;路线-a只升内存换掉-8gb组成-416-gb--64-gb-ddr4-3200&#34;&gt;路线 A：只升内存（换掉 8GB，组成 4×16 GB = 64 GB DDR4-3200）
+&lt;/h3&gt;&lt;p&gt;开 XMP 后变成全容量对称双通道 DDR4-3200（实际连续带宽约 &lt;code&gt;35 ~ 42 GB/s&lt;/code&gt;，比现在提升约 &lt;code&gt;1.8 ~ 2.2 倍&lt;/code&gt;），扣掉系统和日常软件还能留出 &lt;code&gt;44 ~ 49 GiB&lt;/code&gt; 可用内存。但在 RTX 3060 12GB + PCIe 3.0 x16（实测 H2D 约 &lt;code&gt;11.6 ~ 12.0 GB/s&lt;/code&gt;）的约束下，各档位预估表现如下：&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;模型预设&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;升级前状态&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;升至 64GB 3200 后 Decode 预估&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Prompt 预填充变化&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;关键瓶颈&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;0 读盘，几乎全显存&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 55 ~ 80 tok/s&lt;/strong&gt;（仅 &lt;code&gt;+2% ~ +5%&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;保持高速&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;瓶颈在 3060 显存带宽（360 GB/s），升内存几乎无感&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;40G 内存极紧，易挤爆 &lt;code&gt;pagefile.sys&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 24 ~ 35 tok/s&lt;/strong&gt;（&lt;code&gt;+25% ~ +50%&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;明显更稳更快，不再换页&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;仍有约 50% 专家受限于内存带宽、PCIe 3.0 与 AVX2&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Decode &lt;code&gt;27.0 ~ 31.3 tok/s&lt;/code&gt;，短 Prompt 仅 &lt;code&gt;13.8 ~ 16.6 tok/s&lt;/code&gt;，狂读 SSD 3.35 TB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 32 ~ 45 tok/s&lt;/strong&gt;（消除读盘卡顿）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;暴涨至数百 ~ 1000+ tok/s 量级&lt;/strong&gt;（消除 SSD 槽位阻塞）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;专家层实现 0 读盘；但 12GB 显存只装得下 25.5% 专家，跑不到 &lt;code&gt;Compact&lt;/code&gt; 的速度&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;一句话总结路线 A：&lt;strong&gt;升 64GB 内存能彻底治好 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; 的读盘病和 Prompt 卡顿，但因为 12GB 显存摆在那，高档位 Decode 速度依然被 PCIe 3.0 和内存带宽封顶。&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;路线-b升级-24gb-显存显卡如-rtx-3090--4090&#34;&gt;路线 B：升级 24GB 显存显卡（如 RTX 3090 / 4090）
+&lt;/h3&gt;&lt;p&gt;&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; 的 &lt;strong&gt;&lt;code&gt;Balanced&lt;/code&gt;&lt;/strong&gt;（&lt;code&gt;21.08 GiB&lt;/code&gt;）本来就是 Strata 专门为 &lt;strong&gt;24GB 显存显卡&lt;/strong&gt; 设计的黄金档。一旦显存够把主力专家几乎全装进去，瓶颈立刻从 PCIe 3.0（12 GB/s）和 DDR4 切换到 24GB 显卡自己的显存带宽（RTX 3090 为 &lt;code&gt;936 GB/s&lt;/code&gt;，RTX 4090 为 &lt;code&gt;1008 GB/s&lt;/code&gt;）。&lt;/p&gt;
+&lt;p&gt;结合 Strata 本地 &lt;code&gt;qwen4_fit.py&lt;/code&gt; 的实测基线与带宽比例推算：&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;模型预设&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;24GB 显存驻留情况&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;内存与 SSD 状态&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;RTX 3090 (24GB) Decode&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;RTX 4090 (24GB) Decode&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;100% 全量常驻&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;锁 PLE &lt;code&gt;10.7 GiB&lt;/code&gt;；0 读盘&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 100 ~ 130 tok/s&lt;/strong&gt;（官方 128K 基线 &lt;code&gt;104 tok/s&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 140 ~ 180+ tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt; &lt;em&gt;(24G 黄金档)&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;近 100% 常驻&lt;/strong&gt;（建议保持 &lt;code&gt;vision: cpu&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;锁 PLE &lt;code&gt;10.7 GiB&lt;/code&gt; + 少量缓冲；0 读盘&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 75 ~ 105 tok/s&lt;/strong&gt;（比 3060 快 3 倍以上）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 100 ~ 140 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;~90% ~ 95%+ 进显存&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;需 64GB 内存容纳 27.92 GiB 专家 Arena&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 55 ~ 85 tok/s&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 80 ~ 115 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Ultra 128K&lt;/code&gt;&lt;/strong&gt; &lt;em&gt;(最高精度 &lt;code&gt;26.15 GiB&lt;/code&gt;)&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;~80%+ 常驻显存&lt;/strong&gt;，约 5~6 GiB 溢出到内存&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;需 64GB 内存承载溢出专家 + PLE；0 读盘&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;约 55 ~ 85 tok/s&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;官方实测 95 ~ 131 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3 id=&#34;升级优先级与老平台注意点&#34;&gt;升级优先级与老平台注意点
+&lt;/h3&gt;&lt;p&gt;对比完两条路线，钱该往哪花非常清楚：&lt;strong&gt;预算优先投给 24GB 显存显卡，收益远高于先升 64GB 内存。&lt;/strong&gt; 换上 24GB 卡后，跑 &lt;code&gt;Balanced 128K&lt;/code&gt; 几乎全在显存里，系统内存只需要锁住 &lt;code&gt;10.7 GiB&lt;/code&gt; PLE 和少量缓冲（合计约 &lt;code&gt;12 ~ 14 GiB&lt;/code&gt;），&lt;strong&gt;现有的 40GB 内存直接就能零读盘&lt;/strong&gt;，生成速度还能从 ~25 tok/s 拉到 80 ~ 130 tok/s。只有当你明确要零读盘跑 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;、&lt;code&gt;Ultra 128K&lt;/code&gt;，或者一边跑模型一边开满 IDE、Docker 和浏览器时，64GB 内存才是刚需。&lt;/p&gt;
+&lt;aside class=&#34;rich-callout rich-callout--warning&#34;&gt;
+    &lt;strong&gt;i7-10700K &amp;#43; Z490 老平台换 24GB 显卡的三点注意&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;PCIe 3.0 x16 不会成为主要瓶颈&lt;/strong&gt;：在 &lt;code&gt;Compact&lt;/code&gt; / &lt;code&gt;Balanced&lt;/code&gt; 全显存驻留时，PCIe 3.0 只影响模型启动加载那几秒和 &lt;code&gt;Ultra&lt;/code&gt; 极少量冷专家回源。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;留意 Vision 识图显存开关&lt;/strong&gt;：Strata 默认在 &lt;code&gt;&amp;gt;= 24 GB&lt;/code&gt; 显卡上会把约 &lt;code&gt;1.2 ~ 1.4 GiB&lt;/code&gt; 识图编码器也塞进显存。纯文本对话和写代码为主时，跑 &lt;code&gt;Balanced 128K&lt;/code&gt; 或 &lt;code&gt;Ultra&lt;/code&gt; 建议保持 &lt;code&gt;vision: cpu&lt;/code&gt;，把显存尽量让给专家槽位。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;核对电源与机箱限长&lt;/strong&gt;：RTX 3090 功耗约 350W、RTX 4090 约 450W，升级前需确认电源额定功率（建议足额 850W 及以上）和老机箱显卡限长。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;h2 id=&#34;小结&#34;&gt;小结
+&lt;/h2&gt;&lt;p&gt;这趟排障最大的收获其实就两条：第一，在 Strata 里跑大模型，启动后&lt;strong&gt;一定要看一眼日志里的 &lt;code&gt;drive reads of experts&lt;/code&gt; 和 &lt;code&gt;PLE table&lt;/code&gt; 状态&lt;/strong&gt;，少一个预设文件就可能悄悄把 SSD 当内存狂刷；第二，在 12GB 显存 + 40GB 内存这种常见消费级机器上，别硬扛 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;，老老实实切回 &lt;code&gt;Compact 128K&lt;/code&gt; 就能零读盘跑出 99%+ 显存命中率，真想往上跨一档画质和速度，把预算留给 24GB 显存比先堆内存划算得多。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;写作附记&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;g:\stratat\Strata-配置优化与硬件分析.md 这里是新的内容，你看怎么处理合适，单独写个文章，关联昨天的，还是昨天的文章追加章节&lt;/p&gt;
+&lt;p&gt;好的，你可以写篇新的文章&lt;/p&gt;
+&lt;/blockquote&gt;
+
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        <item>
+        <title>为什么 Strata 不能直接拖个 HF 模型就跑</title>
+        <link>https://ttf248.life/p/why-strata-requires-adapted-models/</link>
+        <pubDate>Fri, 11 Dec 2026 02:10:00 +0800</pubDate>
+        
+        <guid>https://ttf248.life/p/why-strata-requires-adapted-models/</guid>
+        <description>&lt;p&gt;最近本地大模型圈子里，&lt;a class=&#34;link&#34; href=&#34;https://github.com/Niko1221/Strata&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;&lt;strong&gt;Strata&lt;/strong&gt;&lt;/a&gt;（&lt;code&gt;Niko1221/Strata&lt;/code&gt;）的热度窜得很快。很多习惯了 Ollama 和 LM Studio 的人上手第一反应都很懵：我想跑的模型明明在 Hugging Face 上躺着，有 &lt;code&gt;safetensors&lt;/code&gt; 也有社区转好的 GGUF，怎么在 Strata 里不能直接拉下来就跑？是不是它能用的每个模型都得单独适配？&lt;/p&gt;
+&lt;p&gt;先说结论：&lt;strong&gt;从模型架构的角度看，是的，必须引擎单独适配；从权重文件的角度看，模型确实还是托管在 Hugging Face 上，但你不能随便拖一个通用 GGUF 或裸权重进去直接启动。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;这不是 Strata 没做好兼容性，而是它为了在消费级电脑上跑动百亿、千亿级稀疏 MoE（Mixture-of-Experts，混合专家）模型，主动放弃了“万能加载器”这条路。&lt;/p&gt;
+&lt;h2 id=&#34;一模型适配为什么不能直接用-hugging-face-裸模型&#34;&gt;一、模型适配：为什么不能直接用 Hugging Face 裸模型？
+&lt;/h2&gt;&lt;p&gt;在 &lt;code&gt;llama.cpp&lt;/code&gt; 的生态里，大家养成了一个直觉：只要一个模型转成了 &lt;code&gt;.gguf&lt;/code&gt;，丢给 LM Studio 或 Ollama 基本就能跑。但 Strata 的仓库讨论里有一句很直白的话：&lt;strong&gt;GGUF 只是容器格式，不是万能架构适配器。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;把 Strata 的限制拆成两层来看，就很容易理解它为什么“挑食”：&lt;/p&gt;
+&lt;h3 id=&#34;1-架构层按特定模型硬写的执行路径&#34;&gt;1. 架构层：按特定模型硬写的执行路径
+&lt;/h3&gt;&lt;p&gt;Ollama 和 LM Studio 底层主要依赖 &lt;code&gt;llama.cpp&lt;/code&gt;（或苹果平台的 MLX），走的是“通用推理底座”路线——尽可能把各种 Transformer 变体抽象到一套通用图计算里，所以新模型发布没几天就能兼容。&lt;/p&gt;
+&lt;p&gt;Strata 反其道而行之。它的 C++ 推理引擎把核心执行路径按特定 MoE 架构拆分并手写优化（比如代码里直接区分 &lt;code&gt;qwen35&lt;/code&gt;、Flash-Next 等原生路由），同时针对这些特定结构编写了高度融合的 GPU/CPU 算子（CUDA、HIP、Intel SYCL/Level Zero、Apple Metal）。&lt;/p&gt;
+&lt;p&gt;这意味着：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;没在引擎里实现对应执行路径的模型架构，哪怕文件后缀是 &lt;code&gt;.gguf&lt;/code&gt;，Strata 也跑不起来。&lt;/li&gt;
+&lt;li&gt;它最早几乎是专门为 125B 参数的 &lt;code&gt;Qwen3.8-Flash-Next&lt;/code&gt; 打造的，后来才逐步扩展出支持列表（如 &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;、&lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt;、&lt;code&gt;DeepSeek-V4-Flash&lt;/code&gt;、&lt;code&gt;Tencent Hy4-Flash&lt;/code&gt;、&lt;code&gt;Inkling 2 Mini&lt;/code&gt; 等，具体以仓库的 &lt;code&gt;docs/MODELS.md&lt;/code&gt; 为准）。&lt;/li&gt;
+&lt;li&gt;只有和已支持模型共享&lt;strong&gt;完全相同架构、Tokenizer 和 MTP（多 Token 预测）层&lt;/strong&gt;的衍生微调模型（例如 &lt;code&gt;Ornith-1.5-35B-A3B&lt;/code&gt; 复用 &lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt; 的路径），才能直接沿用现成适配。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;2-文件与打包层依赖特定的量化家族和辅助资产&#34;&gt;2. 文件与打包层：依赖特定的量化家族和辅助资产
+&lt;/h3&gt;&lt;p&gt;就算你选的模型架构在支持列表里，直接从 Hugging Face 下载一份普通的开源 &lt;code&gt;safetensors&lt;/code&gt; 或路边常见 K-quant GGUF，大概率还是跑不顺甚至直接报错。&lt;/p&gt;
+&lt;p&gt;因为 Strata 运行时要跨显存、内存和硬盘调度专家权重，它对张量排布、量化格式和配套文件有明确要求。目前它支持的模型通常按“量化家族（&lt;code&gt;--family&lt;/code&gt;）”组织，托管在 Hugging Face 的 &lt;code&gt;strata-engine&lt;/code&gt;、&lt;code&gt;unsloth&lt;/code&gt; 等专门打包好的仓库里：&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;GSQ-RCO / Native&lt;/strong&gt;
+    &lt;p&gt;针对超大 MoE 压缩的极低比特包（如 &lt;code&gt;IQ2_XS&lt;/code&gt;、&lt;code&gt;IQ3_XXS&lt;/code&gt;、&lt;code&gt;IQ3_S&lt;/code&gt;），主打在消费级内存里塞下百亿级专家库。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;unsloth&lt;/strong&gt;
+    &lt;p&gt;保持更高精度的 4-bit 到 8-bit 量化包（如 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;、&lt;code&gt;UD-Q5_K_XL&lt;/code&gt;、&lt;code&gt;UD-Q6_K_XL&lt;/code&gt;），输出质量更好，但更吃系统内存。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;gyro&lt;/strong&gt;
+    &lt;p&gt;采用旋转基网格编码并搭配 SSD 上的 n-gram 查找表（&lt;code&gt;Gyro-S&lt;/code&gt;、&lt;code&gt;Gyro-M&lt;/code&gt;），专门用来压低内存门槛。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;nvfp4&lt;/strong&gt;
+    &lt;p&gt;面向支持硬件 4-bit 加速的 NVIDIA 显卡，直接保持 NVFP4 格式运行。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;此外，部分模型配置还会通过 JSON 把主干 GGUF、路由/辅助文件（如 &lt;code&gt;--ple-gguf&lt;/code&gt;）或推测解码表绑定在一起，而不是单靠一个模型文件打天下。好在如果你只是想叠加自己的微调行为，Strata 也在推进加载时挂载标准 &lt;code&gt;llama.cpp&lt;/code&gt; GGUF LoRA 适配器（&lt;code&gt;adapter.type = lora&lt;/code&gt;）的支持，不需要为每个微调版本重做引擎适配。&lt;/p&gt;
+&lt;h2 id=&#34;二牺牲通用性换来了什么strata-的核心特性&#34;&gt;二、牺牲通用性换来了什么？Strata 的核心特性
+&lt;/h2&gt;&lt;p&gt;既然这么挑模型，Strata 凭什么在开源社区火起来？因为它解决了一个 Ollama 和 LM Studio 一直很头疼的场景：&lt;strong&gt;怎么在只有一张 12GB～16GB 显存显卡的普通台式机或笔记本上，以可用的速度跑 100B+ 级别的稀疏 MoE 大模型。&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;1-不按层卸载而是按专家做三级存储分层&#34;&gt;1. 不按“层”卸载，而是按“专家”做三级存储分层
+&lt;/h3&gt;&lt;p&gt;传统本地推理框架遇到显存装不下时，做法是把模型按层（Layer）切开，一部分放 GPU，剩下的放内存（RAM）。这套做法对稠密模型还行，但遇到超大 MoE 就非常吃亏——每个 token 推理都要穿过所有层，只要有大量层落在内存里，PCIe 带宽和内存带宽就会立刻把生成速度拖垮。&lt;/p&gt;
+&lt;p&gt;MoE 模型的特点是“总参数极大，但生成单个 token 时只激活极小一部分专家”（例如 125B 总参数里，单步活跃参数只有约 6B）。Strata 围绕这个特性重写了内存层级：&lt;/p&gt;
+&lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;flowchart LR
+  accTitle: 传统按层卸载与 Strata 专家三级分层对比
+  accDescr: 对比传统按层卸载在显存与内存间搬运的瓶颈，以及 Strata 将热点专家、完整专家库与查找表分别置于显存、内存与 SSD 的三级分层架构。
+
+  subgraph S1[&amp;#34;传统按层卸载（Ollama / LM Studio 常见路径）&amp;#34;]
+    direction TB
+    A1[&amp;#34;GPU 显存：前 N 层完整权重&amp;#34;] --&amp;gt; A2[&amp;#34;系统内存：剩余层完整权重&amp;#34;]
+    A2 --&amp;gt; A3[&amp;#34;每步推理跨总线搬运，带宽容易成为瓶颈&amp;#34;]:::note
+  end
+
+  subgraph S2[&amp;#34;Strata 专家三级分层&amp;#34;]
+    direction TB
+    B1[&amp;#34;GPU 显存（12GB+）：注意力层 + 路由器 + 共享专家 + KV Cache + 热点专家动态缓存&amp;#34;]
+    B2[&amp;#34;系统内存（32GB–64GB+）：完整稀疏专家权重库，未命中时 CPU 并行计算&amp;#34;]
+    B3[&amp;#34;NVMe SSD（约 80GB）：模型权重与推测解码 / n-gram 查找表&amp;#34;]
+    B1 &amp;lt;--&amp;gt; B2
+    B2 &amp;lt;--&amp;gt; B3
+  end
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;简单说，GPU 显存不再傻傻地存几层死权重，而是把每步必用的注意力层、路由器、共享专家、KV Cache 留住，剩下的显存做成&lt;strong&gt;自适应热点专家缓存&lt;/strong&gt;——谁被路由得勤，谁就留在显存里；冷门专家常驻系统内存，偶尔点到就让 CPU 并行算；SSD 则负责存放权重和快速查找表。&lt;/p&gt;
+&lt;h3 id=&#34;2-自研融合算子--推测解码加速&#34;&gt;2. 自研融合算子 + 推测解码加速
+&lt;/h3&gt;&lt;p&gt;Strata 早期也借用过 &lt;code&gt;llama.cpp&lt;/code&gt; / GGML 的部分解析和 Prompt 处理能力，但为了把特定 MoE 的吞吐压榨到极限，它逐步把核心计算（包括 Prompt 处理）迁移到了自研的融合 GPU kernel 上，覆盖 NVIDIA CUDA、AMD HIP、Intel Arc（SYCL/Level Zero）和 Apple Metal。&lt;/p&gt;
+&lt;p&gt;在此基础上，它把**推测解码（Speculative Decoding）**做进了默认链路——利用模型自带的 MTP（Multi-Token Prediction）草稿层或 SSD 上的 n-gram 查找表“先猜几个 token，再让主模型一次验证”，把消费级硬件上原本卡顿的超大 MoE 推到了能日常对话和写代码的速度。&lt;/p&gt;
+&lt;h3 id=&#34;3-原生面向本地-coding-agent-的接口设计&#34;&gt;3. 原生面向本地 Coding Agent 的接口设计
+&lt;/h3&gt;&lt;p&gt;Strata 启动后不只是给你一个网页聊天框，它会直接在本地（默认 &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;）同时暴露两套接口：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;OpenAI 兼容接口&lt;/strong&gt;（&lt;code&gt;/v1/chat/completions&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Anthropic 兼容接口&lt;/strong&gt;（&lt;code&gt;/v1/messages&lt;/code&gt;）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;同时还内置了硬件负载监控面板（实时看 VRAM、RAM、CPU 占用）和 MCP（Model Context Protocol）支持。对于日常使用 Claude Code、Codex CLI、OpenCode 或 Cursor 的开发者来说，不需要再套一层协议转换代理，直接把本地端口填进去就能把大模型接进终端工作流。&lt;/p&gt;
+&lt;h2 id=&#34;三对比-ollamalm-studio三者怎么选&#34;&gt;三、对比 Ollama、LM Studio：三者怎么选？
+&lt;/h2&gt;&lt;p&gt;把这三个工具放在一起看，其实它们不是谁替代谁的关系，而是&lt;strong&gt;通用工作台&lt;/strong&gt;和&lt;strong&gt;特种引擎&lt;/strong&gt;的分工。&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;维度&lt;/th&gt;
+					&lt;th&gt;Ollama&lt;/th&gt;
+					&lt;th&gt;LM Studio&lt;/th&gt;
+					&lt;th&gt;Strata&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;核心定位&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;轻量级本地模型服务与 CLI 守护进程&lt;/td&gt;
+					&lt;td&gt;桌面端通用模型工作台与可视化管理&lt;/td&gt;
+					&lt;td&gt;消费级硬件运行超大稀疏 MoE 的专精引擎&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;底层路线&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;以 &lt;code&gt;llama.cpp&lt;/code&gt; 为主，兼顾通用生态&lt;/td&gt;
+					&lt;td&gt;以 &lt;code&gt;llama.cpp&lt;/code&gt; / MLX 为主，通用兼容性强&lt;/td&gt;
+					&lt;td&gt;自研 C++ 引擎与融合算子，按架构特化&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Hugging Face 通用模型&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;支持拉取通用 GGUF 与标准模型库&lt;/td&gt;
+					&lt;td&gt;极佳，内置搜索，拖入绝大多数 GGUF 即可跑&lt;/td&gt;
+					&lt;td&gt;不支持任意裸模型，需匹配已适配架构与打包家族&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;超大 MoE（如 100B+）表现&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;消费级单卡易 OOM 或因按层卸载严重掉速&lt;/td&gt;
+					&lt;td&gt;同上，受限于通用卸载策略&lt;/td&gt;
+					&lt;td&gt;核心主场，靠专家热缓存 + 内存/SSD 分层跑出可用速度&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;本地 API 兼容&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;OpenAI 兼容 + 自有 REST API&lt;/td&gt;
+					&lt;td&gt;OpenAI 兼容 API&lt;/td&gt;
+					&lt;td&gt;OpenAI + Anthropic 双兼容 API，带 MCP 支持&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;上手门槛&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;很低，一条命令跑起来&lt;/td&gt;
+					&lt;td&gt;最低，纯图形界面点选&lt;/td&gt;
+					&lt;td&gt;中等偏低，提供一键脚本与引导式 TUI，但对硬件配置更敏感&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;aside class=&#34;rich-callout rich-callout--tip&#34;&gt;
+    &lt;strong&gt;三者怎么选&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;日常跑 7B～32B 稠密模型、追求省心和脚本集成&lt;/strong&gt;：继续用 &lt;strong&gt;Ollama&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;喜欢逛 Hugging Face 尝鲜各种社区 GGUF、需要直观调参界面&lt;/strong&gt;：&lt;strong&gt;LM Studio&lt;/strong&gt; 依然最顺手。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;手里有 12GB+ 显存和 64GB 内存（或大统一内存 Mac），想在本地死磕百亿级 MoE 大模型来接编程 Agent&lt;/strong&gt;：&lt;strong&gt;Strata&lt;/strong&gt; 才值得专门装一套。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;h2 id=&#34;四本地怎么部署简明步骤&#34;&gt;四、本地怎么部署？简明步骤
+&lt;/h2&gt;&lt;p&gt;Strata 的部署比想象中简单，作者把环境检测和权重拉取都包进了 &lt;code&gt;strata launch&lt;/code&gt; 引导工具里。不过动手前，先对照一下硬件门槛，避免下完几十 GB 发现内存爆掉。&lt;/p&gt;
+&lt;h3 id=&#34;1-先看硬件底线&#34;&gt;1. 先看硬件底线
+&lt;/h3&gt;&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;推荐显卡显存&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;12&amp;#43;&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVIDIA / AMD / Intel Arc 或统一内存&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;主力系统内存&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;64&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;32GB 为勉强起步，125B 主力包建议 64GB&amp;#43;&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;预留硬盘空间&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;~80&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVMe SSD，存放权重与查找表&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;不同量化档位对“内存 + 显存”的合计占用跨度很大。以官方给出的 125B 主力模型参考值为例，&lt;code&gt;Q2_0&lt;/code&gt; 约需 37.6 GB，而接近全匹配质量的 &lt;code&gt;IQ3_S&lt;/code&gt; 需要约 54.8 GB（基本要求干净的 64GB 内存环境）：&lt;/p&gt;
+&lt;figure class=&#34;rich-chart&#34;&gt;
+    &lt;figcaption id=&#34;chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-caption&#34;&gt;&lt;strong&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考&lt;/strong&gt; &lt;span&gt;（GB）&lt;/span&gt;&lt;/figcaption&gt;
+    &lt;div class=&#34;rich-chart__scroll&#34; tabindex=&#34;0&#34; role=&#34;region&#34; aria-label=&#34;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考，可横向滚动&#34;&gt;
+    &lt;svg viewBox=&#34;0 0 640 209&#34; role=&#34;img&#34; aria-labelledby=&#34;chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-title chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-desc&#34;&gt;
+        &lt;title id=&#34;chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-title&#34;&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考&lt;/title&gt;
+        &lt;desc id=&#34;chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-desc&#34;&gt;单位：GB。Q2_0（最轻）：37.6；IQ2_XS：39.2；IQ3_XXS：47；IQ3_S（接近全匹配质量）：54.8；完整数据见下表。&lt;/desc&gt;&lt;line x1=&#34;150&#34; x2=&#34;150&#34; y1=&#34;20&#34; y2=&#34;179&#34; class=&#34;rich-chart__axis&#34;/&gt;&lt;text x=&#34;140&#34; y=&#34;38&#34; text-anchor=&#34;end&#34;&gt;Q2_0（最轻）&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;20&#34; width=&#34;288.17518248175185&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;Q2_0（最轻）：37.6 GB&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;38&#34;&gt;37.6&lt;/text&gt;&lt;text x=&#34;140&#34; y=&#34;74&#34; text-anchor=&#34;end&#34;&gt;IQ2_XS&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;56&#34; width=&#34;300.4379562043796&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;IQ2_XS：39.2 GB&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;74&#34;&gt;39.2&lt;/text&gt;&lt;text x=&#34;140&#34; y=&#34;110&#34; text-anchor=&#34;end&#34;&gt;IQ3_XXS&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;92&#34; width=&#34;360.2189781021898&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;IQ3_XXS：47 GB&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;110&#34;&gt;47&lt;/text&gt;&lt;text x=&#34;140&#34; y=&#34;146&#34; text-anchor=&#34;end&#34;&gt;IQ3_S（接近全匹配质量）&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;128&#34; width=&#34;420&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;IQ3_S（接近全匹配质量）：54.8 GB&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;146&#34;&gt;54.8&lt;/text&gt;&lt;text x=&#34;150&#34; y=&#34;201&#34; text-anchor=&#34;middle&#34;&gt;0&lt;/text&gt;&lt;/svg&gt;
+    &lt;/div&gt;
+    &lt;p class=&#34;rich-caption&#34;&gt;来源与口径：Niko1221/Strata 官方文档参考值（RAM &amp;#43; VRAM 合计占用，不含操作系统与其他常驻进程开销）&lt;/p&gt;
+    &lt;details class=&#34;rich-details rich-chart__data&#34;&gt;&lt;summary&gt;查看完整数据&lt;/summary&gt;
+        &lt;table&gt;&lt;caption&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考（GB）&lt;/caption&gt;&lt;thead&gt;&lt;tr&gt;&lt;th scope=&#34;col&#34;&gt;项目&lt;/th&gt;&lt;th scope=&#34;col&#34;&gt;数值&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+        &lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Q2_0（最轻）&lt;/th&gt;&lt;td&gt;37.6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ2_XS&lt;/th&gt;&lt;td&gt;39.2&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_XXS&lt;/th&gt;&lt;td&gt;47&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_S（接近全匹配质量）&lt;/th&gt;&lt;td&gt;54.8&lt;/td&gt;&lt;/tr&gt;
+        &lt;/tbody&gt;&lt;/table&gt;
+    &lt;/details&gt;
+&lt;/figure&gt;
+&lt;h3 id=&#34;2-一键安装-cli-与运行环境&#34;&gt;2. 一键安装 CLI 与运行环境
+&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;Windows（PowerShell）&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;irm &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-TimeoutSec&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;120&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;https&lt;/span&gt;&lt;span class=&#34;err&#34;&gt;:&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;//&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;github&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;com&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Niko1221&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;releases&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;latest&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;download&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;install&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;ps1&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;|&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;iex
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;执行完成后，&lt;strong&gt;务必新开一个终端窗口&lt;/strong&gt;，让环境变量生效。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Linux / macOS（Terminal）&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;curl -fsSL --connect-timeout &lt;span class=&#34;m&#34;&gt;15&lt;/span&gt; --max-time &lt;span class=&#34;m&#34;&gt;120&lt;/span&gt; https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; sh install.sh
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;3-先演练再下载dry-run&#34;&gt;3. 先演练再下载（Dry Run）
+&lt;/h3&gt;&lt;p&gt;因为超大 MoE 的权重动辄几十 GB，建议先用 &lt;code&gt;--plan&lt;/code&gt; 模式测算一下自己的显存和内存够不够装，这个命令不会下载模型文件：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --plan --family qwen --model iq2_xs
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;4-启动模型与本地服务&#34;&gt;4. 启动模型与本地服务
+&lt;/h3&gt;&lt;p&gt;确认配置没问题后，可以直接启动交互式引导界面，让它自动检测显卡和内存并推荐合适的量化包：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;如果你已经明确知道要拉哪个家族和量化版本，也可以直接指定参数，或者加上 &lt;code&gt;--yes --no-tui&lt;/code&gt; 做无头静默启动：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# 指定 unsloth 量化家族启动&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --family unsloth --model UD-Q5_K_XL
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# 配置固定后跳过交互界面直接启动&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --yes --no-tui
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;5-接入聊天界面或编程工具&#34;&gt;5. 接入聊天界面或编程工具
+&lt;/h3&gt;&lt;p&gt;服务跑起来后，默认会监听 &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;浏览器直接打开本地地址，就能用内置的网页聊天界面和实时硬件监控面板。&lt;/li&gt;
+&lt;li&gt;如果要接 Claude Code、OpenCode、Codex CLI 或其他客户端，直接把 Base URL 指向 &lt;code&gt;http://127.0.0.1:8080/v1&lt;/code&gt;（OpenAI 协议）或 &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;（Anthropic &lt;code&gt;/v1/messages&lt;/code&gt; 协议）即可。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;小结&#34;&gt;小结
+&lt;/h2&gt;&lt;p&gt;回到最初的问题：Strata 确实挑模型，它不是用来取代 Ollama 或 LM Studio 当“万能模型播放器”的。它的思路很工程化——既然消费级机器的显存和带宽就摆在那里，通用底座怎么调都很难把 100B+ MoE 跑顺，不如只挑少数最有价值的稀疏 MoE 架构，从存储分层到 GPU 算子彻底特化。&lt;/p&gt;
+&lt;p&gt;如果你平时就跑些 8B、14B、32B 的常用模型，完全没必要折腾它；但如果你想在自己的游戏主机或大内存 Mac 上，把百亿级 MoE 真正用进本地代码助手里，Strata 是目前思路最激进、也最值得试一试的新框架。&lt;/p&gt;
+&lt;p&gt;延伸阅读：在 RTX 3060 12GB + 40GB 混插内存上的真实排障、零读盘预设调优以及 64GB 内存与 24GB 显卡的升级测算，见后续实测记录 &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/&#34; &gt;跑一次 Strata 读了 3.35 TB 硬盘之后&lt;/a&gt;。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;写作附记&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;strata 能用的模型是不是都要单独适配，不能直接用 hg 直接下载的模型，对比 lmstudio、ollama，这个新框架的特性是什么，简单说下本地怎么部署的&lt;/p&gt;
+&lt;/blockquote&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        
+    </channel>
+</rss>

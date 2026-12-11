@@ -1,0 +1,243 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+    <channel>
+        <title>LM Studio on 向叔记事簿</title>
+        <link>https://ttf248.life/tags/lm-studio/</link>
+        <description>Recent content in LM Studio on 向叔记事簿</description>
+        <generator>Hugo -- gohugo.io</generator>
+        <language>zh-cn</language>
+        <lastBuildDate>Fri, 11 Dec 2026 18:14:38 +0800</lastBuildDate><atom:link href="https://ttf248.life/tags/lm-studio/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>为什么 Strata 不能直接拖个 HF 模型就跑</title>
+        <link>https://ttf248.life/p/why-strata-requires-adapted-models/</link>
+        <pubDate>Fri, 11 Dec 2026 02:10:00 +0800</pubDate>
+        
+        <guid>https://ttf248.life/p/why-strata-requires-adapted-models/</guid>
+        <description>&lt;p&gt;最近本地大模型圈子里，&lt;a class=&#34;link&#34; href=&#34;https://github.com/Niko1221/Strata&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;&lt;strong&gt;Strata&lt;/strong&gt;&lt;/a&gt;（&lt;code&gt;Niko1221/Strata&lt;/code&gt;）的热度窜得很快。很多习惯了 Ollama 和 LM Studio 的人上手第一反应都很懵：我想跑的模型明明在 Hugging Face 上躺着，有 &lt;code&gt;safetensors&lt;/code&gt; 也有社区转好的 GGUF，怎么在 Strata 里不能直接拉下来就跑？是不是它能用的每个模型都得单独适配？&lt;/p&gt;
+&lt;p&gt;先说结论：&lt;strong&gt;从模型架构的角度看，是的，必须引擎单独适配；从权重文件的角度看，模型确实还是托管在 Hugging Face 上，但你不能随便拖一个通用 GGUF 或裸权重进去直接启动。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;这不是 Strata 没做好兼容性，而是它为了在消费级电脑上跑动百亿、千亿级稀疏 MoE（Mixture-of-Experts，混合专家）模型，主动放弃了“万能加载器”这条路。&lt;/p&gt;
+&lt;h2 id=&#34;一模型适配为什么不能直接用-hugging-face-裸模型&#34;&gt;一、模型适配：为什么不能直接用 Hugging Face 裸模型？
+&lt;/h2&gt;&lt;p&gt;在 &lt;code&gt;llama.cpp&lt;/code&gt; 的生态里，大家养成了一个直觉：只要一个模型转成了 &lt;code&gt;.gguf&lt;/code&gt;，丢给 LM Studio 或 Ollama 基本就能跑。但 Strata 的仓库讨论里有一句很直白的话：&lt;strong&gt;GGUF 只是容器格式，不是万能架构适配器。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;把 Strata 的限制拆成两层来看，就很容易理解它为什么“挑食”：&lt;/p&gt;
+&lt;h3 id=&#34;1-架构层按特定模型硬写的执行路径&#34;&gt;1. 架构层：按特定模型硬写的执行路径
+&lt;/h3&gt;&lt;p&gt;Ollama 和 LM Studio 底层主要依赖 &lt;code&gt;llama.cpp&lt;/code&gt;（或苹果平台的 MLX），走的是“通用推理底座”路线——尽可能把各种 Transformer 变体抽象到一套通用图计算里，所以新模型发布没几天就能兼容。&lt;/p&gt;
+&lt;p&gt;Strata 反其道而行之。它的 C++ 推理引擎把核心执行路径按特定 MoE 架构拆分并手写优化（比如代码里直接区分 &lt;code&gt;qwen35&lt;/code&gt;、Flash-Next 等原生路由），同时针对这些特定结构编写了高度融合的 GPU/CPU 算子（CUDA、HIP、Intel SYCL/Level Zero、Apple Metal）。&lt;/p&gt;
+&lt;p&gt;这意味着：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;没在引擎里实现对应执行路径的模型架构，哪怕文件后缀是 &lt;code&gt;.gguf&lt;/code&gt;，Strata 也跑不起来。&lt;/li&gt;
+&lt;li&gt;它最早几乎是专门为 125B 参数的 &lt;code&gt;Qwen3.8-Flash-Next&lt;/code&gt; 打造的，后来才逐步扩展出支持列表（如 &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;、&lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt;、&lt;code&gt;DeepSeek-V4-Flash&lt;/code&gt;、&lt;code&gt;Tencent Hy4-Flash&lt;/code&gt;、&lt;code&gt;Inkling 2 Mini&lt;/code&gt; 等，具体以仓库的 &lt;code&gt;docs/MODELS.md&lt;/code&gt; 为准）。&lt;/li&gt;
+&lt;li&gt;只有和已支持模型共享&lt;strong&gt;完全相同架构、Tokenizer 和 MTP（多 Token 预测）层&lt;/strong&gt;的衍生微调模型（例如 &lt;code&gt;Ornith-1.5-35B-A3B&lt;/code&gt; 复用 &lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt; 的路径），才能直接沿用现成适配。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;2-文件与打包层依赖特定的量化家族和辅助资产&#34;&gt;2. 文件与打包层：依赖特定的量化家族和辅助资产
+&lt;/h3&gt;&lt;p&gt;就算你选的模型架构在支持列表里，直接从 Hugging Face 下载一份普通的开源 &lt;code&gt;safetensors&lt;/code&gt; 或路边常见 K-quant GGUF，大概率还是跑不顺甚至直接报错。&lt;/p&gt;
+&lt;p&gt;因为 Strata 运行时要跨显存、内存和硬盘调度专家权重，它对张量排布、量化格式和配套文件有明确要求。目前它支持的模型通常按“量化家族（&lt;code&gt;--family&lt;/code&gt;）”组织，托管在 Hugging Face 的 &lt;code&gt;strata-engine&lt;/code&gt;、&lt;code&gt;unsloth&lt;/code&gt; 等专门打包好的仓库里：&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;GSQ-RCO / Native&lt;/strong&gt;
+    &lt;p&gt;针对超大 MoE 压缩的极低比特包（如 &lt;code&gt;IQ2_XS&lt;/code&gt;、&lt;code&gt;IQ3_XXS&lt;/code&gt;、&lt;code&gt;IQ3_S&lt;/code&gt;），主打在消费级内存里塞下百亿级专家库。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;unsloth&lt;/strong&gt;
+    &lt;p&gt;保持更高精度的 4-bit 到 8-bit 量化包（如 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;、&lt;code&gt;UD-Q5_K_XL&lt;/code&gt;、&lt;code&gt;UD-Q6_K_XL&lt;/code&gt;），输出质量更好，但更吃系统内存。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;gyro&lt;/strong&gt;
+    &lt;p&gt;采用旋转基网格编码并搭配 SSD 上的 n-gram 查找表（&lt;code&gt;Gyro-S&lt;/code&gt;、&lt;code&gt;Gyro-M&lt;/code&gt;），专门用来压低内存门槛。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;nvfp4&lt;/strong&gt;
+    &lt;p&gt;面向支持硬件 4-bit 加速的 NVIDIA 显卡，直接保持 NVFP4 格式运行。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;此外，部分模型配置还会通过 JSON 把主干 GGUF、路由/辅助文件（如 &lt;code&gt;--ple-gguf&lt;/code&gt;）或推测解码表绑定在一起，而不是单靠一个模型文件打天下。好在如果你只是想叠加自己的微调行为，Strata 也在推进加载时挂载标准 &lt;code&gt;llama.cpp&lt;/code&gt; GGUF LoRA 适配器（&lt;code&gt;adapter.type = lora&lt;/code&gt;）的支持，不需要为每个微调版本重做引擎适配。&lt;/p&gt;
+&lt;h2 id=&#34;二牺牲通用性换来了什么strata-的核心特性&#34;&gt;二、牺牲通用性换来了什么？Strata 的核心特性
+&lt;/h2&gt;&lt;p&gt;既然这么挑模型，Strata 凭什么在开源社区火起来？因为它解决了一个 Ollama 和 LM Studio 一直很头疼的场景：&lt;strong&gt;怎么在只有一张 12GB～16GB 显存显卡的普通台式机或笔记本上，以可用的速度跑 100B+ 级别的稀疏 MoE 大模型。&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;1-不按层卸载而是按专家做三级存储分层&#34;&gt;1. 不按“层”卸载，而是按“专家”做三级存储分层
+&lt;/h3&gt;&lt;p&gt;传统本地推理框架遇到显存装不下时，做法是把模型按层（Layer）切开，一部分放 GPU，剩下的放内存（RAM）。这套做法对稠密模型还行，但遇到超大 MoE 就非常吃亏——每个 token 推理都要穿过所有层，只要有大量层落在内存里，PCIe 带宽和内存带宽就会立刻把生成速度拖垮。&lt;/p&gt;
+&lt;p&gt;MoE 模型的特点是“总参数极大，但生成单个 token 时只激活极小一部分专家”（例如 125B 总参数里，单步活跃参数只有约 6B）。Strata 围绕这个特性重写了内存层级：&lt;/p&gt;
+&lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;flowchart LR
+  accTitle: 传统按层卸载与 Strata 专家三级分层对比
+  accDescr: 对比传统按层卸载在显存与内存间搬运的瓶颈，以及 Strata 将热点专家、完整专家库与查找表分别置于显存、内存与 SSD 的三级分层架构。
+
+  subgraph S1[&amp;#34;传统按层卸载（Ollama / LM Studio 常见路径）&amp;#34;]
+    direction TB
+    A1[&amp;#34;GPU 显存：前 N 层完整权重&amp;#34;] --&amp;gt; A2[&amp;#34;系统内存：剩余层完整权重&amp;#34;]
+    A2 --&amp;gt; A3[&amp;#34;每步推理跨总线搬运，带宽容易成为瓶颈&amp;#34;]:::note
+  end
+
+  subgraph S2[&amp;#34;Strata 专家三级分层&amp;#34;]
+    direction TB
+    B1[&amp;#34;GPU 显存（12GB+）：注意力层 + 路由器 + 共享专家 + KV Cache + 热点专家动态缓存&amp;#34;]
+    B2[&amp;#34;系统内存（32GB–64GB+）：完整稀疏专家权重库，未命中时 CPU 并行计算&amp;#34;]
+    B3[&amp;#34;NVMe SSD（约 80GB）：模型权重与推测解码 / n-gram 查找表&amp;#34;]
+    B1 &amp;lt;--&amp;gt; B2
+    B2 &amp;lt;--&amp;gt; B3
+  end
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;简单说，GPU 显存不再傻傻地存几层死权重，而是把每步必用的注意力层、路由器、共享专家、KV Cache 留住，剩下的显存做成&lt;strong&gt;自适应热点专家缓存&lt;/strong&gt;——谁被路由得勤，谁就留在显存里；冷门专家常驻系统内存，偶尔点到就让 CPU 并行算；SSD 则负责存放权重和快速查找表。&lt;/p&gt;
+&lt;h3 id=&#34;2-自研融合算子--推测解码加速&#34;&gt;2. 自研融合算子 + 推测解码加速
+&lt;/h3&gt;&lt;p&gt;Strata 早期也借用过 &lt;code&gt;llama.cpp&lt;/code&gt; / GGML 的部分解析和 Prompt 处理能力，但为了把特定 MoE 的吞吐压榨到极限，它逐步把核心计算（包括 Prompt 处理）迁移到了自研的融合 GPU kernel 上，覆盖 NVIDIA CUDA、AMD HIP、Intel Arc（SYCL/Level Zero）和 Apple Metal。&lt;/p&gt;
+&lt;p&gt;在此基础上，它把**推测解码（Speculative Decoding）**做进了默认链路——利用模型自带的 MTP（Multi-Token Prediction）草稿层或 SSD 上的 n-gram 查找表“先猜几个 token，再让主模型一次验证”，把消费级硬件上原本卡顿的超大 MoE 推到了能日常对话和写代码的速度。&lt;/p&gt;
+&lt;h3 id=&#34;3-原生面向本地-coding-agent-的接口设计&#34;&gt;3. 原生面向本地 Coding Agent 的接口设计
+&lt;/h3&gt;&lt;p&gt;Strata 启动后不只是给你一个网页聊天框，它会直接在本地（默认 &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;）同时暴露两套接口：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;OpenAI 兼容接口&lt;/strong&gt;（&lt;code&gt;/v1/chat/completions&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Anthropic 兼容接口&lt;/strong&gt;（&lt;code&gt;/v1/messages&lt;/code&gt;）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;同时还内置了硬件负载监控面板（实时看 VRAM、RAM、CPU 占用）和 MCP（Model Context Protocol）支持。对于日常使用 Claude Code、Codex CLI、OpenCode 或 Cursor 的开发者来说，不需要再套一层协议转换代理，直接把本地端口填进去就能把大模型接进终端工作流。&lt;/p&gt;
+&lt;h2 id=&#34;三对比-ollamalm-studio三者怎么选&#34;&gt;三、对比 Ollama、LM Studio：三者怎么选？
+&lt;/h2&gt;&lt;p&gt;把这三个工具放在一起看，其实它们不是谁替代谁的关系，而是&lt;strong&gt;通用工作台&lt;/strong&gt;和&lt;strong&gt;特种引擎&lt;/strong&gt;的分工。&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;维度&lt;/th&gt;
+					&lt;th&gt;Ollama&lt;/th&gt;
+					&lt;th&gt;LM Studio&lt;/th&gt;
+					&lt;th&gt;Strata&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;核心定位&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;轻量级本地模型服务与 CLI 守护进程&lt;/td&gt;
+					&lt;td&gt;桌面端通用模型工作台与可视化管理&lt;/td&gt;
+					&lt;td&gt;消费级硬件运行超大稀疏 MoE 的专精引擎&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;底层路线&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;以 &lt;code&gt;llama.cpp&lt;/code&gt; 为主，兼顾通用生态&lt;/td&gt;
+					&lt;td&gt;以 &lt;code&gt;llama.cpp&lt;/code&gt; / MLX 为主，通用兼容性强&lt;/td&gt;
+					&lt;td&gt;自研 C++ 引擎与融合算子，按架构特化&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Hugging Face 通用模型&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;支持拉取通用 GGUF 与标准模型库&lt;/td&gt;
+					&lt;td&gt;极佳，内置搜索，拖入绝大多数 GGUF 即可跑&lt;/td&gt;
+					&lt;td&gt;不支持任意裸模型，需匹配已适配架构与打包家族&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;超大 MoE（如 100B+）表现&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;消费级单卡易 OOM 或因按层卸载严重掉速&lt;/td&gt;
+					&lt;td&gt;同上，受限于通用卸载策略&lt;/td&gt;
+					&lt;td&gt;核心主场，靠专家热缓存 + 内存/SSD 分层跑出可用速度&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;本地 API 兼容&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;OpenAI 兼容 + 自有 REST API&lt;/td&gt;
+					&lt;td&gt;OpenAI 兼容 API&lt;/td&gt;
+					&lt;td&gt;OpenAI + Anthropic 双兼容 API，带 MCP 支持&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;上手门槛&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;很低，一条命令跑起来&lt;/td&gt;
+					&lt;td&gt;最低，纯图形界面点选&lt;/td&gt;
+					&lt;td&gt;中等偏低，提供一键脚本与引导式 TUI，但对硬件配置更敏感&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;aside class=&#34;rich-callout rich-callout--tip&#34;&gt;
+    &lt;strong&gt;三者怎么选&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;日常跑 7B～32B 稠密模型、追求省心和脚本集成&lt;/strong&gt;：继续用 &lt;strong&gt;Ollama&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;喜欢逛 Hugging Face 尝鲜各种社区 GGUF、需要直观调参界面&lt;/strong&gt;：&lt;strong&gt;LM Studio&lt;/strong&gt; 依然最顺手。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;手里有 12GB+ 显存和 64GB 内存（或大统一内存 Mac），想在本地死磕百亿级 MoE 大模型来接编程 Agent&lt;/strong&gt;：&lt;strong&gt;Strata&lt;/strong&gt; 才值得专门装一套。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;h2 id=&#34;四本地怎么部署简明步骤&#34;&gt;四、本地怎么部署？简明步骤
+&lt;/h2&gt;&lt;p&gt;Strata 的部署比想象中简单，作者把环境检测和权重拉取都包进了 &lt;code&gt;strata launch&lt;/code&gt; 引导工具里。不过动手前，先对照一下硬件门槛，避免下完几十 GB 发现内存爆掉。&lt;/p&gt;
+&lt;h3 id=&#34;1-先看硬件底线&#34;&gt;1. 先看硬件底线
+&lt;/h3&gt;&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;推荐显卡显存&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;12&amp;#43;&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVIDIA / AMD / Intel Arc 或统一内存&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;主力系统内存&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;64&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;32GB 为勉强起步，125B 主力包建议 64GB&amp;#43;&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;预留硬盘空间&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;~80&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVMe SSD，存放权重与查找表&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;不同量化档位对“内存 + 显存”的合计占用跨度很大。以官方给出的 125B 主力模型参考值为例，&lt;code&gt;Q2_0&lt;/code&gt; 约需 37.6 GB，而接近全匹配质量的 &lt;code&gt;IQ3_S&lt;/code&gt; 需要约 54.8 GB（基本要求干净的 64GB 内存环境）：&lt;/p&gt;
+&lt;figure class=&#34;rich-chart&#34;&gt;
+    &lt;figcaption id=&#34;chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-caption&#34;&gt;&lt;strong&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考&lt;/strong&gt; &lt;span&gt;（GB）&lt;/span&gt;&lt;/figcaption&gt;
+    &lt;div class=&#34;rich-chart__scroll&#34; tabindex=&#34;0&#34; role=&#34;region&#34; aria-label=&#34;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考，可横向滚动&#34;&gt;
+    &lt;svg viewBox=&#34;0 0 640 209&#34; role=&#34;img&#34; aria-labelledby=&#34;chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-title chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-desc&#34;&gt;
+        &lt;title id=&#34;chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-title&#34;&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考&lt;/title&gt;
+        &lt;desc id=&#34;chart-c351f5d585a6bafb4aa0a2a301f2b9ee-3-desc&#34;&gt;单位：GB。Q2_0（最轻）：37.6；IQ2_XS：39.2；IQ3_XXS：47；IQ3_S（接近全匹配质量）：54.8；完整数据见下表。&lt;/desc&gt;&lt;line x1=&#34;150&#34; x2=&#34;150&#34; y1=&#34;20&#34; y2=&#34;179&#34; class=&#34;rich-chart__axis&#34;/&gt;&lt;text x=&#34;140&#34; y=&#34;38&#34; text-anchor=&#34;end&#34;&gt;Q2_0（最轻）&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;20&#34; width=&#34;288.17518248175185&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;Q2_0（最轻）：37.6 GB&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;38&#34;&gt;37.6&lt;/text&gt;&lt;text x=&#34;140&#34; y=&#34;74&#34; text-anchor=&#34;end&#34;&gt;IQ2_XS&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;56&#34; width=&#34;300.4379562043796&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;IQ2_XS：39.2 GB&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;74&#34;&gt;39.2&lt;/text&gt;&lt;text x=&#34;140&#34; y=&#34;110&#34; text-anchor=&#34;end&#34;&gt;IQ3_XXS&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;92&#34; width=&#34;360.2189781021898&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;IQ3_XXS：47 GB&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;110&#34;&gt;47&lt;/text&gt;&lt;text x=&#34;140&#34; y=&#34;146&#34; text-anchor=&#34;end&#34;&gt;IQ3_S（接近全匹配质量）&lt;/text&gt;
+                &lt;rect x=&#34;150&#34; y=&#34;128&#34; width=&#34;420&#34; height=&#34;25&#34; class=&#34;rich-chart__bar&#34;&gt;&lt;title&gt;IQ3_S（接近全匹配质量）：54.8 GB&lt;/title&gt;&lt;/rect&gt;
+                &lt;text x=&#34;580&#34; y=&#34;146&#34;&gt;54.8&lt;/text&gt;&lt;text x=&#34;150&#34; y=&#34;201&#34; text-anchor=&#34;middle&#34;&gt;0&lt;/text&gt;&lt;/svg&gt;
+    &lt;/div&gt;
+    &lt;p class=&#34;rich-caption&#34;&gt;来源与口径：Niko1221/Strata 官方文档参考值（RAM &amp;#43; VRAM 合计占用，不含操作系统与其他常驻进程开销）&lt;/p&gt;
+    &lt;details class=&#34;rich-details rich-chart__data&#34;&gt;&lt;summary&gt;查看完整数据&lt;/summary&gt;
+        &lt;table&gt;&lt;caption&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考（GB）&lt;/caption&gt;&lt;thead&gt;&lt;tr&gt;&lt;th scope=&#34;col&#34;&gt;项目&lt;/th&gt;&lt;th scope=&#34;col&#34;&gt;数值&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+        &lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Q2_0（最轻）&lt;/th&gt;&lt;td&gt;37.6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ2_XS&lt;/th&gt;&lt;td&gt;39.2&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_XXS&lt;/th&gt;&lt;td&gt;47&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_S（接近全匹配质量）&lt;/th&gt;&lt;td&gt;54.8&lt;/td&gt;&lt;/tr&gt;
+        &lt;/tbody&gt;&lt;/table&gt;
+    &lt;/details&gt;
+&lt;/figure&gt;
+&lt;h3 id=&#34;2-一键安装-cli-与运行环境&#34;&gt;2. 一键安装 CLI 与运行环境
+&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;Windows（PowerShell）&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;irm &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-TimeoutSec&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;120&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;https&lt;/span&gt;&lt;span class=&#34;err&#34;&gt;:&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;//&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;github&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;com&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Niko1221&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;releases&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;latest&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;download&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;install&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;ps1&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;|&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;iex
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;执行完成后，&lt;strong&gt;务必新开一个终端窗口&lt;/strong&gt;，让环境变量生效。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Linux / macOS（Terminal）&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;curl -fsSL --connect-timeout &lt;span class=&#34;m&#34;&gt;15&lt;/span&gt; --max-time &lt;span class=&#34;m&#34;&gt;120&lt;/span&gt; https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; sh install.sh
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;3-先演练再下载dry-run&#34;&gt;3. 先演练再下载（Dry Run）
+&lt;/h3&gt;&lt;p&gt;因为超大 MoE 的权重动辄几十 GB，建议先用 &lt;code&gt;--plan&lt;/code&gt; 模式测算一下自己的显存和内存够不够装，这个命令不会下载模型文件：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --plan --family qwen --model iq2_xs
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;4-启动模型与本地服务&#34;&gt;4. 启动模型与本地服务
+&lt;/h3&gt;&lt;p&gt;确认配置没问题后，可以直接启动交互式引导界面，让它自动检测显卡和内存并推荐合适的量化包：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;如果你已经明确知道要拉哪个家族和量化版本，也可以直接指定参数，或者加上 &lt;code&gt;--yes --no-tui&lt;/code&gt; 做无头静默启动：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# 指定 unsloth 量化家族启动&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --family unsloth --model UD-Q5_K_XL
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# 配置固定后跳过交互界面直接启动&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --yes --no-tui
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;5-接入聊天界面或编程工具&#34;&gt;5. 接入聊天界面或编程工具
+&lt;/h3&gt;&lt;p&gt;服务跑起来后，默认会监听 &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;浏览器直接打开本地地址，就能用内置的网页聊天界面和实时硬件监控面板。&lt;/li&gt;
+&lt;li&gt;如果要接 Claude Code、OpenCode、Codex CLI 或其他客户端，直接把 Base URL 指向 &lt;code&gt;http://127.0.0.1:8080/v1&lt;/code&gt;（OpenAI 协议）或 &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;（Anthropic &lt;code&gt;/v1/messages&lt;/code&gt; 协议）即可。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;小结&#34;&gt;小结
+&lt;/h2&gt;&lt;p&gt;回到最初的问题：Strata 确实挑模型，它不是用来取代 Ollama 或 LM Studio 当“万能模型播放器”的。它的思路很工程化——既然消费级机器的显存和带宽就摆在那里，通用底座怎么调都很难把 100B+ MoE 跑顺，不如只挑少数最有价值的稀疏 MoE 架构，从存储分层到 GPU 算子彻底特化。&lt;/p&gt;
+&lt;p&gt;如果你平时就跑些 8B、14B、32B 的常用模型，完全没必要折腾它；但如果你想在自己的游戏主机或大内存 Mac 上，把百亿级 MoE 真正用进本地代码助手里，Strata 是目前思路最激进、也最值得试一试的新框架。&lt;/p&gt;
+&lt;p&gt;延伸阅读：在 RTX 3060 12GB + 40GB 混插内存上的真实排障、零读盘预设调优以及 64GB 内存与 24GB 显卡的升级测算，见后续实测记录 &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/&#34; &gt;跑一次 Strata 读了 3.35 TB 硬盘之后&lt;/a&gt;。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;写作附记&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;strata 能用的模型是不是都要单独适配，不能直接用 hg 直接下载的模型，对比 lmstudio、ollama，这个新框架的特性是什么，简单说下本地怎么部署的&lt;/p&gt;
+&lt;/blockquote&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        
+    </channel>
+</rss>

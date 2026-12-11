@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="zh-cn" dir="ltr" data-theme="editorial" data-code-copy="复制代码" data-code-copied="已复制" data-code-expand="展开全部" data-code-collapse="折叠代码">
+<head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="上一篇聊完 为什么 Strata 不能直接拖个 HF 模型就跑，我把 Strata 真正在自己这台老台式机上跑了起来——配置很典型：Intel i7-10700K + Z490 主板 + RTX 3060 12GB + 40GB DDR4 内存，本地拉了 Qwen4-35B-A3B 的 Compact、Balanced、UD-Q4_K_XL 三个档位。\n本以为只要装上就能安心跑本地模型，结果翻了一眼引擎日志，人直接清醒了：其中一次会话，光读取专家权重块就从 SSD 狂读了 3,349,979.7 MB（约 3.35 TB）——而且这还没算上 PLE 词表的直读流量。另一次更夸张，刚处理完一条 23 token 的短请求，SSD 读盘量就已经飙到了 9.86 GB。\n">
+<title>跑一次 Strata 读了 3.35 TB 硬盘之后</title>
+
+<link rel='canonical' href='https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/'>
+
+<link rel="stylesheet" href="/scss/style.min.a910a99b122f614dba50f381dd2af35a703fcc897cd36dd8d4f38bb523902f8f.css"><meta property='og:title' content="跑一次 Strata 读了 3.35 TB 硬盘之后">
+<meta property='og:description' content="上一篇聊完 为什么 Strata 不能直接拖个 HF 模型就跑，我把 Strata 真正在自己这台老台式机上跑了起来——配置很典型：Intel i7-10700K + Z490 主板 + RTX 3060 12GB + 40GB DDR4 内存，本地拉了 Qwen4-35B-A3B 的 Compact、Balanced、UD-Q4_K_XL 三个档位。\n本以为只要装上就能安心跑本地模型，结果翻了一眼引擎日志，人直接清醒了：其中一次会话，光读取专家权重块就从 SSD 狂读了 3,349,979.7 MB（约 3.35 TB）——而且这还没算上 PLE 词表的直读流量。另一次更夸张，刚处理完一条 23 token 的短请求，SSD 读盘量就已经飙到了 9.86 GB。\n">
+<meta property='og:url' content='https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/'>
+<meta property='og:site_name' content='向叔记事簿'>
+<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='Strata' /><meta property='article:tag' content='本地大模型' /><meta property='article:tag' content='MoE' /><meta property='article:tag' content='硬件优化' /><meta property='article:tag' content='RTX 3060' /><meta property='article:tag' content='内存带宽' /><meta property='article:published_time' content='2026-12-11T18:10:00&#43;08:00'/><meta property='article:modified_time' content='2026-12-11T18:14:38&#43;08:00'/>
+<meta name="twitter:title" content="跑一次 Strata 读了 3.35 TB 硬盘之后">
+<meta name="twitter:description" content="上一篇聊完 为什么 Strata 不能直接拖个 HF 模型就跑，我把 Strata 真正在自己这台老台式机上跑了起来——配置很典型：Intel i7-10700K + Z490 主板 + RTX 3060 12GB + 40GB DDR4 内存，本地拉了 Qwen4-35B-A3B 的 Compact、Balanced、UD-Q4_K_XL 三个档位。\n本以为只要装上就能安心跑本地模型，结果翻了一眼引擎日志，人直接清醒了：其中一次会话，光读取专家权重块就从 SSD 狂读了 3,349,979.7 MB（约 3.35 TB）——而且这还没算上 PLE 词表的直读流量。另一次更夸张，刚处理完一条 23 token 的短请求，SSD 读盘量就已经飙到了 9.86 GB。\n">
+    <link rel="shortcut icon" href="/favicon-16x16.png" />
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-73CVP7MPC8');
+        }
+      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/","name":"向叔记事簿","position":1},{"@type":"ListItem","item":"https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/","name":"跑一次 Strata 读了 3.35 TB 硬盘之后","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-11T18:14:38+08:00","datePublished":"2026-12-11T18:10:00+08:00","headline":"跑一次 Strata 读了 3.35 TB 硬盘之后","inLanguage":"zh-cn","mainEntityOfPage":"https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/"}</script></head>
+<body class="
+    article-page">
+    <script>
+        (function() {
+            const colorSchemeKey = 'StackColorScheme';
+            if(!localStorage.getItem(colorSchemeKey)){
+                localStorage.setItem(colorSchemeKey, "auto");
+            }
+        })();
+    </script><script>
+    (function() {
+        const colorSchemeKey = 'StackColorScheme';
+        const colorSchemeItem = localStorage.getItem(colorSchemeKey);
+        const supportDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
+
+        if (colorSchemeItem == 'dark' || colorSchemeItem === 'auto' && supportDarkMode) {
+            
+
+            document.documentElement.dataset.scheme = 'dark';
+        } else {
+            document.documentElement.dataset.scheme = 'light';
+        }
+    })();
+</script>
+
+    <a class="skip-link" href="#main-content">{ T "site.skipToContent" }</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"虚线","diagramCanvas":"图形画布；方向键移动，加减号缩放，0 复位","diagramCaption":"流程与关系图 {{ .index }}","diagramFailed":"图形暂未绘制成功，请阅读源码或重试。","diagramLoading":"正在加载并绘制流程图…","diagramPreparing":"正在准备流程图…","diagramSource":"图形源码","diagramZoom":"缩放 {{ .scale }}%；拖动画布或用方向键移动，0 复位。","lessBy":"{{ .name }}少 {{ .amount }} {{ .unit }}","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"重新绘图","sameCost":"两方案成本相同","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"实线","zoomIn":"放大","zoomOut":"缩小","zoomReset":"复位"}</script><header class="site-header">
+    <div class="site-header__inner" data-mobile-header>
+        <a class="site-header__brand" href="/" aria-label="向叔记事簿 首页">
+            <span class="site-header__title">向叔记事簿</span>
+            <span class="site-header__subtitle">拾光记事，岁月有痕</span>
+        </a>
+<nav class="site-header__nav" aria-label="导航">
+            <div class="site-header__nav-group" role="group" aria-label="浏览">
+                <a href="/">首页</a>
+                <a href="/archives/">归档</a>
+                <a href="/trash/">废纸篓</a>
+                <a href="/categories/">分类</a>
+                <a href="/tags/">标签</a>
+                <a href="/search/">搜索</a>
+            </div>
+            
+            <a class="site-header__nav-area" href="/learning/" aria-label="进入学习区">
+                <svg class="site-header__nav-area-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 7v14"></path>
+                    <path d="M3 18a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3z"></path>
+                    <path d="M21 18a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-7a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h7z"></path>
+                </svg>
+                <span>学习区</span>
+            </a>
+            
+            
+            <a class="site-header__nav-area" href="/projects/" aria-label="项目">
+                <svg class="site-header__nav-area-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                </svg>
+                <span>项目</span>
+            </a>
+            
+            <div class="site-header__source-toggle" data-source-toggle><button
+                    type="button"
+                    class="site-header__source-toggle-button"
+                    aria-haspopup="true"
+                    aria-expanded="false"
+                    aria-controls="site-header-source-menu"
+                    aria-label="切换写作源"
+                    data-source-toggle-button>
+                    作者写作
+                    <span class="site-header__source-toggle-caret" aria-hidden="true">▾</span>
+                </button>
+                <ul class="site-header__source-toggle-menu" id="site-header-source-menu" role="menu" hidden data-source-toggle-menu>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/writing/author/"
+                            class="site-header__source-toggle-option">
+                            作者写作
+                            
+                        </a>
+                    </li>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/writing/ai/"
+                            class="site-header__source-toggle-option">
+                            AI 写作
+                            
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </nav>
+        <div class="site-header__tools">
+            
+                <select class="site-header__language" aria-label="切换语言" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/" selected>中文</option><option value="/en/">English</option><option value="/ja/">日本語</option></select>
+
+            
+            
+                <button class="site-header__theme" id="dark-mode-toggle" type="button" aria-label="切换深浅色模式">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-left" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="8" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-right" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="16" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                </button>
+            
+            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="打开导航菜单">
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+            </button>
+        </div>
+    </div>
+
+</header>
+
+<div class="mobile-navigation" id="mobile-navigation" hidden>
+    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
+    <nav class="mobile-navigation__panel" aria-label="导航">
+        <div class="mobile-navigation__header">
+            <span>导航</span>
+            <button type="button" class="mobile-navigation__close" data-mobile-menu-close aria-label="关闭导航菜单">×</button>
+        </div>
+        <div class="mobile-navigation__links">
+            <div class="mobile-navigation__group" role="group" aria-label="浏览">
+                <div class="mobile-navigation__group-label">浏览</div>
+                <a href="/">首页</a>
+                <a href="/archives/">归档</a>
+                <a href="/trash/">废纸篓</a>
+                <a href="/categories/">分类</a>
+                <a href="/tags/">标签</a>
+                <a href="/search/">搜索</a>
+            </div>
+            
+            <div class="mobile-navigation__group mobile-navigation__group--area" role="group" aria-label="学习区">
+                <div class="mobile-navigation__group-label">学习区</div>
+                <a class="mobile-navigation__area" href="/learning/">
+                    <svg class="mobile-navigation__area-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 7v14"></path>
+                        <path d="M3 18a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3z"></path>
+                        <path d="M21 18a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-7a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h7z"></path>
+                    </svg>
+                    <span>打开学习区 →</span>
+                </a>
+            </div>
+            
+            
+            <div class="mobile-navigation__group mobile-navigation__group--area" role="group" aria-label="项目">
+                <div class="mobile-navigation__group-label">项目</div>
+                <a class="mobile-navigation__area" href="/projects/">
+                    <svg class="mobile-navigation__area-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    </svg>
+                    <span>项目</span>
+                </a>
+            </div>
+            
+            <div class="mobile-navigation__group" role="group" aria-label="写作">
+                <div class="mobile-navigation__group-label">写作</div>
+                <a href="/writing/author/">作者写作</a>
+                <a href="/writing/ai/">AI 写作</a>
+            </div>
+        </div>
+        
+            <label class="mobile-navigation__language">
+                <span>语言</span>
+                <select aria-label="切换语言" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/" selected>中文</option><option value="/en/">English</option><option value="/ja/">日本語</option></select>
+
+            </label>
+        
+    </nav>
+</div>
+<main class="editorial-main" id="main-content" tabindex="-1">
+    
+<div class="article-mobile-toolbar" aria-label="文章阅读工具">
+    
+    
+    
+    <a class="article-mobile-toolbar__back" href="/archives/">
+        <span class="article-mobile-toolbar__back-icon" aria-hidden="true">←</span>
+        <span class="article-mobile-toolbar__back-label">文章列表</span>
+    </a>
+    <div class="article-mobile-toolbar__actions">
+        
+            <button type="button" class="article-mobile-toolbar__button" data-article-toc-toggle aria-controls="article-toc" aria-expanded="false">目录</button>
+        
+        <button type="button" class="article-mobile-toolbar__button" data-reading-settings-toggle aria-controls="article-reading-settings" aria-expanded="false">字号</button>
+    </div>
+    <div class="article-reading-settings" id="article-reading-settings" hidden>
+        <span class="article-reading-settings__label">阅读字号</span>
+        <div class="article-reading-settings__options" role="group" aria-label="阅读字号">
+            <button type="button" data-reading-size="small" aria-pressed="false">小</button>
+            <button type="button" data-reading-size="default" aria-pressed="true">标准</button>
+            <button type="button" data-reading-size="large" aria-pressed="false">大</button>
+        </div>
+    </div>
+</div>
+
+<aside class="article-toc-rail" data-article-toc-rail aria-label="目录">
+    <button type="button" class="article-toc-rail__toggle" id="article-toc-rail-toggle" data-article-toc-rail-toggle aria-controls="article-toc-rail-panel" aria-expanded="false">
+        <span class="article-toc-rail__label">目录</span>
+        <span class="article-toc-rail__progress" role="progressbar" aria-label="文章阅读进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span data-article-toc-progress></span>
+        </span>
+        <span class="article-toc-rail__progress-label" data-article-toc-progress-label>0%</span>
+    </button>
+    <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
+        <div class="article-toc-rail__header">
+            <span data-article-toc-current>本文目录</span>
+            <small data-article-reading-remaining data-template="预计剩余 #MINUTES 分钟">预计剩余 10 分钟</small>
+        </div>
+        <nav id="article-toc-navigation">
+  <ol>
+    <li><a href="#一为什么会疯狂读写-ssd">一、为什么会疯狂读写 SSD？</a>
+      <ol>
+        <li><a href="#1-以为跑的是-balanced-128k其实静默回退到了-ud-q4_k_xl">1. 以为跑的是 <code>Balanced 128K</code>，其实静默回退到了 <code>UD-Q4_K_XL</code></a></li>
+        <li><a href="#2-40gb-内存装不下专家-arena被迫退回硬盘直读">2. 40GB 内存装不下专家 Arena，被迫退回硬盘直读</a></li>
+      </ol>
+    </li>
+    <li><a href="#二本地三档模型实测对比怎么做到推理期零读盘">二、本地三档模型实测对比：怎么做到推理期零读盘？</a>
+      <ol>
+        <li><a href="#切换与调优步骤">切换与调优步骤</a></li>
+      </ol>
+    </li>
+    <li><a href="#三顺手查了内存硬件混插通道频率和时序影响有多大">三、顺手查了内存硬件：混插、通道、频率和时序影响有多大？</a></li>
+    <li><a href="#四如果准备花钱升级先升-64gb-内存还是先换-24gb-显卡">四、如果准备花钱升级：先升 64GB 内存，还是先换 24GB 显卡？</a>
+      <ol>
+        <li><a href="#路线-a只升内存换掉-8gb组成-416-gb--64-gb-ddr4-3200">路线 A：只升内存（换掉 8GB，组成 4×16 GB = 64 GB DDR4-3200）</a></li>
+        <li><a href="#路线-b升级-24gb-显存显卡如-rtx-3090--4090">路线 B：升级 24GB 显存显卡（如 RTX 3090 / 4090）</a></li>
+        <li><a href="#升级优先级与老平台注意点">升级优先级与老平台注意点</a></li>
+      </ol>
+    </li>
+    <li><a href="#小结">小结</a></li>
+  </ol>
+</nav>
+    </section>
+</aside>
+
+<article class="main-article has-lead" data-reading-minutes="10">
+    <header class="article-header">
+    <div class="article-details">
+    <div class="article-title-wrapper">
+        
+            <h1 class="article-title">跑一次 Strata 读了 3.35 TB 硬盘之后</h1>
+        
+    
+        
+        
+    </div>
+
+    
+    
+    
+    
+    
+    
+    
+    <div class="article-meta">
+        
+        <footer class="article-time"><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-calendar-time" width="56" height="56" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11.795 21h-6.795a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v4" />
+  <circle cx="18" cy="18" r="4" />
+  <path d="M15 3v4" />
+  <path d="M7 3v4" />
+  <path d="M3 11h16" />
+  <path d="M18 16.496v1.504l1 1" />
+</svg>
+                    <time class="article-time--published">2026年12月11日</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-clock" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="12" cy="12" r="9" />
+  <polyline points="12 7 12 12 15 15" />
+</svg>
+
+
+
+                    <time class="article-time--reading">阅读时长: 17 分钟</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
+                    <span class="article-time--author">Gemini 4</span>
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-tag" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11 3L20 12a1.5 1.5 0 0 1 0 2L14 20a1.5 1.5 0 0 1 -2 0L3 11v-4a4 4 0 0 1 4 -4h4" />
+  <circle cx="9" cy="9" r="2" />
+</svg>
+
+
+
+                    <span class="article-time--skill">blog-writer-free v1.2.1</span>
+                </span></footer>
+        
+
+        
+    </div>
+    
+    
+    
+    <footer class="article-meta-tags" aria-label="文章元数据标签">
+        
+        <div class="article-meta-tags__group article-meta-tags__group--categories">
+            <span class="article-meta-tags__label">分类</span>
+            <ul class="article-meta-tags__chips">
+                
+                    <li><a class="article-tag article-tag--category" href="/categories/ai-%E8%AE%A1%E7%AE%97%E6%9C%BA/">AI 计算机</a></li>
+                
+            </ul>
+        </div>
+        
+
+        <div class="article-meta-tags__group article-meta-tags__group--source">
+            
+            <span class="article-tag article-tag--source article-tag--source--ai">AI 写作</span>
+        </div>
+    </footer>
+    
+
+    
+        
+    <details id="post-archive-versions" class="post-archive-versions">
+        <summary>历史版本</summary>
+        
+        
+            <p>暂无历史版本。</p>
+        
+    </details>
+
+    
+
+    
+    <div class="article-lead article-prose">
+        <p>上一篇聊完 <a class="link" href="/p/why-strata-requires-adapted-models/" >为什么 Strata 不能直接拖个 HF 模型就跑</a>，我把 Strata 真正在自己这台老台式机上跑了起来——配置很典型：<strong>Intel i7-10700K + Z490 主板 + RTX 3060 12GB + 40GB DDR4 内存</strong>，本地拉了 <code>Qwen4-35B-A3B</code> 的 <code>Compact</code>、<code>Balanced</code>、<code>UD-Q4_K_XL</code> 三个档位。</p>
+<p>本以为只要装上就能安心跑本地模型，结果翻了一眼引擎日志，人直接清醒了：其中一次会话，光读取专家权重块就从 SSD 狂读了 <strong><code>3,349,979.7 MB</code>（约 3.35 TB）</strong>——而且这还没算上 PLE 词表的直读流量。另一次更夸张，刚处理完一条 23 token 的短请求，SSD 读盘量就已经飙到了 <strong>9.86 GB</strong>。</p>
+    </div>
+    
+</div>
+
+</header>
+
+
+    
+    <details class="article-toc" id="article-toc">
+        <summary>本文目录</summary>
+        <nav id="TableOfContents">
+  <ol>
+    <li><a href="#一为什么会疯狂读写-ssd">一、为什么会疯狂读写 SSD？</a>
+      <ol>
+        <li><a href="#1-以为跑的是-balanced-128k其实静默回退到了-ud-q4_k_xl">1. 以为跑的是 <code>Balanced 128K</code>，其实静默回退到了 <code>UD-Q4_K_XL</code></a></li>
+        <li><a href="#2-40gb-内存装不下专家-arena被迫退回硬盘直读">2. 40GB 内存装不下专家 Arena，被迫退回硬盘直读</a></li>
+      </ol>
+    </li>
+    <li><a href="#二本地三档模型实测对比怎么做到推理期零读盘">二、本地三档模型实测对比：怎么做到推理期零读盘？</a>
+      <ol>
+        <li><a href="#切换与调优步骤">切换与调优步骤</a></li>
+      </ol>
+    </li>
+    <li><a href="#三顺手查了内存硬件混插通道频率和时序影响有多大">三、顺手查了内存硬件：混插、通道、频率和时序影响有多大？</a></li>
+    <li><a href="#四如果准备花钱升级先升-64gb-内存还是先换-24gb-显卡">四、如果准备花钱升级：先升 64GB 内存，还是先换 24GB 显卡？</a>
+      <ol>
+        <li><a href="#路线-a只升内存换掉-8gb组成-416-gb--64-gb-ddr4-3200">路线 A：只升内存（换掉 8GB，组成 4×16 GB = 64 GB DDR4-3200）</a></li>
+        <li><a href="#路线-b升级-24gb-显存显卡如-rtx-3090--4090">路线 B：升级 24GB 显存显卡（如 RTX 3090 / 4090）</a></li>
+        <li><a href="#升级优先级与老平台注意点">升级优先级与老平台注意点</a></li>
+      </ol>
+    </li>
+    <li><a href="#小结">小结</a></li>
+  </ol>
+</nav>
+    </details>
+    
+
+    <section class="article-content">
+    
+    
+    <p>照这个读法，模型还没调明白，系统盘先要折寿。顺着日志一路往下查，把预设配置、三档模型在本机的真实驻留情况、内存条混插通道，以及未来到底该先升级内存还是先换显卡，全拆了一遍。</p>
+<div class="rich-cards rich-cards--columns-3">
+<dl class="rich-metric">
+    <dt>故障单次会话读盘</dt>
+    <dd><strong>3.35</strong> <span>TB</span></dd>
+    <dd class="rich-caption">UD-Q4_K_XL 退回直读 SSD，不含 PLE 流量</dd>
+</dl>
+
+<dl class="rich-metric">
+    <dt>切换后推理期读盘</dt>
+    <dd><strong>0</strong> <span>B</span></dd>
+    <dd class="rich-caption">Compact 128K，专家与 PLE 全锁显存/内存</dd>
+</dl>
+
+<dl class="rich-metric">
+    <dt>显存热点专家命中</dt>
+    <dd><strong>99.4–99.9</strong> <span>%</span></dd>
+    <dd class="rich-caption">RTX 3060 12GB 动态调度实测</dd>
+</dl>
+
+</div>
+
+<h2 id="一为什么会疯狂读写-ssd">一、为什么会疯狂读写 SSD？
+</h2><p>查下来原因其实挺具体，是<strong>启动预设回退</strong>叠加<strong>内存容量不足</strong>撞在了一起。</p>
+<h3 id="1-以为跑的是-balanced-128k其实静默回退到了-ud-q4_k_xl">1. 以为跑的是 <code>Balanced 128K</code>，其实静默回退到了 <code>UD-Q4_K_XL</code>
+</h3><p>我原本打算跑 <code>Balanced 128K</code>，但启动脚本读取的是同目录下的 <code>strata-preset.txt</code>。目录里实际放着的是改过名字的 <code>strata-preset-Balanced 128K.txt</code>，找不到默认文件名，启动器就回退成无预设参数启动，顺手沿用了上次选中的 <strong><code>UD-Q4_K_XL 128K</code></strong>（对应主引擎 <code>strata.exe</code>）。</p>
+<h3 id="2-40gb-内存装不下专家-arena被迫退回硬盘直读">2. 40GB 内存装不下专家 Arena，被迫退回硬盘直读
+</h3><p>翻开 <code>ud-q4_k_xl-128k.engine.log</code>，整个退化链路写得明明白白：</p>
+<ol>
+<li><strong>专家权重退回 <code>FileExpertSource</code></strong>：<code>UD-Q4_K_XL</code> 的全部专家权重需要 <strong>27.92 GiB</strong> 内存，加上 Windows 保护余量（<code>--ram-keep-gib 8.00</code>），至少要约 36 GiB 空闲内存（官方建议 64 GB）。但我启动时系统加上浏览器、IDE、微信已经占掉了 <strong>20.9 GiB</strong>，只剩 <strong>14.91 ~ 16.06 GiB</strong> 可用。专家 Arena 分配直接差了十几 GiB，引擎只好退回硬盘直读模式：
+<ul>
+<li>RTX 3060 显存只塞下 <code>2607 / 10240</code> 个专家（<code>5.07 GiB</code>，约 <code>25.5%</code>）；</li>
+<li>锁页内存留住 <code>3691</code> 个专家（<code>7.18 GiB</code>）；</li>
+<li>剩下约 <strong>3942 个专家（约 7.67 GiB）</strong> 以及 <strong>858 / 858 个长提示词借用槽位</strong> 全留在硬盘里，推理和读长上下文时全靠 SSD 无缓冲直读顶着。</li>
+</ul>
+</li>
+<li><strong>PLE 词表也在持续直读 SSD</strong>：<code>strata.exe</code> 默认用 <code>--ple-io direct</code>，那份 <strong>10.73 GiB</strong> 的 PLE n-gram 表根本不进内存，推理全程直接读 SSD，还附带每 <code>100 ms</code> 一次的 SSD 防休眠保活读取。就算强行加 <code>--ple-io ram</code>，<code>27.92 + 10.73 + 1.29 (KV) + ~1.5</code> 也要约 <strong>41.4 GiB</strong>，早就超过 40 GB 物理内存上限了。</li>
+<li><strong>系统虚拟内存被挤到见底</strong>：运行期间进程虚拟提交内存（<code>PageFileUsage</code>）冲到约 <code>22.9 GB</code>，Windows <code>Memory Compression</code> 占了 <code>4.9 GB</code>，系统可用虚拟内存一度跌到 <code>1.78 GB</code>。</li>
+</ol>
+<p>说白了，Strata 的“显存 + 内存 + SSD”三级分层，在内存够用时 SSD 只承担冷启动加载和极轻量查表；一旦内存兜不住专家库，它为了不直接 OOM 崩溃，就会把 SSD 当慢速内存狂刷，这就是单次会话读出 3.35 TB 的由来。</p>
+<h2 id="二本地三档模型实测对比怎么做到推理期零读盘">二、本地三档模型实测对比：怎么做到推理期零读盘？
+</h2><p>既然 <code>Qwen4-35B-A3B</code> 的三个档位我都下在本地了，直接把它们在同一台机器（RTX 3060 12GB + 40GB 内存）上的真实运行日志拉出来横向对比。先看 12GB 显存里能直接驻留多少专家：</p>
+<figure class="rich-chart">
+    <figcaption id="chart-81b42211d645f191ac1b50a4f3a637b8-1-caption"><strong>RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例</strong> <span>（%）</span></figcaption>
+    <div class="rich-chart__scroll" tabindex="0" role="region" aria-label="RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例，可横向滚动">
+    <svg viewBox="0 0 640 173" role="img" aria-labelledby="chart-81b42211d645f191ac1b50a4f3a637b8-1-title chart-81b42211d645f191ac1b50a4f3a637b8-1-desc">
+        <title id="chart-81b42211d645f191ac1b50a4f3a637b8-1-title">RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例</title>
+        <desc id="chart-81b42211d645f191ac1b50a4f3a637b8-1-desc">单位：%。Compact 128K（8453 / 10240）：82.5；Balanced 128K（3092 / 10240）：30.2；UD-Q4_K_XL 128K（2607 / 10240）：25.5；完整数据见下表。</desc><line x1="150" x2="150" y1="20" y2="143" class="rich-chart__axis"/><text x="140" y="38" text-anchor="end">Compact 128K（8453 / 10240）</text>
+                <rect x="150" y="20" width="420" height="25" class="rich-chart__bar"><title>Compact 128K（8453 / 10240）：82.5 %</title></rect>
+                <text x="580" y="38">82.5</text><text x="140" y="74" text-anchor="end">Balanced 128K（3092 / 10240）</text>
+                <rect x="150" y="56" width="153.74545454545455" height="25" class="rich-chart__bar"><title>Balanced 128K（3092 / 10240）：30.2 %</title></rect>
+                <text x="580" y="74">30.2</text><text x="140" y="110" text-anchor="end">UD-Q4_K_XL 128K（2607 / 10240）</text>
+                <rect x="150" y="92" width="129.8181818181818" height="25" class="rich-chart__bar"><title>UD-Q4_K_XL 128K（2607 / 10240）：25.5 %</title></rect>
+                <text x="580" y="110">25.5</text><text x="150" y="165" text-anchor="middle">0</text></svg>
+    </div>
+    <p class="rich-caption">来源与口径：本机 Strata 引擎日志实测（总专家数 10240，RTX 3060 12GB &#43; 40GB DDR4）</p>
+    <details class="rich-details rich-chart__data"><summary>查看完整数据</summary>
+        <div class="table-wrapper"><table><caption>RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例（%）</caption><thead><tr><th scope="col">项目</th><th scope="col">数值</th></tr></thead><tbody>
+        <tr><th scope="row">Compact 128K（8453 / 10240）</th><td>82.5</td></tr><tr><th scope="row">Balanced 128K（3092 / 10240）</th><td>30.2</td></tr><tr><th scope="row">UD-Q4_K_XL 128K（2607 / 10240）</th><td>25.5</td></tr>
+        </tbody></table></div>
+    </details>
+</figure>
+<p>再结合动态调度命中率、内存占用和 SSD 读盘量一起看，三档之间的差别非常悬殊：</p>
+<div class="table-wrapper"><table>
+	<thead>
+			<tr>
+					<th style="text-align: left">预设名称</th>
+					<th style="text-align: left">引擎程序</th>
+					<th style="text-align: left">显存驻留专家与命中率</th>
+					<th style="text-align: left">内存占用（专家 + PLE + 运行时）</th>
+					<th style="text-align: left">推理期读 SSD</th>
+					<th style="text-align: left">对 40 GB 内存的适配度</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td style="text-align: left"><strong><code>Compact 128K</code></strong></td>
+					<td style="text-align: left"><code>strata-q4-lite.exe</code></td>
+					<td style="text-align: left">初始 <strong>82.5%</strong>（<code>8453 / 10240</code>，<code>6.69 GiB</code>）；动态调度后命中率 <strong>99.4% ~ 99.9%</strong></td>
+					<td style="text-align: left"><code>2.5 + 10.7 (PLE 锁页) + ~1.3</code> ≈ <strong>14.5 GiB</strong></td>
+					<td style="text-align: left"><strong>0 字节</strong>（<code>drive reads of experts: 0</code> + PLE 锁内存）</td>
+					<td style="text-align: left"><strong>最优</strong>：日常开着 IDE 和浏览器也能全量驻留，不触发换页，速度最快</td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><strong><code>Balanced 128K</code></strong></td>
+					<td style="text-align: left"><code>strata-q4-lite.exe</code></td>
+					<td style="text-align: left">初始 <strong>30.2%</strong>（<code>3092 / 10240</code>，<code>6.52 GiB</code>）；动态调度后命中率 <strong>49.5%</strong></td>
+					<td style="text-align: left"><code>12.9 + 10.7 (PLE 锁页) + ~1.3</code> ≈ <strong>25 GiB</strong></td>
+					<td style="text-align: left"><strong>引擎自身 0 字节</strong>（内存紧张时 Windows 会把其他软件换出到 <code>pagefile.sys</code>）</td>
+					<td style="text-align: left"><strong>勉强</strong>：启动前须关掉重型后台，保证空闲内存 &gt; <code>26 ~ 28 GiB</code>；约一半专家走内存/CPU，明显更慢</td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><strong><code>UD-Q4_K_XL 128K</code></strong></td>
+					<td style="text-align: left"><code>strata.exe</code></td>
+					<td style="text-align: left">初始 <strong>25.5%</strong>（<code>2607 / 10240</code>，<code>5.07 GiB</code>）</td>
+					<td style="text-align: left">专家需 <code>27.92 GiB</code> + PLE <code>10.73 GiB</code>（无法全驻留，被迫回退）</td>
+					<td style="text-align: left"><strong>极高</strong>（实测单次会话达 <strong>3.35 TB</strong>）</td>
+					<td style="text-align: left"><strong>不适配</strong>：40 GB 内存装不下，官方推荐 64 GB</td>
+			</tr>
+	</tbody>
+</table></div>
+<p>结论很干脆：在 <strong>12GB 显存 + 40GB 内存</strong> 这套配置下，<strong><code>Compact 128K</code> 才是真正的甜点档</strong>。</p>
+<p>在 <code>compact-128k.engine.log</code> 里可以看到，<code>strata-q4-lite.exe</code> 启动时会把 <code>10.7 GiB</code> PLE 词表和全部溢出专家（仅 <code>1.31 GiB</code>，含池开销约 <code>2.5 GiB</code>）一次性锁进内存（<code>locked in RAM</code>），剩下的热点专家几乎全部在 RTX 3060 显存里命中（<code>99.4% ~ 99.9%</code>）。日志直接打出：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl">drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
+</span></span></code></pre></div><p>推理期间真正做到 <strong>0 字节读 SSD</strong>，而且内存只吃约 14.5 GiB，日常开着代码编辑器和一堆网页标签也完全不卡。</p>
+<h3 id="切换与调优步骤">切换与调优步骤
+</h3><ol>
+<li>先停止当前正在运行的 <code>UD-Q4_K_XL</code> 服务（运行目录里的 <code>Stop-Strata.bat</code>）。</li>
+<li>在 Strata 工作根目录新建 <code>strata-preset.txt</code>，只写一行预设名称：
+<ul>
+<li>首选稳妥方案写：<code>Compact 128K</code></li>
+<li>追求更高精度且愿意先清后台时写：<code>Balanced 128K</code></li>
+</ul>
+</li>
+<li>重新运行启动脚本（如 <code>Start-Strata.bat</code> 或代理启动脚本），确认日志里加载的是对应预设且出现 <code>PLE table: locked in RAM</code> 与 <code>drive reads of experts: 0</code>。</li>
+<li>如果日志里显示当前预设还是 <code>not tuned</code>，可以在 Strata 目录的 PowerShell 里跑一次快速调优：</li>
+</ol>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="nv">$env:STRATA_COMPONENTS_DIR</span> <span class="p">=</span> <span class="nb">Join-Path</span> <span class="nv">$PWD</span> <span class="s1">&#39;components&#39;</span>
+</span></span><span class="line"><span class="cl"><span class="p">.\</span><span class="nb">strata-control</span><span class="p">\</span><span class="n">bin</span><span class="p">\</span><span class="n">strata</span><span class="p">.</span><span class="py">cmd</span> <span class="n">launch</span> <span class="p">-</span><span class="n">-preset</span> <span class="s2">&#34;Compact 128K&#34;</span> <span class="p">-</span><span class="n">-tune</span> <span class="n">quick</span>
+</span></span></code></pre></div><p>确认长期只用某一个档位后，可以把同目录下另外两套几十 GB 的旧权重清理掉，省下不少 SSD 空间。</p>
+<h2 id="三顺手查了内存硬件混插通道频率和时序影响有多大">三、顺手查了内存硬件：混插、通道、频率和时序影响有多大？
+</h2><p>排障过程中我顺手用 <code>Win32_PhysicalMemory</code> 查了一下自己这 40GB 内存到底是怎么组成的，结果发现也是个历史遗留的“缝合怪”——Z490 主板 4 个 DDR4 槽（最大支持 64 GB），插了 3 根：</p>
+<div class="table-wrapper"><table>
+	<thead>
+			<tr>
+					<th style="text-align: left">插槽位置</th>
+					<th style="text-align: left">品牌与型号</th>
+					<th style="text-align: left">容量</th>
+					<th style="text-align: left">当前频率</th>
+					<th style="text-align: left">电压 / Rank</th>
+					<th style="text-align: left">通道交织状态（SMBIOS）</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td style="text-align: left"><code>ChannelA-DIMM1</code></td>
+					<td style="text-align: left"><em>空置</em></td>
+					<td style="text-align: left">—</td>
+					<td style="text-align: left">—</td>
+					<td style="text-align: left">—</td>
+					<td style="text-align: left">—</td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><code>ChannelA-DIMM2</code></td>
+					<td style="text-align: left">Kingston <code>KHX2400C15/8G</code></td>
+					<td style="text-align: left">8 GB</td>
+					<td style="text-align: left"><strong>2400 MHz</strong></td>
+					<td style="text-align: left">1.20V / 单 Rank</td>
+					<td style="text-align: left">双通道（<code>Depth=2</code>）</td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><code>ChannelB-DIMM1</code></td>
+					<td style="text-align: left">A-DATA <code>DDR4 3200</code></td>
+					<td style="text-align: left">16 GB</td>
+					<td style="text-align: left"><strong>2400 MHz</strong></td>
+					<td style="text-align: left">1.20V / 单 Rank</td>
+					<td style="text-align: left"><strong>单通道（<code>Depth=0</code>）</strong></td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><code>ChannelB-DIMM2</code></td>
+					<td style="text-align: left">A-DATA <code>DDR4 3200</code></td>
+					<td style="text-align: left">16 GB</td>
+					<td style="text-align: left"><strong>2400 MHz</strong></td>
+					<td style="text-align: left">1.20V / 单 Rank</td>
+					<td style="text-align: left">双通道（<code>Depth=2</code>）</td>
+			</tr>
+	</tbody>
+</table></div>
+<p>这组混插直接踩了两个带宽坑：</p>
+<ul>
+<li>原生 2400 MHz 的 8GB 金士顿，把两条 3200 MHz 的 16GB 威刚一起拖降到了 <strong>2400 MHz</strong>；</li>
+<li>两根 16GB 全插在 B 通道，结果只有前 16GB（8+8）走双通道，剩下 <strong>24GB 等效于单通道带宽</strong>。日志里 CPU 7 核池实测吞吐只有约 <strong><code>18.3 GB/s</code></strong>，而 DDR4-3200 对称双通道的理论峰值是 <strong><code>51.2 GB/s</code></strong>。</li>
+</ul>
+<p>顺带记录一个排查细节：Windows 原生 WMI / SMBIOS 接口<strong>不暴露实时生效的 DRAM 时序（CL-tRCD-tRP-tRAS）</strong>，不装带内核驱动的工具没法靠命令行读出来。按 <code>1.20V</code> 和金士顿 2400 CL15 推算，未开 XMP 的混插基本跑在保守的 JEDEC 2400（约 CL15 ~ CL17）；想看精确时序还是得开 CPU-Z、HWiNFO64 或进主板 BIOS。</p>
+<aside class="rich-callout rich-callout--note">
+    <strong>内存参数对本地大模型的影响力排序</strong>
+    <p><strong>避免读写 SSD 硬盘 ≫ 对称双通道 + 高频率（内存带宽） ≫ 内存时序（CL 延迟）</strong></p>
+<ul>
+<li><strong>内存时序（CL 值）影响微乎其微（约 1% ~ 3%）</strong>：本地模型推理和权重搬运属于连续大块<strong>带宽受限型任务</strong>，不是游戏那种随机小块访存，压小参几乎换不来可感知的 tok/s 提升。</li>
+<li><strong>频率与对称双通道取决于你在跑哪个档位</strong>：跑 <code>Compact 128K</code> 时 99%+ 热专家在显存里，内存带宽感知很小；跑 <code>Balanced 128K</code> 这类约一半专家走内存/CPU 的混合推理时，拉回对称双通道 3200 MHz 能直接改善吞吐。</li>
+</ul>
+
+</aside>
+
+<p>如果确定以后只跑 <code>Compact 128K</code>，甚至有一个不花钱的折腾法：拔掉那根 8GB 金士顿，把两根 16GB 威刚分插在 A/B 对应双通道槽位（第 2、4 槽）并开 XMP，变成 <strong>32GB 对称双通道 3200 MHz</strong>（代价是总容量变 32GB，不再适合 <code>Balanced</code>）。</p>
+<h2 id="四如果准备花钱升级先升-64gb-内存还是先换-24gb-显卡">四、如果准备花钱升级：先升 64GB 内存，还是先换 24GB 显卡？
+</h2><p>既然老机器的瓶颈已经量清楚了，顺手推演一下两条最常见的升级路线，免得花冤枉钱。</p>
+<h3 id="路线-a只升内存换掉-8gb组成-416-gb--64-gb-ddr4-3200">路线 A：只升内存（换掉 8GB，组成 4×16 GB = 64 GB DDR4-3200）
+</h3><p>开 XMP 后变成全容量对称双通道 DDR4-3200（实际连续带宽约 <code>35 ~ 42 GB/s</code>，比现在提升约 <code>1.8 ~ 2.2 倍</code>），扣掉系统和日常软件还能留出 <code>44 ~ 49 GiB</code> 可用内存。但在 RTX 3060 12GB + PCIe 3.0 x16（实测 H2D 约 <code>11.6 ~ 12.0 GB/s</code>）的约束下，各档位预估表现如下：</p>
+<div class="table-wrapper"><table>
+	<thead>
+			<tr>
+					<th style="text-align: left">模型预设</th>
+					<th style="text-align: left">升级前状态</th>
+					<th style="text-align: left">升至 64GB 3200 后 Decode 预估</th>
+					<th style="text-align: left">Prompt 预填充变化</th>
+					<th style="text-align: left">关键瓶颈</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td style="text-align: left"><strong><code>Compact 128K</code></strong></td>
+					<td style="text-align: left">0 读盘，几乎全显存</td>
+					<td style="text-align: left"><strong>约 55 ~ 80 tok/s</strong>（仅 <code>+2% ~ +5%</code>）</td>
+					<td style="text-align: left">保持高速</td>
+					<td style="text-align: left">瓶颈在 3060 显存带宽（360 GB/s），升内存几乎无感</td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><strong><code>Balanced 128K</code></strong></td>
+					<td style="text-align: left">40G 内存极紧，易挤爆 <code>pagefile.sys</code></td>
+					<td style="text-align: left"><strong>约 24 ~ 35 tok/s</strong>（<code>+25% ~ +50%</code>）</td>
+					<td style="text-align: left">明显更稳更快，不再换页</td>
+					<td style="text-align: left">仍有约 50% 专家受限于内存带宽、PCIe 3.0 与 AVX2</td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><strong><code>UD-Q4_K_XL 128K</code></strong></td>
+					<td style="text-align: left">Decode <code>27.0 ~ 31.3 tok/s</code>，短 Prompt 仅 <code>13.8 ~ 16.6 tok/s</code>，狂读 SSD 3.35 TB</td>
+					<td style="text-align: left"><strong>约 32 ~ 45 tok/s</strong>（消除读盘卡顿）</td>
+					<td style="text-align: left"><strong>暴涨至数百 ~ 1000+ tok/s 量级</strong>（消除 SSD 槽位阻塞）</td>
+					<td style="text-align: left">专家层实现 0 读盘；但 12GB 显存只装得下 25.5% 专家，跑不到 <code>Compact</code> 的速度</td>
+			</tr>
+	</tbody>
+</table></div>
+<p>一句话总结路线 A：<strong>升 64GB 内存能彻底治好 <code>UD-Q4_K_XL</code> 的读盘病和 Prompt 卡顿，但因为 12GB 显存摆在那，高档位 Decode 速度依然被 PCIe 3.0 和内存带宽封顶。</strong></p>
+<h3 id="路线-b升级-24gb-显存显卡如-rtx-3090--4090">路线 B：升级 24GB 显存显卡（如 RTX 3090 / 4090）
+</h3><p><code>Qwen4-35B-A3B</code> 的 <strong><code>Balanced</code></strong>（<code>21.08 GiB</code>）本来就是 Strata 专门为 <strong>24GB 显存显卡</strong> 设计的黄金档。一旦显存够把主力专家几乎全装进去，瓶颈立刻从 PCIe 3.0（12 GB/s）和 DDR4 切换到 24GB 显卡自己的显存带宽（RTX 3090 为 <code>936 GB/s</code>，RTX 4090 为 <code>1008 GB/s</code>）。</p>
+<p>结合 Strata 本地 <code>qwen4_fit.py</code> 的实测基线与带宽比例推算：</p>
+<div class="table-wrapper"><table>
+	<thead>
+			<tr>
+					<th style="text-align: left">模型预设</th>
+					<th style="text-align: left">24GB 显存驻留情况</th>
+					<th style="text-align: left">内存与 SSD 状态</th>
+					<th style="text-align: left">RTX 3090 (24GB) Decode</th>
+					<th style="text-align: left">RTX 4090 (24GB) Decode</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td style="text-align: left"><strong><code>Compact 128K</code></strong></td>
+					<td style="text-align: left"><strong>100% 全量常驻</strong></td>
+					<td style="text-align: left">锁 PLE <code>10.7 GiB</code>；0 读盘</td>
+					<td style="text-align: left"><strong>约 100 ~ 130 tok/s</strong>（官方 128K 基线 <code>104 tok/s</code>）</td>
+					<td style="text-align: left"><strong>约 140 ~ 180+ tok/s</strong></td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><strong><code>Balanced 128K</code></strong> <em>(24G 黄金档)</em></td>
+					<td style="text-align: left"><strong>近 100% 常驻</strong>（建议保持 <code>vision: cpu</code>）</td>
+					<td style="text-align: left">锁 PLE <code>10.7 GiB</code> + 少量缓冲；0 读盘</td>
+					<td style="text-align: left"><strong>约 75 ~ 105 tok/s</strong>（比 3060 快 3 倍以上）</td>
+					<td style="text-align: left"><strong>约 100 ~ 140 tok/s</strong></td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><strong><code>UD-Q4_K_XL 128K</code></strong></td>
+					<td style="text-align: left"><strong>~90% ~ 95%+ 进显存</strong></td>
+					<td style="text-align: left">需 64GB 内存容纳 27.92 GiB 专家 Arena</td>
+					<td style="text-align: left"><strong>约 55 ~ 85 tok/s</strong></td>
+					<td style="text-align: left"><strong>约 80 ~ 115 tok/s</strong></td>
+			</tr>
+			<tr>
+					<td style="text-align: left"><strong><code>Ultra 128K</code></strong> <em>(最高精度 <code>26.15 GiB</code>)</em></td>
+					<td style="text-align: left"><strong>~80%+ 常驻显存</strong>，约 5~6 GiB 溢出到内存</td>
+					<td style="text-align: left">需 64GB 内存承载溢出专家 + PLE；0 读盘</td>
+					<td style="text-align: left"><strong>约 55 ~ 85 tok/s</strong></td>
+					<td style="text-align: left"><strong>官方实测 95 ~ 131 tok/s</strong></td>
+			</tr>
+	</tbody>
+</table></div>
+<h3 id="升级优先级与老平台注意点">升级优先级与老平台注意点
+</h3><p>对比完两条路线，钱该往哪花非常清楚：<strong>预算优先投给 24GB 显存显卡，收益远高于先升 64GB 内存。</strong> 换上 24GB 卡后，跑 <code>Balanced 128K</code> 几乎全在显存里，系统内存只需要锁住 <code>10.7 GiB</code> PLE 和少量缓冲（合计约 <code>12 ~ 14 GiB</code>），<strong>现有的 40GB 内存直接就能零读盘</strong>，生成速度还能从 ~25 tok/s 拉到 80 ~ 130 tok/s。只有当你明确要零读盘跑 <code>UD-Q4_K_XL</code>、<code>Ultra 128K</code>，或者一边跑模型一边开满 IDE、Docker 和浏览器时，64GB 内存才是刚需。</p>
+<aside class="rich-callout rich-callout--warning">
+    <strong>i7-10700K &#43; Z490 老平台换 24GB 显卡的三点注意</strong>
+    <ul>
+<li><strong>PCIe 3.0 x16 不会成为主要瓶颈</strong>：在 <code>Compact</code> / <code>Balanced</code> 全显存驻留时，PCIe 3.0 只影响模型启动加载那几秒和 <code>Ultra</code> 极少量冷专家回源。</li>
+<li><strong>留意 Vision 识图显存开关</strong>：Strata 默认在 <code>&gt;= 24 GB</code> 显卡上会把约 <code>1.2 ~ 1.4 GiB</code> 识图编码器也塞进显存。纯文本对话和写代码为主时，跑 <code>Balanced 128K</code> 或 <code>Ultra</code> 建议保持 <code>vision: cpu</code>，把显存尽量让给专家槽位。</li>
+<li><strong>核对电源与机箱限长</strong>：RTX 3090 功耗约 350W、RTX 4090 约 450W，升级前需确认电源额定功率（建议足额 850W 及以上）和老机箱显卡限长。</li>
+</ul>
+
+</aside>
+
+<h2 id="小结">小结
+</h2><p>这趟排障最大的收获其实就两条：第一，在 Strata 里跑大模型，启动后<strong>一定要看一眼日志里的 <code>drive reads of experts</code> 和 <code>PLE table</code> 状态</strong>，少一个预设文件就可能悄悄把 SSD 当内存狂刷；第二，在 12GB 显存 + 40GB 内存这种常见消费级机器上，别硬扛 <code>UD-Q4_K_XL</code>，老老实实切回 <code>Compact 128K</code> 就能零读盘跑出 99%+ 显存命中率，真想往上跨一档画质和速度，把预算留给 24GB 显存比先堆内存划算得多。</p>
+<details class="article-notes">
+    <summary>写作附记</summary>
+    <div class="article-notes__content">
+        <h3 id="原始提示词">原始提示词
+</h3><blockquote>
+<p>g:\stratat\Strata-配置优化与硬件分析.md 这里是新的内容，你看怎么处理合适，单独写个文章，关联昨天的，还是昨天的文章追加章节</p>
+<p>好的，你可以写篇新的文章</p>
+</blockquote>
+
+    </div>
+</details>
+</section>
+
+
+    <footer class="article-footer">
+    
+    
+    
+    <section class="article-footer-tags" aria-label="标签">
+        
+            <a class="article-tag article-tag--category" href="/tags/strata/">Strata</a>
+        
+            <a class="article-tag article-tag--category" href="/tags/%E6%9C%AC%E5%9C%B0%E5%A4%A7%E6%A8%A1%E5%9E%8B/">本地大模型</a>
+        
+            <a class="article-tag article-tag--category" href="/tags/moe/">MoE</a>
+        
+            <a class="article-tag article-tag--category" href="/tags/%E7%A1%AC%E4%BB%B6%E4%BC%98%E5%8C%96/">硬件优化</a>
+        
+            <a class="article-tag article-tag--category" href="/tags/rtx-3060/">RTX 3060</a>
+        
+            <a class="article-tag article-tag--category" href="/tags/%E5%86%85%E5%AD%98%E5%B8%A6%E5%AE%BD/">内存带宽</a>
+        
+    </section>
+
+
+    
+</footer>
+
+
+    </article>
+
+
+<dialog class="article-toc-dialog" id="article-toc-dialog" aria-labelledby="article-toc-dialog-title">
+    <div class="article-toc-dialog__header">
+        <h2 id="article-toc-dialog-title">目录</h2>
+        <button type="button" data-article-toc-close aria-label="关闭目录">×</button>
+    </div>
+    <div class="article-toc-dialog__body" data-article-toc-slot></div>
+</dialog>
+<script src="/ts/article-tools.d4dd2dfd6e2489d8131371e2cd1785794770ebad643d4caa03ef852988b8477e.js" integrity="sha256-1N0t/W4kidgTE3HizReFeUdw661kPUyqA&#43;&#43;FKYi4R34=" defer></script>
+
+    
+    
+
+<section class="related-content--wrapper" aria-label="相关文章">
+    <header class="related-content__header">
+        <h2 class="section-title">相关文章</h2>
+        <span class="related-content__count">01</span>
+    </header>
+    <ol class="related-content__list">
+            
+                <li class="related-content__item">
+                    <a href="/p/why-strata-requires-adapted-models/" class="related-content__link">
+                        <span class="related-content__index">01</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">为什么 Strata 不能直接拖个 HF 模型就跑</h3>
+                            <time class="related-content__date" datetime='2026-12-11T02:10:00&#43;08:00'>2026年12月11日</time>
+                        </div>
+                    </a>
+                </li>
+            
+    </ol>
+</section>
+
+
+    <section class="article-comments" aria-labelledby="article-comments-title">
+    <header class="article-comments__header">
+        <h2 id="article-comments-title" class="article-comments__title">评论</h2>
+    </header>
+    <div id="waline" class="waline-container" aria-live="polite" aria-busy="true">
+        <p class="waline-container__status">评论区将在滚动到此处后加载。</p>
+    </div>
+    <noscript><p>评论功能需要启用 JavaScript。</p></noscript>
+</section>
+<style>
+    .waline-container {
+        --waline-font-size: var(--type-comment);
+        --waline-white: var(--color-on-accent);
+        --waline-light-grey: var(--color-text-subtle);
+        --waline-dark-grey: var(--color-text-primary);
+        --waline-theme-color: var(--color-accent);
+        --waline-active-color: var(--color-accent-strong);
+        --waline-badge-color: var(--color-accent);
+        --waline-bg-color: var(--color-bg-surface);
+        --waline-bg-color-light: var(--color-bg-muted);
+        --waline-bg-color-hover: var(--color-bg-muted);
+        --waline-color: var(--color-text-secondary);
+        --waline-border-color: var(--color-border-default);
+        --waline-border: 1px solid var(--color-border-default);
+        --waline-box-shadow: var(--shadow-none);
+        --waline-info-bg-color: var(--color-bg-muted);
+        --waline-info-color: var(--color-text-subtle);
+        --waline-disable-bg-color: var(--color-bg-muted);
+        --waline-disable-color: var(--color-text-subtle);
+        --waline-code-bg-color: var(--color-code-bg);
+        --waline-bq-color: var(--color-quote-bg);
+    }
+</style><script type="module">
+    const container = document.getElementById('waline');
+    const unavailableMessage = "评论服务暂时不可用，请稍后重试。";
+    const loadWaline = async () => {
+        if (!container || container.dataset.loaded) return;
+        container.dataset.loaded = 'true';
+        const stylesheet = document.createElement('link');
+        stylesheet.rel = 'stylesheet';
+        stylesheet.href = 'https://unpkg.com/@waline/client@v3/dist/waline.css';
+        document.head.append(stylesheet);
+        try {
+            const { init } = await import('https://unpkg.com/@waline/client@v3/dist/waline.js');
+            container.replaceChildren();
+            init({"avatar":"","comment":true,"dark":"html[data-scheme=\"dark\"]","el":"#waline","emoji":["https://cdn.jsdelivr.net/gh/walinejs/emojis/weibo","https://cdn.jsdelivr.net/gh/walinejs/emojis@1.0.0/tieba","https://cdn.jsdelivr.net/gh/walinejs/emojis/qq"],"lang":"zh-CN","locale":{"admin":"ttf248"},"pageview":true,"placeholder":"","requiredMeta":["nick","mail"],"serverURL":"https://waline.ttf248.life/"});
+            container.setAttribute('aria-busy', 'false');
+        } catch {
+            container.dataset.loaded = '';
+            container.setAttribute('aria-busy', 'false');
+            container.replaceChildren(unavailableMessage);
+        }
+    };
+    if (container && 'IntersectionObserver' in window) {
+        new IntersectionObserver((entries, observer) => {
+            if (!entries.some((entry) => entry.isIntersecting)) return;
+            observer.disconnect();
+            loadWaline();
+        }, { rootMargin: '320px 0px' }).observe(container);
+    } else {
+        loadWaline();
+    }
+</script>
+    <footer class="site-footer">
+    <section class="copyright">
+        &copy; 
+        
+            2019 - 
+        
+        2026 向叔记事簿
+    </section>
+    
+    <section class="powerby">
+        
+            金融IT程序员的瞎折腾、日常生活的碎碎念 <br/>
+        使用 <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> 构建 <br />
+        主题 <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> 由 <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a> 设计
+    </section>
+</footer>
+
+    
+</main><button
+    class="back-to-top"
+    type="button"
+    data-back-to-top
+    aria-label="回到顶部"
+    title="回到顶部"
+    hidden
+>
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m5 14 7-7 7 7" />
+    </svg>
+</button>
+<script
+                src="https://cdn.jsdelivr.net/npm/node-vibrant@3.1.6/dist/vibrant.min.js"
+                integrity="sha256-awcR2jno4kI5X0zL8ex0vi2z&#43;KMkF24hUW8WePSA9HM="
+                crossorigin="anonymous"
+                
+            ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
+<script>
+    (function () {
+        const customFont = document.createElement('link');
+        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
+
+        customFont.type = "text/css";
+        customFont.rel = "stylesheet";
+
+        document.head.appendChild(customFont);
+    }());
+</script>
+<script src="/ts/site-shell.2e4a1b5f4998b28f96056611f3d391b5087a00355c96d82913d7da235f25ad3e.js" integrity="sha256-LkobX0mYso&#43;WBWYR89ORtQh6ADVcltgpE9faI18lrT4=" defer></script>
+</body>
+</html>

@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="zh-cn" dir="ltr" data-theme="editorial" data-code-copy="复制代码" data-code-copied="已复制" data-code-expand="展开全部" data-code-collapse="折叠代码">
+<head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="最近本地大模型圈子里，Strata（Niko1221/Strata）的热度窜得很快。很多习惯了 Ollama 和 LM Studio 的人上手第一反应都很懵：我想跑的模型明明在 Hugging Face 上躺着，有 safetensors 也有社区转好的 GGUF，怎么在 Strata 里不能直接拉下来就跑？是不是它能用的每个模型都得单独适配？\n先说结论：从模型架构的角度看，是的，必须引擎单独适配；从权重文件的角度看，模型确实还是托管在 Hugging Face 上，但你不能随便拖一个通用 GGUF 或裸权重进去直接启动。\n">
+<title>为什么 Strata 不能直接拖个 HF 模型就跑</title>
+
+<link rel='canonical' href='https://ttf248.life/post-history/2e88dca386cbf4e0a8c0/e3e9289f6e9d9dd87f7e13de2327d294e24befcf/'>
+
+<link rel="stylesheet" href="/scss/style.min.a910a99b122f614dba50f381dd2af35a703fcc897cd36dd8d4f38bb523902f8f.css"><meta property='og:title' content="为什么 Strata 不能直接拖个 HF 模型就跑">
+<meta property='og:description' content="最近本地大模型圈子里，Strata（Niko1221/Strata）的热度窜得很快。很多习惯了 Ollama 和 LM Studio 的人上手第一反应都很懵：我想跑的模型明明在 Hugging Face 上躺着，有 safetensors 也有社区转好的 GGUF，怎么在 Strata 里不能直接拉下来就跑？是不是它能用的每个模型都得单独适配？\n先说结论：从模型架构的角度看，是的，必须引擎单独适配；从权重文件的角度看，模型确实还是托管在 Hugging Face 上，但你不能随便拖一个通用 GGUF 或裸权重进去直接启动。\n">
+<meta property='og:url' content='https://ttf248.life/post-history/2e88dca386cbf4e0a8c0/e3e9289f6e9d9dd87f7e13de2327d294e24befcf/'>
+<meta property='og:site_name' content='向叔记事簿'>
+<meta property='og:type' content='article'><meta property='article:section' content='Post-History' /><meta property='article:published_time' content='2026-12-11T02:10:00&#43;08:00'/><meta property='article:modified_time' content='2026-12-11T02:10:00&#43;08:00'/>
+<meta name="twitter:title" content="为什么 Strata 不能直接拖个 HF 模型就跑">
+<meta name="twitter:description" content="最近本地大模型圈子里，Strata（Niko1221/Strata）的热度窜得很快。很多习惯了 Ollama 和 LM Studio 的人上手第一反应都很懵：我想跑的模型明明在 Hugging Face 上躺着，有 safetensors 也有社区转好的 GGUF，怎么在 Strata 里不能直接拉下来就跑？是不是它能用的每个模型都得单独适配？\n先说结论：从模型架构的角度看，是的，必须引擎单独适配；从权重文件的角度看，模型确实还是托管在 Hugging Face 上，但你不能随便拖一个通用 GGUF 或裸权重进去直接启动。\n">
+    <link rel="shortcut icon" href="/favicon-16x16.png" />
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-73CVP7MPC8');
+        }
+      </script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/","name":"向叔记事簿","position":1},{"@type":"ListItem","item":"https://ttf248.life/post-history/2e88dca386cbf4e0a8c0/e3e9289f6e9d9dd87f7e13de2327d294e24befcf/","name":"为什么 Strata 不能直接拖个 HF 模型就跑","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-11T02:10:00+08:00","datePublished":"2026-12-11T02:10:00+08:00","headline":"为什么 Strata 不能直接拖个 HF 模型就跑","inLanguage":"zh-cn","mainEntityOfPage":"https://ttf248.life/post-history/2e88dca386cbf4e0a8c0/e3e9289f6e9d9dd87f7e13de2327d294e24befcf/"}</script><meta name="robots" content="noindex"></head>
+<body class="article-page post-history-page">
+    <script>
+        (function() {
+            const colorSchemeKey = 'StackColorScheme';
+            if(!localStorage.getItem(colorSchemeKey)){
+                localStorage.setItem(colorSchemeKey, "auto");
+            }
+        })();
+    </script><script>
+    (function() {
+        const colorSchemeKey = 'StackColorScheme';
+        const colorSchemeItem = localStorage.getItem(colorSchemeKey);
+        const supportDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
+
+        if (colorSchemeItem == 'dark' || colorSchemeItem === 'auto' && supportDarkMode) {
+            
+
+            document.documentElement.dataset.scheme = 'dark';
+        } else {
+            document.documentElement.dataset.scheme = 'light';
+        }
+    })();
+</script>
+
+    <a class="skip-link" href="#main-content">{ T "site.skipToContent" }</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"虚线","diagramCanvas":"图形画布；方向键移动，加减号缩放，0 复位","diagramCaption":"流程与关系图 {{ .index }}","diagramFailed":"图形暂未绘制成功，请阅读源码或重试。","diagramLoading":"正在加载并绘制流程图…","diagramPreparing":"正在准备流程图…","diagramSource":"图形源码","diagramZoom":"缩放 {{ .scale }}%；拖动画布或用方向键移动，0 复位。","lessBy":"{{ .name }}少 {{ .amount }} {{ .unit }}","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"重新绘图","sameCost":"两方案成本相同","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"实线","zoomIn":"放大","zoomOut":"缩小","zoomReset":"复位"}</script><header class="site-header">
+    <div class="site-header__inner" data-mobile-header>
+        <a class="site-header__brand" href="/" aria-label="向叔记事簿 首页">
+            <span class="site-header__title">向叔记事簿</span>
+            <span class="site-header__subtitle">拾光记事，岁月有痕</span>
+        </a>
+<nav class="site-header__nav" aria-label="导航">
+            <div class="site-header__nav-group" role="group" aria-label="浏览">
+                <a href="/">首页</a>
+                <a href="/archives/">归档</a>
+                <a href="/trash/">废纸篓</a>
+                <a href="/categories/">分类</a>
+                <a href="/tags/">标签</a>
+                <a href="/search/">搜索</a>
+            </div>
+            
+            <a class="site-header__nav-area" href="/learning/" aria-label="进入学习区">
+                <svg class="site-header__nav-area-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 7v14"></path>
+                    <path d="M3 18a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3z"></path>
+                    <path d="M21 18a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-7a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h7z"></path>
+                </svg>
+                <span>学习区</span>
+            </a>
+            
+            
+            <a class="site-header__nav-area" href="/projects/" aria-label="项目">
+                <svg class="site-header__nav-area-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                </svg>
+                <span>项目</span>
+            </a>
+            
+            <div class="site-header__source-toggle" data-source-toggle><button
+                    type="button"
+                    class="site-header__source-toggle-button"
+                    aria-haspopup="true"
+                    aria-expanded="false"
+                    aria-controls="site-header-source-menu"
+                    aria-label="切换写作源"
+                    data-source-toggle-button>
+                    作者写作
+                    <span class="site-header__source-toggle-caret" aria-hidden="true">▾</span>
+                </button>
+                <ul class="site-header__source-toggle-menu" id="site-header-source-menu" role="menu" hidden data-source-toggle-menu>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/writing/author/"
+                            class="site-header__source-toggle-option">
+                            作者写作
+                            
+                        </a>
+                    </li>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/writing/ai/"
+                            class="site-header__source-toggle-option">
+                            AI 写作
+                            
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </nav>
+        <div class="site-header__tools">
+            
+                <select class="site-header__language" aria-label="切换语言" onchange="window.location.href = this.selectedOptions[0].value"><option value="/post-history/2e88dca386cbf4e0a8c0/e3e9289f6e9d9dd87f7e13de2327d294e24befcf/" selected>中文</option><option value="/en/">English</option><option value="/ja/">日本語</option></select>
+
+            
+            
+                <button class="site-header__theme" id="dark-mode-toggle" type="button" aria-label="切换深浅色模式">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-left" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="8" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-right" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="16" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                </button>
+            
+            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="打开导航菜单">
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+            </button>
+        </div>
+    </div>
+
+</header>
+
+<div class="mobile-navigation" id="mobile-navigation" hidden>
+    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
+    <nav class="mobile-navigation__panel" aria-label="导航">
+        <div class="mobile-navigation__header">
+            <span>导航</span>
+            <button type="button" class="mobile-navigation__close" data-mobile-menu-close aria-label="关闭导航菜单">×</button>
+        </div>
+        <div class="mobile-navigation__links">
+            <div class="mobile-navigation__group" role="group" aria-label="浏览">
+                <div class="mobile-navigation__group-label">浏览</div>
+                <a href="/">首页</a>
+                <a href="/archives/">归档</a>
+                <a href="/trash/">废纸篓</a>
+                <a href="/categories/">分类</a>
+                <a href="/tags/">标签</a>
+                <a href="/search/">搜索</a>
+            </div>
+            
+            <div class="mobile-navigation__group mobile-navigation__group--area" role="group" aria-label="学习区">
+                <div class="mobile-navigation__group-label">学习区</div>
+                <a class="mobile-navigation__area" href="/learning/">
+                    <svg class="mobile-navigation__area-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 7v14"></path>
+                        <path d="M3 18a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3z"></path>
+                        <path d="M21 18a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-7a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h7z"></path>
+                    </svg>
+                    <span>打开学习区 →</span>
+                </a>
+            </div>
+            
+            
+            <div class="mobile-navigation__group mobile-navigation__group--area" role="group" aria-label="项目">
+                <div class="mobile-navigation__group-label">项目</div>
+                <a class="mobile-navigation__area" href="/projects/">
+                    <svg class="mobile-navigation__area-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    </svg>
+                    <span>项目</span>
+                </a>
+            </div>
+            
+            <div class="mobile-navigation__group" role="group" aria-label="写作">
+                <div class="mobile-navigation__group-label">写作</div>
+                <a href="/writing/author/">作者写作</a>
+                <a href="/writing/ai/">AI 写作</a>
+            </div>
+        </div>
+        
+            <label class="mobile-navigation__language">
+                <span>语言</span>
+                <select aria-label="切换语言" onchange="window.location.href = this.selectedOptions[0].value"><option value="/post-history/2e88dca386cbf4e0a8c0/e3e9289f6e9d9dd87f7e13de2327d294e24befcf/" selected>中文</option><option value="/en/">English</option><option value="/ja/">日本語</option></select>
+
+            </label>
+        
+    </nav>
+</div>
+<main class="editorial-main" id="main-content" tabindex="-1">
+    
+<div class="article-mobile-toolbar" aria-label="文章阅读工具">
+    
+    
+    
+        
+        
+            
+                
+                
+            
+        
+    
+    <a class="article-mobile-toolbar__back" href="/p/why-strata-requires-adapted-models/">
+        <span class="article-mobile-toolbar__back-icon" aria-hidden="true">←</span>
+        <span class="article-mobile-toolbar__back-label">返回当前文章</span>
+    </a>
+    <div class="article-mobile-toolbar__actions">
+        
+            <button type="button" class="article-mobile-toolbar__button" data-article-toc-toggle aria-controls="article-toc" aria-expanded="false">目录</button>
+        
+        <button type="button" class="article-mobile-toolbar__button" data-reading-settings-toggle aria-controls="article-reading-settings" aria-expanded="false">字号</button>
+    </div>
+    <div class="article-reading-settings" id="article-reading-settings" hidden>
+        <span class="article-reading-settings__label">阅读字号</span>
+        <div class="article-reading-settings__options" role="group" aria-label="阅读字号">
+            <button type="button" data-reading-size="small" aria-pressed="false">小</button>
+            <button type="button" data-reading-size="default" aria-pressed="true">标准</button>
+            <button type="button" data-reading-size="large" aria-pressed="false">大</button>
+        </div>
+    </div>
+</div>
+
+<aside class="article-toc-rail" data-article-toc-rail aria-label="目录">
+    <button type="button" class="article-toc-rail__toggle" id="article-toc-rail-toggle" data-article-toc-rail-toggle aria-controls="article-toc-rail-panel" aria-expanded="false">
+        <span class="article-toc-rail__label">目录</span>
+        <span class="article-toc-rail__progress" role="progressbar" aria-label="文章阅读进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span data-article-toc-progress></span>
+        </span>
+        <span class="article-toc-rail__progress-label" data-article-toc-progress-label>0%</span>
+    </button>
+    <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
+        <div class="article-toc-rail__header">
+            <span data-article-toc-current>本文目录</span>
+            <small data-article-reading-remaining data-template="预计剩余 #MINUTES 分钟">预计剩余 10 分钟</small>
+        </div>
+        <nav id="article-toc-navigation">
+  <ol>
+    <li><a href="#一模型适配为什么不能直接用-hugging-face-裸模型">一、模型适配：为什么不能直接用 Hugging Face 裸模型？</a>
+      <ol>
+        <li><a href="#1-架构层按特定模型硬写的执行路径">1. 架构层：按特定模型硬写的执行路径</a></li>
+        <li><a href="#2-文件与打包层依赖特定的量化家族和辅助资产">2. 文件与打包层：依赖特定的量化家族和辅助资产</a></li>
+      </ol>
+    </li>
+    <li><a href="#二牺牲通用性换来了什么strata-的核心特性">二、牺牲通用性换来了什么？Strata 的核心特性</a>
+      <ol>
+        <li><a href="#1-不按层卸载而是按专家做三级存储分层">1. 不按“层”卸载，而是按“专家”做三级存储分层</a></li>
+        <li><a href="#2-自研融合算子--推测解码加速">2. 自研融合算子 + 推测解码加速</a></li>
+        <li><a href="#3-原生面向本地-coding-agent-的接口设计">3. 原生面向本地 Coding Agent 的接口设计</a></li>
+      </ol>
+    </li>
+    <li><a href="#三对比-ollamalm-studio三者怎么选">三、对比 Ollama、LM Studio：三者怎么选？</a></li>
+    <li><a href="#四本地怎么部署简明步骤">四、本地怎么部署？简明步骤</a>
+      <ol>
+        <li><a href="#1-先看硬件底线">1. 先看硬件底线</a></li>
+        <li><a href="#2-一键安装-cli-与运行环境">2. 一键安装 CLI 与运行环境</a></li>
+        <li><a href="#3-先演练再下载dry-run">3. 先演练再下载（Dry Run）</a></li>
+        <li><a href="#4-启动模型与本地服务">4. 启动模型与本地服务</a></li>
+        <li><a href="#5-接入聊天界面或编程工具">5. 接入聊天界面或编程工具</a></li>
+      </ol>
+    </li>
+    <li><a href="#小结">小结</a></li>
+  </ol>
+</nav>
+    </section>
+</aside>
+
+<article class="main-article has-lead" data-reading-minutes="10">
+    <header class="article-header">
+    <div class="article-details">
+    <div class="article-title-wrapper">
+        
+            <h1 class="article-title">为什么 Strata 不能直接拖个 HF 模型就跑</h1>
+        
+    
+        
+        
+    </div>
+
+    
+    
+    
+    
+    
+    
+    
+    <div class="article-meta">
+        
+        <footer class="article-time"><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-calendar-time" width="56" height="56" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11.795 21h-6.795a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v4" />
+  <circle cx="18" cy="18" r="4" />
+  <path d="M15 3v4" />
+  <path d="M7 3v4" />
+  <path d="M3 11h16" />
+  <path d="M18 16.496v1.504l1 1" />
+</svg>
+                    <time class="article-time--published">2026年12月11日</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-clock" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="12" cy="12" r="9" />
+  <polyline points="12 7 12 12 15 15" />
+</svg>
+
+
+
+                    <time class="article-time--reading">阅读时长: 16 分钟</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
+                    <span class="article-time--author">Gemini 4</span>
+                </span></footer>
+        
+
+        
+    </div>
+    
+    
+
+    
+        
+    <aside class="post-archive-notice" aria-label="历史版本">
+        <p>
+            <strong>历史版本</strong>
+            
+            版本时间
+            <time datetime="2026-12-11T02:16:35&#43;08:00">2026年12月11日 02:16</time>
+
+            <code>e3e9289f</code>
+        </p>
+        <p>
+            
+                <a href="/p/why-strata-requires-adapted-models/">← 返回当前文章</a>
+            
+        </p>
+        
+        <p id="post-archive-unavailable" class="post-archive-missing">这条历史链接暂无可用目标。</p>
+    </aside>
+    <details id="post-archive-versions" class="post-archive-versions">
+        <summary>历史版本 · 1</summary>
+        
+            
+    <button type="button" class="post-review-button" data-review-open hidden
+        aria-controls="post-review" aria-expanded="false">审稿对比</button>
+    <section id="post-review" class="post-review" aria-labelledby="post-review-title" hidden
+        data-viewing="e3e9289f6e9d9dd87f7e13de2327d294e24befcf"
+        data-unchanged="两份文章的可见内容相同。"
+        data-loading="正在读取版本…"
+        data-error="暂时无法加载版本，退出后可重新进入审稿。"
+        data-same="请选择两个不同的版本。">
+        <header class="post-review__header">
+            <h1 id="post-review-title">审稿对比</h1>
+            <button type="button" class="post-review-button" data-review-close>退出审稿</button>
+        </header>
+        <div class="post-review__controls">
+            
+                <label class="post-review__choice"><span id="post-review-label-0">对比基准</span>
+                    <select aria-labelledby="post-review-label-0">
+                        <option value="current" data-url="/p/why-strata-requires-adapted-models/">当前版本</option>
+                        
+                            
+                            <option value="e3e9289f6e9d9dd87f7e13de2327d294e24befcf" data-url="/post-history/2e88dca386cbf4e0a8c0/e3e9289f6e9d9dd87f7e13de2327d294e24befcf/">2026年12月11日 02:16 · e3e9289f</option>
+                        
+                    </select>
+                </label>
+            
+                <label class="post-review__choice"><span id="post-review-label-1">目标版本</span>
+                    <select aria-labelledby="post-review-label-1">
+                        <option value="current" data-url="/p/why-strata-requires-adapted-models/">当前版本</option>
+                        
+                            
+                            <option value="e3e9289f6e9d9dd87f7e13de2327d294e24befcf" data-url="/post-history/2e88dca386cbf4e0a8c0/e3e9289f6e9d9dd87f7e13de2327d294e24befcf/">2026年12月11日 02:16 · e3e9289f</option>
+                        
+                    </select>
+                </label>
+            
+        </div>
+        <div class="post-review__legend">
+            <del class="post-review-inline--del">－ 删除</del>
+            <ins class="post-review-inline--ins">＋ 新增</ins>
+            <mark class="post-review-inline--format">格式或链接改动</mark>
+            <label><input type="checkbox" data-review-all> 显示全部内容</label>
+        </div>
+        <p class="post-review__status" role="status"></p>
+        <div class="post-review__diff" aria-label="版本差异" role="region"
+            data-folded-label="展开 #COUNT# 段未改动内容"></div>
+    </section><script src="/ts/post-review.48f1289f8d8aa2f39816f84588d91315a6e1856ef5c3074c6559f55aa40c4798.js" integrity="sha256-SPEon42KovOYFvhFiNkTFabhhW71wwdMZVn1WqQMR5g=" defer></script>
+
+
+        
+        
+            <ul class="post-archive-list">
+                
+                    <li>
+                        
+                            <span aria-current="page">为什么 Strata 不能直接拖个 HF 模型就跑 <span class="post-archive-meta">(当前查看)</span></span>
+                        
+                        <span class="post-archive-meta">
+                            <time datetime="2026-12-11T02:16:35&#43;08:00">2026年12月11日 02:16</time>
+
+                            <code>e3e9289f</code>
+                        </span>
+                    </li>
+                
+            </ul>
+        
+    </details>
+
+    
+
+    
+    <div class="article-lead article-prose">
+        <p>最近本地大模型圈子里，<a class="link" href="https://github.com/Niko1221/Strata"><strong>Strata</strong></a>（<code>Niko1221/Strata</code>）的热度窜得很快。很多习惯了 Ollama 和 LM Studio 的人上手第一反应都很懵：我想跑的模型明明在 Hugging Face 上躺着，有 <code>safetensors</code> 也有社区转好的 GGUF，怎么在 Strata 里不能直接拉下来就跑？是不是它能用的每个模型都得单独适配？</p>
+<p>先说结论：<strong>从模型架构的角度看，是的，必须引擎单独适配；从权重文件的角度看，模型确实还是托管在 Hugging Face 上，但你不能随便拖一个通用 GGUF 或裸权重进去直接启动。</strong></p>
+    </div>
+    
+</div>
+
+</header>
+
+
+    
+    <details class="article-toc" id="article-toc">
+        <summary>本文目录</summary>
+        <nav id="TableOfContents">
+  <ol>
+    <li><a href="#一模型适配为什么不能直接用-hugging-face-裸模型">一、模型适配：为什么不能直接用 Hugging Face 裸模型？</a>
+      <ol>
+        <li><a href="#1-架构层按特定模型硬写的执行路径">1. 架构层：按特定模型硬写的执行路径</a></li>
+        <li><a href="#2-文件与打包层依赖特定的量化家族和辅助资产">2. 文件与打包层：依赖特定的量化家族和辅助资产</a></li>
+      </ol>
+    </li>
+    <li><a href="#二牺牲通用性换来了什么strata-的核心特性">二、牺牲通用性换来了什么？Strata 的核心特性</a>
+      <ol>
+        <li><a href="#1-不按层卸载而是按专家做三级存储分层">1. 不按“层”卸载，而是按“专家”做三级存储分层</a></li>
+        <li><a href="#2-自研融合算子--推测解码加速">2. 自研融合算子 + 推测解码加速</a></li>
+        <li><a href="#3-原生面向本地-coding-agent-的接口设计">3. 原生面向本地 Coding Agent 的接口设计</a></li>
+      </ol>
+    </li>
+    <li><a href="#三对比-ollamalm-studio三者怎么选">三、对比 Ollama、LM Studio：三者怎么选？</a></li>
+    <li><a href="#四本地怎么部署简明步骤">四、本地怎么部署？简明步骤</a>
+      <ol>
+        <li><a href="#1-先看硬件底线">1. 先看硬件底线</a></li>
+        <li><a href="#2-一键安装-cli-与运行环境">2. 一键安装 CLI 与运行环境</a></li>
+        <li><a href="#3-先演练再下载dry-run">3. 先演练再下载（Dry Run）</a></li>
+        <li><a href="#4-启动模型与本地服务">4. 启动模型与本地服务</a></li>
+        <li><a href="#5-接入聊天界面或编程工具">5. 接入聊天界面或编程工具</a></li>
+      </ol>
+    </li>
+    <li><a href="#小结">小结</a></li>
+  </ol>
+</nav>
+    </details>
+    
+
+    <section class="article-content">
+    
+    
+    <p>这不是 Strata 没做好兼容性，而是它为了在消费级电脑上跑动百亿、千亿级稀疏 MoE（Mixture-of-Experts，混合专家）模型，主动放弃了“万能加载器”这条路。</p>
+<h2 id="一模型适配为什么不能直接用-hugging-face-裸模型">一、模型适配：为什么不能直接用 Hugging Face 裸模型？
+</h2><p>在 <code>llama.cpp</code> 的生态里，大家养成了一个直觉：只要一个模型转成了 <code>.gguf</code>，丢给 LM Studio 或 Ollama 基本就能跑。但 Strata 的仓库讨论里有一句很直白的话：<strong>GGUF 只是容器格式，不是万能架构适配器。</strong></p>
+<p>把 Strata 的限制拆成两层来看，就很容易理解它为什么“挑食”：</p>
+<h3 id="1-架构层按特定模型硬写的执行路径">1. 架构层：按特定模型硬写的执行路径
+</h3><p>Ollama 和 LM Studio 底层主要依赖 <code>llama.cpp</code>（或苹果平台的 MLX），走的是“通用推理底座”路线——尽可能把各种 Transformer 变体抽象到一套通用图计算里，所以新模型发布没几天就能兼容。</p>
+<p>Strata 反其道而行之。它的 C++ 推理引擎把核心执行路径按特定 MoE 架构拆分并手写优化（比如代码里直接区分 <code>qwen35</code>、Flash-Next 等原生路由），同时针对这些特定结构编写了高度融合的 GPU/CPU 算子（CUDA、HIP、Intel SYCL/Level Zero、Apple Metal）。</p>
+<p>这意味着：</p>
+<ul>
+<li>没在引擎里实现对应执行路径的模型架构，哪怕文件后缀是 <code>.gguf</code>，Strata 也跑不起来。</li>
+<li>它最早几乎是专门为 125B 参数的 <code>Qwen3.8-Flash-Next</code> 打造的，后来才逐步扩展出支持列表（如 <code>Qwen4-35B-A3B</code>、<code>Qwen3.6-35B-A3B</code>、<code>DeepSeek-V4-Flash</code>、<code>Tencent Hy4-Flash</code>、<code>Inkling 2 Mini</code> 等，具体以仓库的 <code>docs/MODELS.md</code> 为准）。</li>
+<li>只有和已支持模型共享<strong>完全相同架构、Tokenizer 和 MTP（多 Token 预测）层</strong>的衍生微调模型（例如 <code>Ornith-1.5-35B-A3B</code> 复用 <code>Qwen3.6-35B-A3B</code> 的路径），才能直接沿用现成适配。</li>
+</ul>
+<h3 id="2-文件与打包层依赖特定的量化家族和辅助资产">2. 文件与打包层：依赖特定的量化家族和辅助资产
+</h3><p>就算你选的模型架构在支持列表里，直接从 Hugging Face 下载一份普通的开源 <code>safetensors</code> 或路边常见 K-quant GGUF，大概率还是跑不顺甚至直接报错。</p>
+<p>因为 Strata 运行时要跨显存、内存和硬盘调度专家权重，它对张量排布、量化格式和配套文件有明确要求。目前它支持的模型通常按“量化家族（<code>--family</code>）”组织，托管在 Hugging Face 的 <code>strata-engine</code>、<code>unsloth</code> 等专门打包好的仓库里：</p>
+<div class="rich-cards rich-cards--columns-2">
+<section class="rich-card">
+    <strong class="rich-card__title">GSQ-RCO / Native</strong>
+    <p>针对超大 MoE 压缩的极低比特包（如 <code>IQ2_XS</code>、<code>IQ3_XXS</code>、<code>IQ3_S</code>），主打在消费级内存里塞下百亿级专家库。</p>
+
+</section>
+
+<section class="rich-card">
+    <strong class="rich-card__title">unsloth</strong>
+    <p>保持更高精度的 4-bit 到 8-bit 量化包（如 <code>UD-Q4_K_XL</code>、<code>UD-Q5_K_XL</code>、<code>UD-Q6_K_XL</code>），输出质量更好，但更吃系统内存。</p>
+
+</section>
+
+<section class="rich-card">
+    <strong class="rich-card__title">gyro</strong>
+    <p>采用旋转基网格编码并搭配 SSD 上的 n-gram 查找表（<code>Gyro-S</code>、<code>Gyro-M</code>），专门用来压低内存门槛。</p>
+
+</section>
+
+<section class="rich-card">
+    <strong class="rich-card__title">nvfp4</strong>
+    <p>面向支持硬件 4-bit 加速的 NVIDIA 显卡，直接保持 NVFP4 格式运行。</p>
+
+</section>
+
+</div>
+
+<p>此外，部分模型配置还会通过 JSON 把主干 GGUF、路由/辅助文件（如 <code>--ple-gguf</code>）或推测解码表绑定在一起，而不是单靠一个模型文件打天下。好在如果你只是想叠加自己的微调行为，Strata 也在推进加载时挂载标准 <code>llama.cpp</code> GGUF LoRA 适配器（<code>adapter.type = lora</code>）的支持，不需要为每个微调版本重做引擎适配。</p>
+<h2 id="二牺牲通用性换来了什么strata-的核心特性">二、牺牲通用性换来了什么？Strata 的核心特性
+</h2><p>既然这么挑模型，Strata 凭什么在开源社区火起来？因为它解决了一个 Ollama 和 LM Studio 一直很头疼的场景：<strong>怎么在只有一张 12GB～16GB 显存显卡的普通台式机或笔记本上，以可用的速度跑 100B+ 级别的稀疏 MoE 大模型。</strong></p>
+<h3 id="1-不按层卸载而是按专家做三级存储分层">1. 不按“层”卸载，而是按“专家”做三级存储分层
+</h3><p>传统本地推理框架遇到显存装不下时，做法是把模型按层（Layer）切开，一部分放 GPU，剩下的放内存（RAM）。这套做法对稠密模型还行，但遇到超大 MoE 就非常吃亏——每个 token 推理都要穿过所有层，只要有大量层落在内存里，PCIe 带宽和内存带宽就会立刻把生成速度拖垮。</p>
+<p>MoE 模型的特点是“总参数极大，但生成单个 token 时只激活极小一部分专家”（例如 125B 总参数里，单步活跃参数只有约 6B）。Strata 围绕这个特性重写了内存层级：</p>
+<pre tabindex="0"><code class="language-mermaid" data-lang="mermaid">flowchart LR
+  accTitle: 传统按层卸载与 Strata 专家三级分层对比
+  accDescr: 对比传统按层卸载在显存与内存间搬运的瓶颈，以及 Strata 将热点专家、完整专家库与查找表分别置于显存、内存与 SSD 的三级分层架构。
+
+  subgraph S1[&#34;传统按层卸载（Ollama / LM Studio 常见路径）&#34;]
+    direction TB
+    A1[&#34;GPU 显存：前 N 层完整权重&#34;] --&gt; A2[&#34;系统内存：剩余层完整权重&#34;]
+    A2 --&gt; A3[&#34;每步推理跨总线搬运，带宽容易成为瓶颈&#34;]:::note
+  end
+
+  subgraph S2[&#34;Strata 专家三级分层&#34;]
+    direction TB
+    B1[&#34;GPU 显存（12GB+）：注意力层 + 路由器 + 共享专家 + KV Cache + 热点专家动态缓存&#34;]
+    B2[&#34;系统内存（32GB–64GB+）：完整稀疏专家权重库，未命中时 CPU 并行计算&#34;]
+    B3[&#34;NVMe SSD（约 80GB）：模型权重与推测解码 / n-gram 查找表&#34;]
+    B1 &lt;--&gt; B2
+    B2 &lt;--&gt; B3
+  end
+</code></pre><p>简单说，GPU 显存不再傻傻地存几层死权重，而是把每步必用的注意力层、路由器、共享专家、KV Cache 留住，剩下的显存做成<strong>自适应热点专家缓存</strong>——谁被路由得勤，谁就留在显存里；冷门专家常驻系统内存，偶尔点到就让 CPU 并行算；SSD 则负责存放权重和快速查找表。</p>
+<h3 id="2-自研融合算子--推测解码加速">2. 自研融合算子 + 推测解码加速
+</h3><p>Strata 早期也借用过 <code>llama.cpp</code> / GGML 的部分解析和 Prompt 处理能力，但为了把特定 MoE 的吞吐压榨到极限，它逐步把核心计算（包括 Prompt 处理）迁移到了自研的融合 GPU kernel 上，覆盖 NVIDIA CUDA、AMD HIP、Intel Arc（SYCL/Level Zero）和 Apple Metal。</p>
+<p>在此基础上，它把**推测解码（Speculative Decoding）**做进了默认链路——利用模型自带的 MTP（Multi-Token Prediction）草稿层或 SSD 上的 n-gram 查找表“先猜几个 token，再让主模型一次验证”，把消费级硬件上原本卡顿的超大 MoE 推到了能日常对话和写代码的速度。</p>
+<h3 id="3-原生面向本地-coding-agent-的接口设计">3. 原生面向本地 Coding Agent 的接口设计
+</h3><p>Strata 启动后不只是给你一个网页聊天框，它会直接在本地（默认 <code>http://127.0.0.1:8080</code>）同时暴露两套接口：</p>
+<ul>
+<li><strong>OpenAI 兼容接口</strong>（<code>/v1/chat/completions</code>）</li>
+<li><strong>Anthropic 兼容接口</strong>（<code>/v1/messages</code>）</li>
+</ul>
+<p>同时还内置了硬件负载监控面板（实时看 VRAM、RAM、CPU 占用）和 MCP（Model Context Protocol）支持。对于日常使用 Claude Code、Codex CLI、OpenCode 或 Cursor 的开发者来说，不需要再套一层协议转换代理，直接把本地端口填进去就能把大模型接进终端工作流。</p>
+<h2 id="三对比-ollamalm-studio三者怎么选">三、对比 Ollama、LM Studio：三者怎么选？
+</h2><p>把这三个工具放在一起看，其实它们不是谁替代谁的关系，而是<strong>通用工作台</strong>和<strong>特种引擎</strong>的分工。</p>
+<div class="table-wrapper"><table>
+	<thead>
+			<tr>
+					<th>维度</th>
+					<th>Ollama</th>
+					<th>LM Studio</th>
+					<th>Strata</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td><strong>核心定位</strong></td>
+					<td>轻量级本地模型服务与 CLI 守护进程</td>
+					<td>桌面端通用模型工作台与可视化管理</td>
+					<td>消费级硬件运行超大稀疏 MoE 的专精引擎</td>
+			</tr>
+			<tr>
+					<td><strong>底层路线</strong></td>
+					<td>以 <code>llama.cpp</code> 为主，兼顾通用生态</td>
+					<td>以 <code>llama.cpp</code> / MLX 为主，通用兼容性强</td>
+					<td>自研 C++ 引擎与融合算子，按架构特化</td>
+			</tr>
+			<tr>
+					<td><strong>Hugging Face 通用模型</strong></td>
+					<td>支持拉取通用 GGUF 与标准模型库</td>
+					<td>极佳，内置搜索，拖入绝大多数 GGUF 即可跑</td>
+					<td>不支持任意裸模型，需匹配已适配架构与打包家族</td>
+			</tr>
+			<tr>
+					<td><strong>超大 MoE（如 100B+）表现</strong></td>
+					<td>消费级单卡易 OOM 或因按层卸载严重掉速</td>
+					<td>同上，受限于通用卸载策略</td>
+					<td>核心主场，靠专家热缓存 + 内存/SSD 分层跑出可用速度</td>
+			</tr>
+			<tr>
+					<td><strong>本地 API 兼容</strong></td>
+					<td>OpenAI 兼容 + 自有 REST API</td>
+					<td>OpenAI 兼容 API</td>
+					<td>OpenAI + Anthropic 双兼容 API，带 MCP 支持</td>
+			</tr>
+			<tr>
+					<td><strong>上手门槛</strong></td>
+					<td>很低，一条命令跑起来</td>
+					<td>最低，纯图形界面点选</td>
+					<td>中等偏低，提供一键脚本与引导式 TUI，但对硬件配置更敏感</td>
+			</tr>
+	</tbody>
+</table></div>
+<aside class="rich-callout rich-callout--tip">
+    <strong>三者怎么选</strong>
+    <ul>
+<li><strong>日常跑 7B～32B 稠密模型、追求省心和脚本集成</strong>：继续用 <strong>Ollama</strong>。</li>
+<li><strong>喜欢逛 Hugging Face 尝鲜各种社区 GGUF、需要直观调参界面</strong>：<strong>LM Studio</strong> 依然最顺手。</li>
+<li><strong>手里有 12GB+ 显存和 64GB 内存（或大统一内存 Mac），想在本地死磕百亿级 MoE 大模型来接编程 Agent</strong>：<strong>Strata</strong> 才值得专门装一套。</li>
+</ul>
+
+</aside>
+
+<h2 id="四本地怎么部署简明步骤">四、本地怎么部署？简明步骤
+</h2><p>Strata 的部署比想象中简单，作者把环境检测和权重拉取都包进了 <code>strata launch</code> 引导工具里。不过动手前，先对照一下硬件门槛，避免下完几十 GB 发现内存爆掉。</p>
+<h3 id="1-先看硬件底线">1. 先看硬件底线
+</h3><div class="rich-cards rich-cards--columns-3">
+<dl class="rich-metric">
+    <dt>推荐显卡显存</dt>
+    <dd><strong>12&#43;</strong> <span>GB</span></dd>
+    <dd class="rich-caption">NVIDIA / AMD / Intel Arc 或统一内存</dd>
+</dl>
+
+<dl class="rich-metric">
+    <dt>主力系统内存</dt>
+    <dd><strong>64</strong> <span>GB</span></dd>
+    <dd class="rich-caption">32GB 为勉强起步，125B 主力包建议 64GB&#43;</dd>
+</dl>
+
+<dl class="rich-metric">
+    <dt>预留硬盘空间</dt>
+    <dd><strong>~80</strong> <span>GB</span></dd>
+    <dd class="rich-caption">NVMe SSD，存放权重与查找表</dd>
+</dl>
+
+</div>
+
+<p>不同量化档位对“内存 + 显存”的合计占用跨度很大。以官方给出的 125B 主力模型参考值为例，<code>Q2_0</code> 约需 37.6 GB，而接近全匹配质量的 <code>IQ3_S</code> 需要约 54.8 GB（基本要求干净的 64GB 内存环境）：</p>
+<figure class="rich-chart">
+    <figcaption id="chart-77847fe7c65ef60d6d9bba038ad2c8b4-3-caption"><strong>Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考</strong> <span>（GB）</span></figcaption>
+    <div class="rich-chart__scroll" tabindex="0" role="region" aria-label="Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考，可横向滚动">
+    <svg viewBox="0 0 640 209" role="img" aria-labelledby="chart-77847fe7c65ef60d6d9bba038ad2c8b4-3-title chart-77847fe7c65ef60d6d9bba038ad2c8b4-3-desc">
+        <title id="chart-77847fe7c65ef60d6d9bba038ad2c8b4-3-title">Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考</title>
+        <desc id="chart-77847fe7c65ef60d6d9bba038ad2c8b4-3-desc">单位：GB。Q2_0（最轻）：37.6；IQ2_XS：39.2；IQ3_XXS：47；IQ3_S（接近全匹配质量）：54.8；完整数据见下表。</desc><line x1="150" x2="150" y1="20" y2="179" class="rich-chart__axis"/><text x="140" y="38" text-anchor="end">Q2_0（最轻）</text>
+                <rect x="150" y="20" width="288.17518248175185" height="25" class="rich-chart__bar"><title>Q2_0（最轻）：37.6 GB</title></rect>
+                <text x="580" y="38">37.6</text><text x="140" y="74" text-anchor="end">IQ2_XS</text>
+                <rect x="150" y="56" width="300.4379562043796" height="25" class="rich-chart__bar"><title>IQ2_XS：39.2 GB</title></rect>
+                <text x="580" y="74">39.2</text><text x="140" y="110" text-anchor="end">IQ3_XXS</text>
+                <rect x="150" y="92" width="360.2189781021898" height="25" class="rich-chart__bar"><title>IQ3_XXS：47 GB</title></rect>
+                <text x="580" y="110">47</text><text x="140" y="146" text-anchor="end">IQ3_S（接近全匹配质量）</text>
+                <rect x="150" y="128" width="420" height="25" class="rich-chart__bar"><title>IQ3_S（接近全匹配质量）：54.8 GB</title></rect>
+                <text x="580" y="146">54.8</text><text x="150" y="201" text-anchor="middle">0</text></svg>
+    </div>
+    <p class="rich-caption">来源与口径：Niko1221/Strata 官方文档参考值（RAM &#43; VRAM 合计占用，不含操作系统与其他常驻进程开销）</p>
+    <details class="rich-details rich-chart__data"><summary>查看完整数据</summary>
+        <div class="table-wrapper"><table><caption>Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考（GB）</caption><thead><tr><th scope="col">项目</th><th scope="col">数值</th></tr></thead><tbody>
+        <tr><th scope="row">Q2_0（最轻）</th><td>37.6</td></tr><tr><th scope="row">IQ2_XS</th><td>39.2</td></tr><tr><th scope="row">IQ3_XXS</th><td>47</td></tr><tr><th scope="row">IQ3_S（接近全匹配质量）</th><td>54.8</td></tr>
+        </tbody></table></div>
+    </details>
+</figure>
+<h3 id="2-一键安装-cli-与运行环境">2. 一键安装 CLI 与运行环境
+</h3><p><strong>Windows（PowerShell）</strong>：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="nb">irm </span><span class="n">-TimeoutSec</span> <span class="mf">120</span> <span class="n">https</span><span class="err">:</span><span class="p">//</span><span class="n">github</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">Niko1221</span><span class="p">/</span><span class="n">Strata</span><span class="p">/</span><span class="n">releases</span><span class="p">/</span><span class="n">latest</span><span class="p">/</span><span class="n">download</span><span class="p">/</span><span class="n">install</span><span class="p">.</span><span class="py">ps1</span> <span class="p">|</span> <span class="nb">iex
+</span></span></span></code></pre></div><p>执行完成后，<strong>务必新开一个终端窗口</strong>，让环境变量生效。</p>
+<p><strong>Linux / macOS（Terminal）</strong>：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">curl -fsSL --connect-timeout <span class="m">15</span> --max-time <span class="m">120</span> https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh <span class="o">&amp;&amp;</span> sh install.sh
+</span></span></code></pre></div><h3 id="3-先演练再下载dry-run">3. 先演练再下载（Dry Run）
+</h3><p>因为超大 MoE 的权重动辄几十 GB，建议先用 <code>--plan</code> 模式测算一下自己的显存和内存够不够装，这个命令不会下载模型文件：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">strata launch --plan --family qwen --model iq2_xs
+</span></span></code></pre></div><h3 id="4-启动模型与本地服务">4. 启动模型与本地服务
+</h3><p>确认配置没问题后，可以直接启动交互式引导界面，让它自动检测显卡和内存并推荐合适的量化包：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">strata launch
+</span></span></code></pre></div><p>如果你已经明确知道要拉哪个家族和量化版本，也可以直接指定参数，或者加上 <code>--yes --no-tui</code> 做无头静默启动：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl"><span class="c1"># 指定 unsloth 量化家族启动</span>
+</span></span><span class="line"><span class="cl">strata launch --family unsloth --model UD-Q5_K_XL
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1"># 配置固定后跳过交互界面直接启动</span>
+</span></span><span class="line"><span class="cl">strata launch --yes --no-tui
+</span></span></code></pre></div><h3 id="5-接入聊天界面或编程工具">5. 接入聊天界面或编程工具
+</h3><p>服务跑起来后，默认会监听 <code>http://127.0.0.1:8080</code>：</p>
+<ul>
+<li>浏览器直接打开本地地址，就能用内置的网页聊天界面和实时硬件监控面板。</li>
+<li>如果要接 Claude Code、OpenCode、Codex CLI 或其他客户端，直接把 Base URL 指向 <code>http://127.0.0.1:8080/v1</code>（OpenAI 协议）或 <code>http://127.0.0.1:8080</code>（Anthropic <code>/v1/messages</code> 协议）即可。</li>
+</ul>
+<h2 id="小结">小结
+</h2><p>回到最初的问题：Strata 确实挑模型，它不是用来取代 Ollama 或 LM Studio 当“万能模型播放器”的。它的思路很工程化——既然消费级机器的显存和带宽就摆在那里，通用底座怎么调都很难把 100B+ MoE 跑顺，不如只挑少数最有价值的稀疏 MoE 架构，从存储分层到 GPU 算子彻底特化。</p>
+<p>如果你平时就跑些 8B、14B、32B 的常用模型，完全没必要折腾它；但如果你想在自己的游戏主机或大内存 Mac 上，把百亿级 MoE 真正用进本地代码助手里，Strata 是目前思路最激进、也最值得试一试的新框架。</p>
+<details class="article-notes">
+    <summary>写作附记</summary>
+    <div class="article-notes__content">
+        <h3 id="原始提示词">原始提示词
+</h3><blockquote>
+<p>strata 能用的模型是不是都要单独适配，不能直接用 hg 直接下载的模型，对比 lmstudio、ollama，这个新框架的特性是什么，简单说下本地怎么部署的</p>
+</blockquote>
+    </div>
+</details>
+</section>
+
+
+    <footer class="article-footer">
+    
+    
+
+    
+</footer>
+
+
+    <link rel="modulepreload" href="/ts/mermaid-render.58919d293298f993c4fdbadb418b556bdb7aa7da40efe43198e8f2b62c874c53.js">
+    <span hidden data-mermaid-runtime="/ts/mermaid-render.58919d293298f993c4fdbadb418b556bdb7aa7da40efe43198e8f2b62c874c53.js"></span><script src="/ts/diagram-viewer.e6e8acd4d765e4da81ce9a52daff34807b010d69c34a93abfa0acdd0cad1e3ce.js" integrity="sha256-5uis1Ndl5NqBzppS2v80gHsBDWnDSpOr&#43;grN0MrR484=" defer></script>
+</article>
+
+
+<dialog class="article-toc-dialog" id="article-toc-dialog" aria-labelledby="article-toc-dialog-title">
+    <div class="article-toc-dialog__header">
+        <h2 id="article-toc-dialog-title">目录</h2>
+        <button type="button" data-article-toc-close aria-label="关闭目录">×</button>
+    </div>
+    <div class="article-toc-dialog__body" data-article-toc-slot></div>
+</dialog>
+<script src="/ts/article-tools.d4dd2dfd6e2489d8131371e2cd1785794770ebad643d4caa03ef852988b8477e.js" integrity="sha256-1N0t/W4kidgTE3HizReFeUdw661kPUyqA&#43;&#43;FKYi4R34=" defer></script>
+
+    <footer class="site-footer">
+    <section class="copyright">
+        &copy; 
+        
+            2019 - 
+        
+        2026 向叔记事簿
+    </section>
+    
+    <section class="powerby">
+        
+            金融IT程序员的瞎折腾、日常生活的碎碎念 <br/>
+        使用 <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> 构建 <br />
+        主题 <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> 由 <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a> 设计
+    </section>
+</footer>
+
+    
+</main><button
+    class="back-to-top"
+    type="button"
+    data-back-to-top
+    aria-label="回到顶部"
+    title="回到顶部"
+    hidden
+>
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m5 14 7-7 7 7" />
+    </svg>
+</button>
+<script
+                src="https://cdn.jsdelivr.net/npm/node-vibrant@3.1.6/dist/vibrant.min.js"
+                integrity="sha256-awcR2jno4kI5X0zL8ex0vi2z&#43;KMkF24hUW8WePSA9HM="
+                crossorigin="anonymous"
+                
+            ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
+<script>
+    (function () {
+        const customFont = document.createElement('link');
+        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
+
+        customFont.type = "text/css";
+        customFont.rel = "stylesheet";
+
+        document.head.appendChild(customFont);
+    }());
+</script>
+<script src="/ts/site-shell.2e4a1b5f4998b28f96056611f3d391b5087a00355c96d82913d7da235f25ad3e.js" integrity="sha256-LkobX0mYso&#43;WBWYR89ORtQh6ADVcltgpE9faI18lrT4=" defer></script>
+</body>
+</html>
