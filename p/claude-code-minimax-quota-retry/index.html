@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/p/claude-code-minimax-quota-retry/'>
 
-<link rel="stylesheet" href="/scss/style.min.a910a99b122f614dba50f381dd2af35a703fcc897cd36dd8d4f38bb523902f8f.css"><meta property='og:title' content="让 Claude Code 等到 MiniMax 额度恢复">
+<link rel="stylesheet" href="/scss/style.min.5d0396445679ad053d0574f37b79852dd56c20442b05b0904ac62e62db680fd4.css"><meta property='og:title' content="让 Claude Code 等到 MiniMax 额度恢复">
 <meta property='og:description' content="晚上九点多，我让 Claude Code「继续」。它自己重试了十次，最后停在下面两行。\nAPI Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056) Goal paused · the request was rate limited · send a message to retry 按我当时这个账户的重置时刻，下一次能试的是北京时间零点。要是终端还开着，我希望它零点后自己接着做，顺便在窗口里告诉我到底有没有排上。这次我在 Windows 的 Claude Code 2.1.337 上加了一条用户级钩子。原生重试耗尽、当前轮次最终报出 MiniMax 的 2056 时，钩子接手等待。每个会话只有一个进程负责计时和唤醒。\n">
 <meta property='og:url' content='https://ttf248.life/p/claude-code-minimax-quota-retry/'>
 <meta property='og:site_name' content='向叔记事簿'>
@@ -54,7 +54,7 @@
     })();
 </script>
 
-    <a class="skip-link" href="#main-content">{ T "site.skipToContent" }</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"虚线","diagramCanvas":"图形画布；方向键移动，加减号缩放，0 复位","diagramCaption":"流程与关系图 {{ .index }}","diagramFailed":"图形暂未绘制成功，请阅读源码或重试。","diagramLoading":"正在加载并绘制流程图…","diagramPreparing":"正在准备流程图…","diagramSource":"图形源码","diagramZoom":"缩放 {{ .scale }}%；拖动画布或用方向键移动，0 复位。","lessBy":"{{ .name }}少 {{ .amount }} {{ .unit }}","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"重新绘图","sameCost":"两方案成本相同","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"实线","zoomIn":"放大","zoomOut":"缩小","zoomReset":"复位"}</script><header class="site-header">
+    <a class="skip-link" href="#main-content">跳到主要内容</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"虚线","diagramCanvas":"图形画布；方向键移动，加减号缩放，0 复位","diagramCaption":"流程与关系图 {{ .index }}","diagramFailed":"图形暂未绘制成功，请阅读源码或重试。","diagramLoading":"正在加载并绘制流程图…","diagramPreparing":"正在准备流程图…","diagramSource":"图形源码","diagramZoom":"缩放 {{ .scale }}% · 放大后可拖动，方向键移动，0 复位。","lessBy":"{{ .name }}少 {{ .amount }} {{ .unit }}","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"重新绘图","sameCost":"两方案成本相同","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"实线","zoomIn":"放大","zoomOut":"缩小","zoomReset":"复位"}</script><header class="site-header">
     <div class="site-header__inner" data-mobile-header>
         <a class="site-header__brand" href="/" aria-label="向叔记事簿 首页">
             <span class="site-header__title">向叔记事簿</span>
@@ -536,50 +536,47 @@
 </h2><p>我起了一个只监听 <code>127.0.0.1</code> 的 Anthropic 兼容模拟接口，用单独的 <code>CLAUDE_CONFIG_DIR</code>、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 <code>429</code>、<code>rate_limit_error</code> 和原样的 <code>(2056)</code> 错误。测试阶段用 <code>CLAUDE_CODE_MAX_RETRIES=0</code> 和模拟响应的 <code>X-Should-Retry: false</code> 提前走到最终失败。正式配置沿用原生重试。</p>
 <p>测试启动器只把脚本的重试时间缩短，CLI 的所有模型请求走本机模拟接口。第一版集成测试用 3 秒验证唤醒，最终版拉到 13 秒，让终端有时间显示并刷新倒计时。模拟服务只对包含 <code>[MiniMax 2056]</code> 续跑标记的请求返回成功流，流里有固定的 <code>MOCK-RECOVERY-OK</code>。我同时看终端、Claude Code 调试日志和服务端 HTTP 状态。</p>
 <div class="table-wrapper"><table>
-	<thead>
-			<tr>
-					<th>验收项</th>
-					<th>操作</th>
-					<th>结果</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td>时间与报错分流</td>
-					<td>测五个时刻附近、跨天跨年、UTC 转北京时间、普通 429、<code>2062</code> 和其他服务地址</td>
-					<td>只有指定的 MiniMax 报错进入定点等待</td>
-			</tr>
-			<tr>
-					<td>同一会话并发</td>
-					<td>同一轮同时启动 12 个钩子调用；随后给同一会话的新请求并发再发 6 个事件</td>
-					<td>只有一个进程计时，沿用原时间，最后只发出一次唤醒</td>
-			</tr>
-			<tr>
-					<td>不同会话与异常退出</td>
-					<td>两个会话同时等待，另外终止一个测试计时进程后重发事件</td>
-					<td>两个会话各自等待，进程退出后系统释放锁，后续事件能接管</td>
-			</tr>
-			<tr>
-					<td>原窗口热加载</td>
-					<td>在已有会话第一次报错后写用户设置，再在同一窗口发起新请求</td>
-					<td>调试日志记录设置更新，新请求的报错和续跑落在同一会话中</td>
-			</tr>
-			<tr>
-					<td>状态栏与 <code>/goal</code></td>
-					<td>让真实 CLI 看到模拟 <code>2056</code>，等完 13 秒</td>
-					<td>终端先显示 <code>Goal paused</code> 和倒计时，再发出新模型请求并收到 200</td>
-			</tr>
-			<tr>
-					<td>上下文口径与重试回执</td>
-					<td>模拟 256k 输入和 512k 压缩窗口，再用回环接口跑一次失败到成功</td>
-					<td>模型窗口占用显示 26%，压缩进度显示 50%，同一会话在收到模型响应后才显示回执</td>
-			</tr>
-			<tr>
-					<td>非交互边界</td>
-					<td>给 <code>claude -p</code> 同样的模拟错误</td>
-					<td>命令报错后退出</td>
-			</tr>
-	</tbody>
+    <thead>
+        <tr><th scope="col">验收项</th><th scope="col">操作</th><th scope="col">结果</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>时间与报错分流</td>
+            <td>测五个时刻附近、跨天跨年、UTC 转北京时间、普通 429、<code>2062</code> 和其他服务地址</td>
+            <td>只有指定的 MiniMax 报错进入定点等待</td>
+        </tr>
+        <tr>
+            <td>同一会话并发</td>
+            <td>同一轮同时启动 12 个钩子调用；随后给同一会话的新请求并发再发 6 个事件</td>
+            <td>只有一个进程计时，沿用原时间，最后只发出一次唤醒</td>
+        </tr>
+        <tr>
+            <td>不同会话与异常退出</td>
+            <td>两个会话同时等待，另外终止一个测试计时进程后重发事件</td>
+            <td>两个会话各自等待，进程退出后系统释放锁，后续事件能接管</td>
+        </tr>
+        <tr>
+            <td>原窗口热加载</td>
+            <td>在已有会话第一次报错后写用户设置，再在同一窗口发起新请求</td>
+            <td>调试日志记录设置更新，新请求的报错和续跑落在同一会话中</td>
+        </tr>
+        <tr>
+            <td>状态栏与 <code>/goal</code></td>
+            <td>让真实 CLI 看到模拟 <code>2056</code>，等完 13 秒</td>
+            <td>终端先显示 <code>Goal paused</code> 和倒计时，再发出新模型请求并收到 200</td>
+        </tr>
+        <tr>
+            <td>上下文口径与重试回执</td>
+            <td>模拟 256k 输入和 512k 压缩窗口，再用回环接口跑一次失败到成功</td>
+            <td>模型窗口占用显示 26%，压缩进度显示 50%，同一会话在收到模型响应后才显示回执</td>
+        </tr>
+        <tr>
+            <td>非交互边界</td>
+            <td>给 <code>claude -p</code> 同样的模拟错误</td>
+            <td>命令报错后退出</td>
+        </tr>
+    </tbody>
 </table></div>
 <details class="rich-details">
     <summary>为什么第二条请求不能直接放行</summary>
@@ -670,7 +667,7 @@
     </div>
     <div class="article-toc-dialog__body" data-article-toc-slot></div>
 </dialog>
-<script src="/ts/article-tools.d4dd2dfd6e2489d8131371e2cd1785794770ebad643d4caa03ef852988b8477e.js" integrity="sha256-1N0t/W4kidgTE3HizReFeUdw661kPUyqA&#43;&#43;FKYi4R34=" defer></script>
+<script src="/ts/article-tools.ad8cd5accd4ee8d22d1642bafb25be2d597e853c60c98dd6ee1be1f32089d6ca.js" integrity="sha256-rYzVrM1O6NItFkK6&#43;yW&#43;LVl&#43;hTxgyY3W7hvh8yCJ1so=" defer></script>
 
     
     

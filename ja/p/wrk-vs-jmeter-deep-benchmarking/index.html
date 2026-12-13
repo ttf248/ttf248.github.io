@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/'>
 
-<link rel="stylesheet" href="/scss/style.min.a910a99b122f614dba50f381dd2af35a703fcc897cd36dd8d4f38bb523902f8f.css"><meta property='og:title' content="HTTP 負荷試験は wrk と JMeter のどちらを選ぶか">
+<link rel="stylesheet" href="/scss/style.min.5d0396445679ad053d0574f37b79852dd56c20442b05b0904ac62e62db680fd4.css"><meta property='og:title' content="HTTP 負荷試験は wrk と JMeter のどちらを選ぶか">
 <meta property='og:description' content="HTTP サービスに負荷をかけるとき、技術チームがまず手に取る 2 つのツールが wrk と JMeter だ。\nこの 2 つのツールへの印象は、次のような単純な直感的なものだ：wrk は 1 本のスレッドで大量の接続を担いでエンドポイントを叩きつける傾向があり、JMeter は短結合のテストで使われることが多い。設定で長結合に直すこともできる。この直感は表面を捉えているだけだが、実際にアーキテクチャを選んだり発圧側のボトルネックを追い込んだりするとき、両者の挙動を左右するのは根幹の並行モデルと設計目標なのだ。\n">
 <meta property='og:url' content='https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/'>
 <meta property='og:site_name' content='向叔の手帳'>
@@ -54,7 +54,7 @@
     })();
 </script>
 
-    <a class="skip-link" href="#main-content">{ T "site.skipToContent" }</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"破線","diagramCanvas":"図形キャンバス。矢印キーで移動、＋と－で拡大縮小、0 でリセット","diagramCaption":"フローと関係図 {{ .index }}","diagramFailed":"図を描画できませんでした。ソースを読むか再試行してください。","diagramLoading":"図を読み込んで描画しています…","diagramPreparing":"図を準備しています…","diagramSource":"図のソース","diagramZoom":"ズーム {{ .scale }}%。キャンバスをドラッグするか矢印キーで移動、0 でリセット。","lessBy":"{{ .name }} の方が {{ .amount }} {{ .unit }} 安い","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"再描画","sameCost":"両プランのコストは同じ","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"実線","zoomIn":"拡大","zoomOut":"縮小","zoomReset":"リセット"}</script><header class="site-header">
+    <a class="skip-link" href="#main-content">メインコンテンツへ移動</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"破線","diagramCanvas":"図形キャンバス。矢印キーで移動、＋と－で拡大縮小、0 でリセット","diagramCaption":"フローと関係図 {{ .index }}","diagramFailed":"図を描画できませんでした。ソースを読むか再試行してください。","diagramLoading":"図を読み込んで描画しています…","diagramPreparing":"図を準備しています…","diagramSource":"図のソース","diagramZoom":"ズーム {{ .scale }}% · 拡大後にドラッグ、矢印キーで移動、0 でリセット。","lessBy":"{{ .name }} の方が {{ .amount }} {{ .unit }} 安い","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"再描画","sameCost":"両プランのコストは同じ","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"実線","zoomIn":"拡大","zoomOut":"縮小","zoomReset":"リセット"}</script><header class="site-header">
     <div class="site-header__inner" data-mobile-header>
         <a class="site-header__brand" href="/ja/" aria-label="向叔の手帳 ホーム">
             <span class="site-header__title">向叔の手帳</span>
@@ -507,45 +507,42 @@
 <p>一方 <code>wrk</code> は、そもそも <strong>HTTP/1.1 の Keep-Alive を極限まで長結合で再利用するためのもの</strong>として設計されている。起動時に <code>-c</code> 本の接続を張って以降ずっと使い切り続けるので、理想的な接続状態で被試験エンドポイントが処理できる天井をそのまま押し出す。</p>
 <h2 id="中核となる比較軸">中核となる比較軸
 </h2><div class="table-wrapper"><table>
-	<thead>
-			<tr>
-					<th>比較軸</th>
-					<th>wrk</th>
-					<th>JMeter</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td>根幹の実装</td>
-					<td>C + LuaJIT（<code>epoll</code> / <code>kqueue</code> イベント駆動）</td>
-					<td>Java（JVM マルチスレッド、1 仮想ユーザー 1 スレッド）</td>
-			</tr>
-			<tr>
-					<td>単機の発圧能力</td>
-					<td>非常に高い、単機で数万〜数十万 QPS を楽に出せる</td>
-					<td>比較的低い、大規模な並行には複数機の分散試験（Master/Slave）が必要</td>
-			</tr>
-			<tr>
-					<td>接続モデルの嗜好</td>
-					<td>本来から極限まで長結合を再利用（Keep-Alive）</td>
-					<td>デフォルトで Keep-Alive、短結合に切り替えて接続の嵐を再現することも可能</td>
-			</tr>
-			<tr>
-					<td>業務オーケストレーション能力</td>
-					<td>弱い、Lua スクリプトによる軽量な動的パラメータライズに依存</td>
-					<td>非常に強い、ログイン認証、値の抽出、条件分岐、複雑なアサーションに対応</td>
-			</tr>
-			<tr>
-					<td>プロトコル対応</td>
-					<td>HTTP / HTTPS に特化</td>
-					<td>HTTP、WebSocket、JDBC、TCP、Kafka、gRPC など</td>
-			</tr>
-			<tr>
-					<td>レポート出力</td>
-					<td>簡潔なターミナルサマリー（QPS、平均レイテンシ、パーセンタイル）</td>
-					<td>完全な HTML レポート、トレンドグラフ、監視プラグイン</td>
-			</tr>
-	</tbody>
+    <thead>
+        <tr><th scope="col">比較軸</th><th scope="col">wrk</th><th scope="col">JMeter</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>根幹の実装</td>
+            <td>C + LuaJIT（<code>epoll</code> / <code>kqueue</code> イベント駆動）</td>
+            <td>Java（JVM マルチスレッド、1 仮想ユーザー 1 スレッド）</td>
+        </tr>
+        <tr>
+            <td>単機の発圧能力</td>
+            <td>非常に高い、単機で数万〜数十万 QPS を楽に出せる</td>
+            <td>比較的低い、大規模な並行には複数機の分散試験（Master/Slave）が必要</td>
+        </tr>
+        <tr>
+            <td>接続モデルの嗜好</td>
+            <td>本来から極限まで長結合を再利用（Keep-Alive）</td>
+            <td>デフォルトで Keep-Alive、短結合に切り替えて接続の嵐を再現することも可能</td>
+        </tr>
+        <tr>
+            <td>業務オーケストレーション能力</td>
+            <td>弱い、Lua スクリプトによる軽量な動的パラメータライズに依存</td>
+            <td>非常に強い、ログイン認証、値の抽出、条件分岐、複雑なアサーションに対応</td>
+        </tr>
+        <tr>
+            <td>プロトコル対応</td>
+            <td>HTTP / HTTPS に特化</td>
+            <td>HTTP、WebSocket、JDBC、TCP、Kafka、gRPC など</td>
+        </tr>
+        <tr>
+            <td>レポート出力</td>
+            <td>簡潔なターミナルサマリー（QPS、平均レイテンシ、パーセンタイル）</td>
+            <td>完全な HTML レポート、トレンドグラフ、監視プラグイン</td>
+        </tr>
+    </tbody>
 </table></div>
 <h2 id="選定の落としどころ2-つのツールがそれぞれ担う役割">選定の落としどころ：2 つのツールがそれぞれ担う役割
 </h2><div class="rich-cards rich-cards--columns-2">
@@ -625,7 +622,7 @@
     </div>
     <div class="article-toc-dialog__body" data-article-toc-slot></div>
 </dialog>
-<script src="/ts/article-tools.d4dd2dfd6e2489d8131371e2cd1785794770ebad643d4caa03ef852988b8477e.js" integrity="sha256-1N0t/W4kidgTE3HizReFeUdw661kPUyqA&#43;&#43;FKYi4R34=" defer></script>
+<script src="/ts/article-tools.ad8cd5accd4ee8d22d1642bafb25be2d597e853c60c98dd6ee1be1f32089d6ca.js" integrity="sha256-rYzVrM1O6NItFkK6&#43;yW&#43;LVl&#43;hTxgyY3W7hvh8yCJ1so=" defer></script>
 
     
     

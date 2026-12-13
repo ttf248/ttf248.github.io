@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/en/p/claude-code-minimax-quota-retry/'>
 
-<link rel="stylesheet" href="/scss/style.min.a910a99b122f614dba50f381dd2af35a703fcc897cd36dd8d4f38bb523902f8f.css"><meta property='og:title' content="Let Claude Code Wait Until the MiniMax Quota Resets">
+<link rel="stylesheet" href="/scss/style.min.5d0396445679ad053d0574f37b79852dd56c20442b05b0904ac62e62db680fd4.css"><meta property='og:title' content="Let Claude Code Wait Until the MiniMax Quota Resets">
 <meta property='og:description' content="It was a bit past nine in the evening when I told Claude Code to &ldquo;continue&rdquo;. It retried ten times on its own, and then stopped at these two lines.\nAPI Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056) Goal paused · the request was rate limited · send a message to retry According to the reset time of the account I was on at that moment, the next attempt would be possible at midnight Beijing time. If the terminal were still open, I wanted it to pick the work back up by itself after midnight, and to tell me in the window whether it had actually made the schedule. So this time I added a user-level hook to Claude Code 2.1.337 on Windows. When the native retries run out and the current turn finally reports MiniMax&rsquo;s 2056, the hook takes over the waiting. Only one process per session is responsible for timing and for waking it up.\n">
 <meta property='og:url' content='https://ttf248.life/en/p/claude-code-minimax-quota-retry/'>
 <meta property='og:site_name' content='Uncle Xiang&#39;s Notebook'>
@@ -54,7 +54,7 @@
     })();
 </script>
 
-    <a class="skip-link" href="#main-content">{ T "site.skipToContent" }</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}: {{ .plans }}. {{ .comparison }}.","dashedLine":"Dashed line","diagramCanvas":"Diagram canvas; arrow keys to move, plus and minus to zoom, 0 to reset","diagramCaption":"Flow and relationship diagram {{ .index }}","diagramFailed":"The diagram could not be drawn. Read the source or try again.","diagramLoading":"Loading and drawing the diagram…","diagramPreparing":"Preparing the diagram…","diagramSource":"Diagram source","diagramZoom":"Zoom {{ .scale }}%; drag the canvas or use the arrow keys to move, 0 to reset.","lessBy":"{{ .name }} is {{ .amount }} {{ .unit }} cheaper","listSeparator":"; ","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"Redraw","sameCost":"Both plans cost the same","seriesLabel":"{{ .line }}: {{ .name }}","solidLine":"Solid line","zoomIn":"Zoom in","zoomOut":"Zoom out","zoomReset":"Reset"}</script><header class="site-header">
+    <a class="skip-link" href="#main-content">Skip to main content</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}: {{ .plans }}. {{ .comparison }}.","dashedLine":"Dashed line","diagramCanvas":"Diagram canvas; arrow keys to move, plus and minus to zoom, 0 to reset","diagramCaption":"Flow and relationship diagram {{ .index }}","diagramFailed":"The diagram could not be drawn. Read the source or try again.","diagramLoading":"Loading and drawing the diagram…","diagramPreparing":"Preparing the diagram…","diagramSource":"Diagram source","diagramZoom":"Zoom {{ .scale }}% · Zoom in to drag, use arrow keys to move, 0 to reset.","lessBy":"{{ .name }} is {{ .amount }} {{ .unit }} cheaper","listSeparator":"; ","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"Redraw","sameCost":"Both plans cost the same","seriesLabel":"{{ .line }}: {{ .name }}","solidLine":"Solid line","zoomIn":"Zoom in","zoomOut":"Zoom out","zoomReset":"Reset"}</script><header class="site-header">
     <div class="site-header__inner" data-mobile-header>
         <a class="site-header__brand" href="/en/" aria-label="Uncle Xiang&#39;s Notebook Home">
             <span class="site-header__title">Uncle Xiang&#39;s Notebook</span>
@@ -436,50 +436,47 @@
 </h2><p>I stood up an Anthropic-compatible mock interface listening only on <code>127.0.0.1</code>, and started a real Claude Code with a separate <code>CLAUDE_CONFIG_DIR</code>, a placeholder token, and a test working directory. The mock interface returns <code>429</code>, <code>rate_limit_error</code>, and the <code>(2056)</code> error verbatim. During the test stage I used <code>CLAUDE_CODE_MAX_RETRIES=0</code> and the mock response&rsquo;s <code>X-Should-Retry: false</code> to reach the final failure early. The production configuration keeps the native retries.</p>
 <p>The test launcher only shortens the script&rsquo;s retry time, while all of the CLI&rsquo;s model requests go through the local mock interface. The first integration test used 3 seconds to verify the wake-up; the final version stretched it to 13 seconds, so the terminal has time to display and refresh the countdown. The mock service only returns a success stream for requests that contain the <code>[MiniMax 2056]</code> resume marker, and that stream contains a fixed <code>MOCK-RECOVERY-OK</code>. I watched the terminal, the Claude Code debug log, and the server-side HTTP status at the same time.</p>
 <div class="table-wrapper"><table>
-	<thead>
-			<tr>
-					<th>Acceptance item</th>
-					<th>Operation</th>
-					<th>Result</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td>Timing and error routing</td>
-					<td>Test around the five scheduled times, across days and years, UTC to Beijing time, an ordinary 429, <code>2062</code>, and other service addresses</td>
-					<td>Only the specified MiniMax error enters the fixed-time wait</td>
-			</tr>
-			<tr>
-					<td>Concurrent events in one session</td>
-					<td>Start 12 hook invocations at the same time in the same turn; then send 6 more concurrent events for a new request in the same session</td>
-					<td>Only one process does the timing, the original time is reused, and only one wake-up is sent</td>
-			</tr>
-			<tr>
-					<td>Different sessions and abnormal exit</td>
-					<td>Two sessions wait at the same time; additionally terminate one test timer process and resend the event</td>
-					<td>The two sessions wait independently, the lock is released after the process exits, and later events can take over</td>
-			</tr>
-			<tr>
-					<td>Hot reload in the original window</td>
-					<td>Write the user settings after the first error in an existing session, then start a new request in the same window</td>
-					<td>The debug log records the settings update, and the error and the resumption of the new request land in the same session</td>
-			</tr>
-			<tr>
-					<td>Status line and <code>/goal</code></td>
-					<td>Let the real CLI see the mock <code>2056</code>, and wait out the 13 seconds</td>
-					<td>The terminal first shows <code>Goal paused</code> and the countdown, then sends a new model request and receives a 200</td>
-			</tr>
-			<tr>
-					<td>Context accounting and retry receipt</td>
-					<td>Simulate a 256k input and a 512k compacted window, then run one failure-to-success cycle through the loopback interface</td>
-					<td>Model window occupancy shows 26%, the compaction progress shows 50%, and the same session shows the receipt only after the model responds</td>
-			</tr>
-			<tr>
-					<td>Non-interactive boundary</td>
-					<td>Give <code>claude -p</code> the same mock error</td>
-					<td>The command reports the error and exits</td>
-			</tr>
-	</tbody>
+    <thead>
+        <tr><th scope="col">Acceptance item</th><th scope="col">Operation</th><th scope="col">Result</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>Timing and error routing</td>
+            <td>Test around the five scheduled times, across days and years, UTC to Beijing time, an ordinary 429, <code>2062</code>, and other service addresses</td>
+            <td>Only the specified MiniMax error enters the fixed-time wait</td>
+        </tr>
+        <tr>
+            <td>Concurrent events in one session</td>
+            <td>Start 12 hook invocations at the same time in the same turn; then send 6 more concurrent events for a new request in the same session</td>
+            <td>Only one process does the timing, the original time is reused, and only one wake-up is sent</td>
+        </tr>
+        <tr>
+            <td>Different sessions and abnormal exit</td>
+            <td>Two sessions wait at the same time; additionally terminate one test timer process and resend the event</td>
+            <td>The two sessions wait independently, the lock is released after the process exits, and later events can take over</td>
+        </tr>
+        <tr>
+            <td>Hot reload in the original window</td>
+            <td>Write the user settings after the first error in an existing session, then start a new request in the same window</td>
+            <td>The debug log records the settings update, and the error and the resumption of the new request land in the same session</td>
+        </tr>
+        <tr>
+            <td>Status line and <code>/goal</code></td>
+            <td>Let the real CLI see the mock <code>2056</code>, and wait out the 13 seconds</td>
+            <td>The terminal first shows <code>Goal paused</code> and the countdown, then sends a new model request and receives a 200</td>
+        </tr>
+        <tr>
+            <td>Context accounting and retry receipt</td>
+            <td>Simulate a 256k input and a 512k compacted window, then run one failure-to-success cycle through the loopback interface</td>
+            <td>Model window occupancy shows 26%, the compaction progress shows 50%, and the same session shows the receipt only after the model responds</td>
+        </tr>
+        <tr>
+            <td>Non-interactive boundary</td>
+            <td>Give <code>claude -p</code> the same mock error</td>
+            <td>The command reports the error and exits</td>
+        </tr>
+    </tbody>
 </table></div>
 <details class="rich-details">
     <summary>Why the Second Request Cannot Simply Be Let Through</summary>
@@ -570,7 +567,7 @@
     </div>
     <div class="article-toc-dialog__body" data-article-toc-slot></div>
 </dialog>
-<script src="/ts/article-tools.d4dd2dfd6e2489d8131371e2cd1785794770ebad643d4caa03ef852988b8477e.js" integrity="sha256-1N0t/W4kidgTE3HizReFeUdw661kPUyqA&#43;&#43;FKYi4R34=" defer></script>
+<script src="/ts/article-tools.ad8cd5accd4ee8d22d1642bafb25be2d597e853c60c98dd6ee1be1f32089d6ca.js" integrity="sha256-rYzVrM1O6NItFkK6&#43;yW&#43;LVl&#43;hTxgyY3W7hvh8yCJ1so=" defer></script>
 
     
     

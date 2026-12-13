@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/ja/p/claude-code-minimax-quota-retry/'>
 
-<link rel="stylesheet" href="/scss/style.min.a910a99b122f614dba50f381dd2af35a703fcc897cd36dd8d4f38bb523902f8f.css"><meta property='og:title' content="Claude Code を MiniMax の利用枠回復まで待たせる">
+<link rel="stylesheet" href="/scss/style.min.5d0396445679ad053d0574f37b79852dd56c20442b05b0904ac62e62db680fd4.css"><meta property='og:title' content="Claude Code を MiniMax の利用枠回復まで待たせる">
 <meta property='og:description' content="二十一時すぎ、Claude Code に「続け」と入力した。内側で十回リトライして、最後は次の二行で止まった。\nAPI Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056) Goal paused · the request was rate limited · send a message to retry その時点の自分のアカウントのリセット時刻から、次に試せるのは北京時間の 0 時だった。ターミナルが開いてさえいれば、0 時以降に自動で続きを走らせてほしいし、ウィンドウの中で実際に順番が来たかどうかも伝えてほしかった。今回は Windows 版 Claude Code 2.1.337 にユーザー単位のフックを 1 つ足した。ネイティブのリトライが尽き、そのターンの最終エラーとして MiniMax の 2056 が返ってきたとき、フックが待ちを引き継ぐ。各セッションには、計時と起こし起こしを担当するプロセスが 1 つだけ立つ。\n">
 <meta property='og:url' content='https://ttf248.life/ja/p/claude-code-minimax-quota-retry/'>
 <meta property='og:site_name' content='向叔の手帳'>
@@ -54,7 +54,7 @@
     })();
 </script>
 
-    <a class="skip-link" href="#main-content">{ T "site.skipToContent" }</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"破線","diagramCanvas":"図形キャンバス。矢印キーで移動、＋と－で拡大縮小、0 でリセット","diagramCaption":"フローと関係図 {{ .index }}","diagramFailed":"図を描画できませんでした。ソースを読むか再試行してください。","diagramLoading":"図を読み込んで描画しています…","diagramPreparing":"図を準備しています…","diagramSource":"図のソース","diagramZoom":"ズーム {{ .scale }}%。キャンバスをドラッグするか矢印キーで移動、0 でリセット。","lessBy":"{{ .name }} の方が {{ .amount }} {{ .unit }} 安い","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"再描画","sameCost":"両プランのコストは同じ","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"実線","zoomIn":"拡大","zoomOut":"縮小","zoomReset":"リセット"}</script><header class="site-header">
+    <a class="skip-link" href="#main-content">メインコンテンツへ移動</a><script type="application/json" id="site-rich-i18n">{"costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"破線","diagramCanvas":"図形キャンバス。矢印キーで移動、＋と－で拡大縮小、0 でリセット","diagramCaption":"フローと関係図 {{ .index }}","diagramFailed":"図を描画できませんでした。ソースを読むか再試行してください。","diagramLoading":"図を読み込んで描画しています…","diagramPreparing":"図を準備しています…","diagramSource":"図のソース","diagramZoom":"ズーム {{ .scale }}% · 拡大後にドラッグ、矢印キーで移動、0 でリセット。","lessBy":"{{ .name }} の方が {{ .amount }} {{ .unit }} 安い","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"再描画","sameCost":"両プランのコストは同じ","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"実線","zoomIn":"拡大","zoomOut":"縮小","zoomReset":"リセット"}</script><header class="site-header">
     <div class="site-header__inner" data-mobile-header>
         <a class="site-header__brand" href="/ja/" aria-label="向叔の手帳 ホーム">
             <span class="site-header__title">向叔の手帳</span>
@@ -436,50 +436,47 @@
 </h2><p>Anthropic 互換のモック API を <code>127.0.0.1</code> だけで待ち受けるように立て、独立した <code>CLAUDE_CONFIG_DIR</code>、ダミーの token、テスト用の作業ディレクトリを使って本物の Claude Code を起動した。モックは <code>429</code>、<code>rate_limit_error</code>、そしてそのままの <code>(2056)</code> エラーを返す。テスト段階では <code>CLAUDE_CODE_MAX_RETRIES=0</code> とモック応答の <code>X-Should-Retry: false</code> を使って、最終失敗に先に到達させた。本番設定ではネイティブのリトライをそのまま使う。</p>
 <p>テスト用のランチャはスクリプトのリトライ時刻だけ短くし、CLI のすべてのモデルリクエストはローカルのモック API に通す。最初の版の結合テストは 3 秒で起こし起こしを検証し、最終版は 13 秒まで伸ばして、ターミナルに表示とカウントダウンの更新の時間を残した。モックサービスは <code>[MiniMax 2056]</code> の再開マークを含むリクエストにだけ成功ストリームを返し、そのストリームには固定の <code>MOCK-RECOVERY-OK</code> が入っている。端末、Claude Code のデバッグログ、サーバー側の HTTP ステータスを同時に見た。</p>
 <div class="table-wrapper"><table>
-	<thead>
-			<tr>
-					<th>検証項目</th>
-					<th>操作</th>
-					<th>結果</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td>時刻とエラーの振り分け</td>
-					<td>5 つの時刻の前後、日をまたぐ年をまたぐ、UTC から北京時間への変換、通常の 429、<code>2062</code>、そして他のサービスアドレスを測る</td>
-					<td>指定した MiniMax のエラーだけが定時待ちに入る</td>
-			</tr>
-			<tr>
-					<td>同一セッションでの並行</td>
-					<td>同じターンでフック呼び出し 12 個を同時に起動し、そのあと同一セッションの新しいリクエストに対して並行して 6 個のイベントを送る</td>
-					<td>計時するのは 1 プロセスだけ、時刻は元のものを使い、最後の起こし起こしは 1 回だけ</td>
-			</tr>
-			<tr>
-					<td>別セッションと異常終了</td>
-					<td>2 つのセッションが同時に待ち、もう 1 つのテスト用タイマープロセスを停止したのちにイベントを再送</td>
-					<td>2 つのセッションはそれぞれ待ち、プロセスが終了するとシステムがロックを解放し、後続のイベントが引き継げる</td>
-			</tr>
-			<tr>
-					<td>元のウィンドウでのホットリロード</td>
-					<td>既存セッションで最初にエラーが出たあとにユーザー設定を書き、続いて同じウィンドウから新しいリクエストを出す</td>
-					<td>デバッグログに設定の更新が記録され、新しいリクエストのエラーと再開が同じセッションの中で起きる</td>
-			</tr>
-			<tr>
-					<td>ステータスバーと <code>/goal</code></td>
-					<td>本物の CLI にモックの <code>2056</code> を見せ、13 秒待つ</td>
-					<td>ターミナルにまず <code>Goal paused</code> とカウントダウンが出て、そのあと新しいモデルリクエストが送信され 200 を受け取る</td>
-			</tr>
-			<tr>
-					<td>コンテキストの分母とリトライ記録</td>
-					<td>256k の入力と 512k の圧縮ウィンドウを再現し、ループバック API で失敗から成功まで 1 回流す</td>
-					<td>モデルウィンドウの使用率は 26%、圧縮の進捗は 50% と表示され、同一セッションではモデルの応答を受け取ってはじめて記録が出る</td>
-			</tr>
-			<tr>
-					<td>非対話の境界</td>
-					<td><code>claude -p</code> に同じモックエラーを与える</td>
-					<td>コマンドはエラー後に終了する</td>
-			</tr>
-	</tbody>
+    <thead>
+        <tr><th scope="col">検証項目</th><th scope="col">操作</th><th scope="col">結果</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>時刻とエラーの振り分け</td>
+            <td>5 つの時刻の前後、日をまたぐ年をまたぐ、UTC から北京時間への変換、通常の 429、<code>2062</code>、そして他のサービスアドレスを測る</td>
+            <td>指定した MiniMax のエラーだけが定時待ちに入る</td>
+        </tr>
+        <tr>
+            <td>同一セッションでの並行</td>
+            <td>同じターンでフック呼び出し 12 個を同時に起動し、そのあと同一セッションの新しいリクエストに対して並行して 6 個のイベントを送る</td>
+            <td>計時するのは 1 プロセスだけ、時刻は元のものを使い、最後の起こし起こしは 1 回だけ</td>
+        </tr>
+        <tr>
+            <td>別セッションと異常終了</td>
+            <td>2 つのセッションが同時に待ち、もう 1 つのテスト用タイマープロセスを停止したのちにイベントを再送</td>
+            <td>2 つのセッションはそれぞれ待ち、プロセスが終了するとシステムがロックを解放し、後続のイベントが引き継げる</td>
+        </tr>
+        <tr>
+            <td>元のウィンドウでのホットリロード</td>
+            <td>既存セッションで最初にエラーが出たあとにユーザー設定を書き、続いて同じウィンドウから新しいリクエストを出す</td>
+            <td>デバッグログに設定の更新が記録され、新しいリクエストのエラーと再開が同じセッションの中で起きる</td>
+        </tr>
+        <tr>
+            <td>ステータスバーと <code>/goal</code></td>
+            <td>本物の CLI にモックの <code>2056</code> を見せ、13 秒待つ</td>
+            <td>ターミナルにまず <code>Goal paused</code> とカウントダウンが出て、そのあと新しいモデルリクエストが送信され 200 を受け取る</td>
+        </tr>
+        <tr>
+            <td>コンテキストの分母とリトライ記録</td>
+            <td>256k の入力と 512k の圧縮ウィンドウを再現し、ループバック API で失敗から成功まで 1 回流す</td>
+            <td>モデルウィンドウの使用率は 26%、圧縮の進捗は 50% と表示され、同一セッションではモデルの応答を受け取ってはじめて記録が出る</td>
+        </tr>
+        <tr>
+            <td>非対話の境界</td>
+            <td><code>claude -p</code> に同じモックエラーを与える</td>
+            <td>コマンドはエラー後に終了する</td>
+        </tr>
+    </tbody>
 </table></div>
 <details class="rich-details">
     <summary>なぜ 2 つ目のリクエストをそのまま通せなかったのか</summary>
@@ -570,7 +567,7 @@
     </div>
     <div class="article-toc-dialog__body" data-article-toc-slot></div>
 </dialog>
-<script src="/ts/article-tools.d4dd2dfd6e2489d8131371e2cd1785794770ebad643d4caa03ef852988b8477e.js" integrity="sha256-1N0t/W4kidgTE3HizReFeUdw661kPUyqA&#43;&#43;FKYi4R34=" defer></script>
+<script src="/ts/article-tools.ad8cd5accd4ee8d22d1642bafb25be2d597e853c60c98dd6ee1be1f32089d6ca.js" integrity="sha256-rYzVrM1O6NItFkK6&#43;yW&#43;LVl&#43;hTxgyY3W7hvh8yCJ1so=" defer></script>
 
     
     
