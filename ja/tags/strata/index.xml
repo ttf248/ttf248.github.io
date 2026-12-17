@@ -1,0 +1,571 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+    <channel>
+        <title>Strata on 向叔の手帳</title>
+        <link>https://ttf248.life/ja/tags/strata/</link>
+        <description>Recent content in Strata on 向叔の手帳</description>
+        <generator>Hugo -- gohugo.io</generator>
+        <language>ja</language>
+        <lastBuildDate>Thu, 17 Dec 2026 10:23:00 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/strata/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った</title>
+        <link>https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/</link>
+        <pubDate>Fri, 11 Dec 2026 18:10:00 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/</guid>
+        <description>&lt;p&gt;前回の&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/why-strata-requires-adapted-models/&#34; &gt;なぜ Strata は HF モデルをそのまま放り込んで動かせないのか&lt;/a&gt;を書いたあと、私は Strata を本当にこの古いデスクトップで動かしてみた。構成はごく典型的で、&lt;strong&gt;Intel i7-10700K + Z490 マザーボード + RTX 3060 12GB + 40GB DDR4 メモリ&lt;/strong&gt;。ローカルには &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; の &lt;code&gt;Compact&lt;/code&gt;、&lt;code&gt;Balanced&lt;/code&gt;、&lt;code&gt;UD-Q4_K_XL&lt;/code&gt; の三つの階級を引いてきた。&lt;/p&gt;
+&lt;p&gt;インストールすれば安心してローカルモデルを動かせる、と思っていた。ところがエンジンのログをちらりと見て、一気に目が覚めた。あるセッションでは、エキスパートの重みブロックを読むだけで SSD から **&lt;code&gt;3,349,979.7 MB&lt;/code&gt;（約 3.35 TB）**を読み込んでいた。しかもこれは PLE テーブルの直接読み込みを含んでいない。別の回はもっとすごく、23 トークンの短いリクエストを一つ処理しただけで、SSD の読み込み量がすでに &lt;strong&gt;9.86 GB&lt;/strong&gt; まで跳ね上がっていた。&lt;/p&gt;
+&lt;p&gt;このペースで読み続けたら、モデルを調整しきる前にシステムディスクの寿命が先に尽きる。ログを辿って原因を調べ、プリセット設定、三つのモデル階級のこのマシンでの実際の常駐状況、メモリの混挿チャンネル、そして将来メモリを先に増やすべきかグラフィックスカードを先に替えるべきかを、すべて分解した。&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;問題が起きたセッションのディスク読み込み&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;3.35&lt;/strong&gt; &lt;span&gt;TB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;UD-Q4_K_XL が SSD 直接読み込みに戻った分、PLE 流量は含まない&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;切り替え後の推論中のディスク読み込み&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;0&lt;/strong&gt; &lt;span&gt;B&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;Compact 128K、エキスパートと PLE はすべて VRAM/メモリに固定&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;VRAM ホットエキスパートのヒット率&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;99.4–99.9&lt;/strong&gt; &lt;span&gt;%&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;RTX 3060 12GB の動的スケジューリング実測&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;一なぜ-ssd-を狂ったように読み書きしていたのか&#34;&gt;一、なぜ SSD を狂ったように読み書きしていたのか？
+&lt;/h2&gt;&lt;p&gt;追ってみると、原因はわりと具体的で、&lt;strong&gt;起動時のプリセットのフォールバック&lt;/strong&gt;と&lt;strong&gt;メモリ容量不足&lt;/strong&gt;がぶつかったことにあった。&lt;/p&gt;
+&lt;h3 id=&#34;1-balanced-128k-を動かしているつもりが実は黙って-ud-q4_k_xl-に戻っていた&#34;&gt;1. &lt;code&gt;Balanced 128K&lt;/code&gt; を動かしているつもりが、実は黙って &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; に戻っていた
+&lt;/h3&gt;&lt;p&gt;もともとは &lt;code&gt;Balanced 128K&lt;/code&gt; を動かすつもりだったが、起動スクリプトが読むのは同じディレクトリの &lt;code&gt;strata-preset.txt&lt;/code&gt; だ。ディレクトリに実際に置かれていたのは名前を変えた &lt;code&gt;strata-preset-Balanced 128K.txt&lt;/code&gt; で、デフォルトのファイル名が見つからないと、ランチャーはプリセット引数なしでの起動にフォールバックし、前回選んでいた &lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;（メインエンジン &lt;code&gt;strata.exe&lt;/code&gt; に対応）をそのまま使い続けた。&lt;/p&gt;
+&lt;h3 id=&#34;2-40gb-メモリではエキスパート-arena-が収まらずディスク直接読み込みに戻された&#34;&gt;2. 40GB メモリではエキスパート Arena が収まらず、ディスク直接読み込みに戻された
+&lt;/h3&gt;&lt;p&gt;&lt;code&gt;ud-q4_k_xl-128k.engine.log&lt;/code&gt; を開けば、劣化の連鎖がはっきり書いてある：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;エキスパートの重みが &lt;code&gt;FileExpertSource&lt;/code&gt; に戻る&lt;/strong&gt;：&lt;code&gt;UD-Q4_K_XL&lt;/code&gt; の全エキスパート重みには &lt;strong&gt;27.92 GiB&lt;/strong&gt; のメモリが必要で、Windows の保護マージン（&lt;code&gt;--ram-keep-gib 8.00&lt;/code&gt;）を足すと、最低でも約 36 GiB の空きメモリが要る（公式は 64 GB 推奨）。だが起動時点で、システムに加えてブラウザ、IDE、WeChat がすでに &lt;strong&gt;20.9 GiB&lt;/strong&gt; を占めており、空きは &lt;strong&gt;14.91 ~ 16.06 GiB&lt;/strong&gt; しかなかった。エキスパート Arena の割り当てが十数 GiB 不足し、エンジンはディスク直接読み込みモードに戻るしかなかった：
+&lt;ul&gt;
+&lt;li&gt;RTX 3060 の VRAM には &lt;code&gt;2607 / 10240&lt;/code&gt; 個のエキスパート（&lt;code&gt;5.07 GiB&lt;/code&gt;、約 &lt;code&gt;25.5%&lt;/code&gt;）だけが収まった；&lt;/li&gt;
+&lt;li&gt;ロックページメモリに &lt;code&gt;3691&lt;/code&gt; 個のエキスパート（&lt;code&gt;7.18 GiB&lt;/code&gt;）を残した；&lt;/li&gt;
+&lt;li&gt;残りの約 &lt;strong&gt;3942 個のエキスパート（約 7.67 GiB）&lt;/strong&gt; と &lt;strong&gt;858 / 858 個の長いプロンプト用借用スロット&lt;/strong&gt; はすべてディスクに残り、推論時も長いコンテキストの読み込み時も、SSD の非バッファ直接読み込みに頼ってしのぐことになった。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;PLE テーブルも SSD を直接読み続けていた&lt;/strong&gt;：&lt;code&gt;strata.exe&lt;/code&gt; はデフォルトで &lt;code&gt;--ple-io direct&lt;/code&gt; を使うため、その &lt;strong&gt;10.73 GiB&lt;/strong&gt; の PLE n-gram テーブルはメモリに入らず、推論中ずっと SSD から直接読む。さらに &lt;code&gt;100 ms&lt;/code&gt; ごとに SSD のスリープ防止のための読み込みが付く。仮に &lt;code&gt;--ple-io ram&lt;/code&gt; を強制しても、&lt;code&gt;27.92 + 10.73 + 1.29 (KV) + ~1.5&lt;/code&gt; で約 &lt;strong&gt;41.4 GiB&lt;/strong&gt; になり、40 GB の物理メモリ上限をとうに超えている。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;システムの仮想メモリが底を突いた&lt;/strong&gt;：実行中にプロセスの仮想コミットメモリ（&lt;code&gt;PageFileUsage&lt;/code&gt;）は約 &lt;code&gt;22.9 GB&lt;/code&gt; まで跳ね上がり、Windows の &lt;code&gt;Memory Compression&lt;/code&gt; が &lt;code&gt;4.9 GB&lt;/code&gt; を占め、利用可能な仮想メモリが一時 &lt;code&gt;1.78 GB&lt;/code&gt; まで落ち込んだ。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;要するに、Strata の「VRAM + メモリ + SSD」という三層構造は、メモリが足りているときは SSD がコールドスタート時の読み込みとごく軽いテーブル参照だけを担う。いったんメモリがエキスパートライブラリを抱えきれなくなると、OOM でそのままクラッシュしないために、SSD を遅いメモリとして狂ったように叩く。これが一度のセッションで 3.35 TB を読み出した由来だ。&lt;/p&gt;
+&lt;h2 id=&#34;二ローカルの三階級モデル実測比較推論中のディスク読み込みゼロをどう実現するか&#34;&gt;二、ローカルの三階級モデル実測比較：推論中のディスク読み込みゼロをどう実現するか？
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; の三つの階級はすでに全部ローカルに落としてあるので、同じマシン（RTX 3060 12GB + 40GB メモリ）での実際の実行ログを引っ張り出して横並びで比べる。まず 12GB の VRAM に直接どれだけのエキスパートを常駐させられるか：&lt;/p&gt;
+&lt;figure class=&#34;rich-chart&#34;&gt;
+    &lt;figcaption id=&#34;chart-9b01bf821b0c19f197b6fdb2ad06e5bf-1-caption&#34;&gt;&lt;strong&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例&lt;/strong&gt; &lt;span&gt;（%）&lt;/span&gt;&lt;/figcaption&gt;&lt;div class=&#34;rich-chart__bars&#34; role=&#34;group&#34; aria-labelledby=&#34;chart-9b01bf821b0c19f197b6fdb2ad06e5bf-1-caption&#34;&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;Compact 128K（8453 / 10240）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;82.5&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;82.5%&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;Balanced 128K（3092 / 10240）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;30.2&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;30.2%&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;UD-Q4_K_XL 128K（2607 / 10240）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;25.5&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;25.5%&lt;/span&gt;
+        &lt;/div&gt;&lt;/div&gt;&lt;p class=&#34;rich-caption&#34;&gt;出典と算出方法：本机 Strata 引擎日志实测（总专家数 10240，RTX 3060 12GB &amp;#43; 40GB DDR4）&lt;/p&gt;
+    &lt;details class=&#34;rich-details rich-chart__data&#34;&gt;&lt;summary&gt;全データを表示&lt;/summary&gt;
+        &lt;div class=&#34;table-wrapper&#34;&gt;&lt;table&gt;&lt;caption&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例（%）&lt;/caption&gt;&lt;thead&gt;&lt;tr&gt;&lt;th scope=&#34;col&#34;&gt;項目&lt;/th&gt;&lt;th scope=&#34;col&#34;&gt;数値&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+        &lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Compact 128K（8453 / 10240）&lt;/th&gt;&lt;td&gt;82.5&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Balanced 128K（3092 / 10240）&lt;/th&gt;&lt;td&gt;30.2&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;UD-Q4_K_XL 128K（2607 / 10240）&lt;/th&gt;&lt;td&gt;25.5&lt;/td&gt;&lt;/tr&gt;
+        &lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
+    &lt;/details&gt;
+&lt;/figure&gt;
+&lt;p&gt;さらに動的スケジューリングのヒット率、メモリ使用量、SSD の読み込み量を合わせて見ると、三階級の差は非常に大きい：&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;プリセット名&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;エンジン実行ファイル&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;VRAM 常駐エキスパートとヒット率&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;メモリ使用量（エキスパート + PLE + ランタイム）&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;推論中の SSD 読み込み&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;40 GB メモリへの適合度&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata-q4-lite.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;初期 &lt;strong&gt;82.5%&lt;/strong&gt;（&lt;code&gt;8453 / 10240&lt;/code&gt;、&lt;code&gt;6.69 GiB&lt;/code&gt;）、動的スケジューリング後のヒット率 &lt;strong&gt;99.4% ~ 99.9%&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;2.5 + 10.7 (PLE ロックページ) + ~1.3&lt;/code&gt; ≈ &lt;strong&gt;14.5 GiB&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;0 バイト&lt;/strong&gt;（&lt;code&gt;drive reads of experts: 0&lt;/code&gt; + PLE をメモリにロック）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;最適&lt;/strong&gt;：日常的に IDE とブラウザを開いていても全量常駐し、ページングを起こさず、最速&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata-q4-lite.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;初期 &lt;strong&gt;30.2%&lt;/strong&gt;（&lt;code&gt;3092 / 10240&lt;/code&gt;、&lt;code&gt;6.52 GiB&lt;/code&gt;）、動的スケジューリング後のヒット率 &lt;strong&gt;49.5%&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;12.9 + 10.7 (PLE ロックページ) + ~1.3&lt;/code&gt; ≈ &lt;strong&gt;25 GiB&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;エンジン自身は 0 バイト&lt;/strong&gt;（メモリが逼迫すると Windows は他のソフトを &lt;code&gt;pagefile.sys&lt;/code&gt; にスワップアウトする）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;ぎりぎり&lt;/strong&gt;：起動前に重いバックグラウンドを閉じ、空きメモリ &amp;gt; &lt;code&gt;26 ~ 28 GiB&lt;/code&gt; を確保する必要あり。エキスパートの約半分がメモリ/CPU を通り、明らかに遅い&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;初期 &lt;strong&gt;25.5%&lt;/strong&gt;（&lt;code&gt;2607 / 10240&lt;/code&gt;、&lt;code&gt;5.07 GiB&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;エキスパートに &lt;code&gt;27.92 GiB&lt;/code&gt; + PLE &lt;code&gt;10.73 GiB&lt;/code&gt;（全部常駐できず、フォールバックを強いられる）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;極めて高い&lt;/strong&gt;（実測で一度のセッションが &lt;strong&gt;3.35 TB&lt;/strong&gt; に達した）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;不適合&lt;/strong&gt;：40 GB メモリでは収まらず、公式推奨は 64 GB&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;結論はきっぱりしている：&lt;strong&gt;12GB VRAM + 40GB メモリ&lt;/strong&gt;という構成では、&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt; こそが本当のスイートスポットの階級だ&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;compact-128k.engine.log&lt;/code&gt; を見ると、&lt;code&gt;strata-q4-lite.exe&lt;/code&gt; は起動時に &lt;code&gt;10.7 GiB&lt;/code&gt; の PLE テーブルとすべてのオーバーフローエキスパート（わずか &lt;code&gt;1.31 GiB&lt;/code&gt;、プールのオーバーヘッドを含めて約 &lt;code&gt;2.5 GiB&lt;/code&gt;）を一括でメモリにロック（&lt;code&gt;locked in RAM&lt;/code&gt;）し、残りのホットエキスパートはほぼすべて RTX 3060 の VRAM でヒットする（&lt;code&gt;99.4% ~ 99.9%&lt;/code&gt;）。ログには直接こう出力される：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;推論中は本当に &lt;strong&gt;SSD 読み込み 0 バイト&lt;/strong&gt;を達成し、しかもメモリ消費は約 14.5 GiB だけ。普段からコードエディタと大量のブラウザタブを開いていてもまったく重くならない。&lt;/p&gt;
+&lt;h3 id=&#34;切り替えとチューニングの手順&#34;&gt;切り替えとチューニングの手順
+&lt;/h3&gt;&lt;ol&gt;
+&lt;li&gt;まず現在動いている &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; サービスを停止する（実行ディレクトリの &lt;code&gt;Stop-Strata.bat&lt;/code&gt;）。&lt;/li&gt;
+&lt;li&gt;Strata の作業ルートディレクトリに &lt;code&gt;strata-preset.txt&lt;/code&gt; を新規作成し、プリセット名を一行だけ書く：
+&lt;ul&gt;
+&lt;li&gt;まずは無難な選択なら：&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;より高い精度を求めて、先にバックグラウンドを閉じる覚悟があるなら：&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;起動スクリプト（&lt;code&gt;Start-Strata.bat&lt;/code&gt; やプロキシ起動スクリプトなど）をもう一度実行し、ログに対応するプリセットが読み込まれ、&lt;code&gt;PLE table: locked in RAM&lt;/code&gt; と &lt;code&gt;drive reads of experts: 0&lt;/code&gt; が出ていることを確認する。&lt;/li&gt;
+&lt;li&gt;ログで現在のプリセットがまだ &lt;code&gt;not tuned&lt;/code&gt; と表示されるなら、Strata ディレクトリの PowerShell でクイックチューニングを一度走らせる：&lt;/li&gt;
+&lt;/ol&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nv&#34;&gt;$env:STRATA_COMPONENTS_DIR&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;Join-Path&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$PWD&lt;/span&gt; &lt;span class=&#34;s1&#34;&gt;&amp;#39;components&amp;#39;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;.\&lt;/span&gt;&lt;span class=&#34;nb&#34;&gt;strata-control&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;bin&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;cmd&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;launch&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-preset&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Compact 128K&amp;#34;&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-tune&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;quick&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;長期で一つの階級だけを使うと確信したら、同じディレクトリにある他の二組の数十 GB の旧ウェイトを整理して、SSD の場所をかなり節約できる。&lt;/p&gt;
+&lt;h2 id=&#34;三ついでにメモリハードウェアも調べた混挿チャンネル周波数タイミングの影響はどれほどか&#34;&gt;三、ついでにメモリハードウェアも調べた：混挿、チャンネル、周波数、タイミングの影響はどれほどか？
+&lt;/h2&gt;&lt;p&gt;トラブルシューティングの途中で、&lt;code&gt;Win32_PhysicalMemory&lt;/code&gt; でこの 40GB メモリがどう構成されているかもついでに調べた。するとこれまた歴史の遺物な「継ぎ接ぎモンスター」で、Z490 マザーボードの DDR4 スロット 4 本（最大 64 GB 対応）に 3 本挿していた：&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;スロット位置&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;ブランドと型番&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;容量&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;現在の周波数&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;電圧 / Rank&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;チャンネルインターリーブ状態（SMBIOS）&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelA-DIMM1&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;em&gt;空き&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelA-DIMM2&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Kingston &lt;code&gt;KHX2400C15/8G&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;8 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / シングル Rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;デュアルチャンネル（&lt;code&gt;Depth=2&lt;/code&gt;）&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelB-DIMM1&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;A-DATA &lt;code&gt;DDR4 3200&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;16 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / シングル Rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;シングルチャンネル（&lt;code&gt;Depth=0&lt;/code&gt;）&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelB-DIMM2&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;A-DATA &lt;code&gt;DDR4 3200&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;16 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / シングル Rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;デュアルチャンネル（&lt;code&gt;Depth=2&lt;/code&gt;）&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;この混挿はそのまま二つの帯域の罠を踏んでいる：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;元から 2400 MHz の 8GB キングストンが、3200 MHz の 16GB ADATA 二本を一緒に &lt;strong&gt;2400 MHz&lt;/strong&gt; まで引き下げていた；&lt;/li&gt;
+&lt;li&gt;16GB の二本がどちらも B チャンネルに挿さっているため、最初の 16GB（8+8）だけがデュアルチャンネルで動き、残りの &lt;strong&gt;24GB は実質シングルチャンネル帯域&lt;/strong&gt;になっている。ログの CPU 7 コアプールの実測スループットは約 &lt;strong&gt;&lt;code&gt;18.3 GB/s&lt;/code&gt;&lt;/strong&gt; しかなく、DDR4-3200 の対称デュアルチャンネルの理論ピークは &lt;strong&gt;&lt;code&gt;51.2 GB/s&lt;/code&gt;&lt;/strong&gt; だ。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;ついでに記録しておくトラブルシューティングの細部：Windows 標準の WMI / SMBIOS インターフェースは&lt;strong&gt;実際に効いている DRAM タイミング（CL-tRCD-tRP-tRAS）を公開しない&lt;/strong&gt;。カーネルドライバー付きのツールを入れないと、コマンドラインから読み出すことはできない。&lt;code&gt;1.20V&lt;/code&gt; とキングストン 2400 CL15 から推定すると、XMP を有効にしていない混挿は基本的に保守的な JEDEC 2400（おおよそ CL15 ~ CL17）で動いている。正確なタイミングを見たいなら CPU-Z、HWiNFO64、またはマザーボードの BIOS を開く必要がある。&lt;/p&gt;
+&lt;aside class=&#34;rich-callout rich-callout--note&#34;&gt;
+    &lt;strong&gt;メモリパラメーターがローカル大規模モデルに与える影響力の順位&lt;/strong&gt;
+    &lt;p&gt;&lt;strong&gt;SSD の読み書きを避ける ≫ 対称デュアルチャンネル + 高周波数（メモリ帯域） ≫ メモリタイミング（CL レイテンシ）&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;メモリタイミング（CL 値）の影響はごくわずか（約 1% ~ 3%）&lt;/strong&gt;：ローカルモデルの推論とウェイト転送は連続した大きな塊の&lt;strong&gt;帯域律速型タスク&lt;/strong&gt;であり、ゲームのようなランダムな小ブロックのメモリアクセスではない。サブタイミングを詰めても、体感できる tok/s の向上はほとんど得られない。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;周波数と対称デュアルチャンネルはどの階級を動かすか次第&lt;/strong&gt;：&lt;code&gt;Compact 128K&lt;/code&gt; を動かすときはホットエキスパートの 99%+ が VRAM にあるので、メモリ帯域はほとんど感じない。&lt;code&gt;Balanced 128K&lt;/code&gt; のようにエキスパートの約半分がメモリ/CPU を通る混合推論では、対称デュアルチャンネル 3200 MHz に戻すとスループットが直接改善する。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;p&gt;今後ずっと &lt;code&gt;Compact 128K&lt;/code&gt; だけを動かすと決めているなら、お金をかけない弄り方もある。あの 8GB キングストンを抜き、16GB ADATA 二本を A/B の対応するデュアルチャンネルスロット（2 番目と 4 番目）に挿し分けて XMP を有効にすれば、&lt;strong&gt;32GB の対称デュアルチャンネル 3200 MHz&lt;/strong&gt;になる（代わりに総容量が 32GB になり、&lt;code&gt;Balanced&lt;/code&gt; には向かなくなる）。&lt;/p&gt;
+&lt;h2 id=&#34;四お金をかけてアップグレードするなら先に-64gb-メモリかそれとも先に-24gb-グラフィックスカードか&#34;&gt;四、お金をかけてアップグレードするなら：先に 64GB メモリか、それとも先に 24GB グラフィックスカードか？
+&lt;/h2&gt;&lt;p&gt;古いマシンのボトルネックはもうはっきり測れているので、ついでに一番よくある二つのアップグレードルートも試算しておく。無駄遣いを避けるためだ。&lt;/p&gt;
+&lt;h3 id=&#34;ルート-aメモリだけ増やす8gb-を交換し416-gb--64-gb-ddr4-3200-にする&#34;&gt;ルート A：メモリだけ増やす（8GB を交換し、4×16 GB = 64 GB DDR4-3200 にする）
+&lt;/h3&gt;&lt;p&gt;XMP を有効にすると、全容量の対称デュアルチャンネル DDR4-3200 になる（実際の連続帯域は約 &lt;code&gt;35 ~ 42 GB/s&lt;/code&gt;、今の約 &lt;code&gt;1.8 ~ 2.2 倍&lt;/code&gt;）。システムと日常ソフトを差し引いても &lt;code&gt;44 ~ 49 GiB&lt;/code&gt; の空きメモリを残せる。ただし RTX 3060 12GB + PCIe 3.0 x16（実測 H2D は約 &lt;code&gt;11.6 ~ 12.0 GB/s&lt;/code&gt;）という制約の下では、各階級の推定パフォーマンスは次のとおりだ：&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;モデルプリセット&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;アップグレード前の状態&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;64GB 3200 に上げた後の Decode 推定&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Prompt プリフィルの変化&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;主なボトルネック&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;読み込み 0、ほぼ全部 VRAM&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 55 ~ 80 tok/s&lt;/strong&gt;（わずか &lt;code&gt;+2% ~ +5%&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;高速を維持&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;ボトルネックは 3060 の VRAM 帯域（360 GB/s）。メモリ増設はほとんど体感できない&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;40G メモリが極めて逼迫、&lt;code&gt;pagefile.sys&lt;/code&gt; に押し出されやすい&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 24 ~ 35 tok/s&lt;/strong&gt;（&lt;code&gt;+25% ~ +50%&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;明らかに安定して速くなり、スワップしなくなる&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;エキスパートの約 50% が依然メモリ帯域、PCIe 3.0、AVX2 に制限される&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Decode &lt;code&gt;27.0 ~ 31.3 tok/s&lt;/code&gt;、短い Prompt はわずか &lt;code&gt;13.8 ~ 16.6 tok/s&lt;/code&gt;、SSD を 3.35 TB 狂読み&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 32 ~ 45 tok/s&lt;/strong&gt;（読み込みによるカクつきを解消）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;数百 ~ 1000+ tok/s 規模に急上昇&lt;/strong&gt;（SSD スロットの詰まりを解消）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;エキスパート層は読み込み 0 を実現するが、12GB VRAM には 25.5% のエキスパートしか入らず、&lt;code&gt;Compact&lt;/code&gt; の速度には届かない&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;一言でまとめるとルート A：&lt;strong&gt;64GB メモリに上げれば &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; の読み込み病と Prompt のカクつきは完全に治るが、12GB の VRAM がそこにある以上、上位階級の Decode 速度は依然 PCIe 3.0 とメモリ帯域に頭打ちにされる。&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;ルート-b24gb-vram-のグラフィックスカードにアップグレードrtx-3090--4090-など&#34;&gt;ルート B：24GB VRAM のグラフィックスカードにアップグレード（RTX 3090 / 4090 など）
+&lt;/h3&gt;&lt;p&gt;&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; の &lt;strong&gt;&lt;code&gt;Balanced&lt;/code&gt;&lt;/strong&gt;（&lt;code&gt;21.08 GiB&lt;/code&gt;）はもともと Strata が &lt;strong&gt;24GB VRAM のグラフィックスカード&lt;/strong&gt;向けに設計した黄金の階級だ。VRAM が主力エキスパートをほぼ全部収めるだけの容量になれば、ボトルネックはすぐに PCIe 3.0（12 GB/s）と DDR4 から、24GB カード自身の VRAM 帯域（RTX 3090 は &lt;code&gt;936 GB/s&lt;/code&gt;、RTX 4090 は &lt;code&gt;1008 GB/s&lt;/code&gt;）に移る。&lt;/p&gt;
+&lt;p&gt;Strata ローカルの &lt;code&gt;qwen4_fit.py&lt;/code&gt; の実測ベースラインと帯域比による推算を組み合わせると：&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;モデルプリセット&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;24GB VRAM の常駐状況&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;メモリと SSD の状態&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;RTX 3090 (24GB) Decode&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;RTX 4090 (24GB) Decode&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;100% 全量常駐&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;PLE &lt;code&gt;10.7 GiB&lt;/code&gt; をロック；読み込み 0&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 100 ~ 130 tok/s&lt;/strong&gt;（公式 128K ベースライン &lt;code&gt;104 tok/s&lt;/code&gt;）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 140 ~ 180+ tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt; &lt;em&gt;（24G 黄金階級）&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;ほぼ 100% 常駐&lt;/strong&gt;（&lt;code&gt;vision: cpu&lt;/code&gt; の維持を推奨）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;PLE &lt;code&gt;10.7 GiB&lt;/code&gt; ロック + 少量のバッファ；読み込み 0&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 75 ~ 105 tok/s&lt;/strong&gt;（3060 より 3 倍以上速い）&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 100 ~ 140 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;~90% ~ 95%+ が VRAM へ&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;27.92 GiB のエキスパート Arena を入れる 64GB メモリが必要&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 55 ~ 85 tok/s&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 80 ~ 115 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Ultra 128K&lt;/code&gt;&lt;/strong&gt; &lt;em&gt;（最高精度 &lt;code&gt;26.15 GiB&lt;/code&gt;）&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;~80%+ が VRAM に常駐&lt;/strong&gt;、約 5~6 GiB がメモリへ溢れる&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;溢れたエキスパート + PLE を載せる 64GB メモリが必要；読み込み 0&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;約 55 ~ 85 tok/s&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;公式実測 95 ~ 131 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3 id=&#34;アップグレードの優先順位と旧世代プラットフォームの注意点&#34;&gt;アップグレードの優先順位と旧世代プラットフォームの注意点
+&lt;/h3&gt;&lt;p&gt;二つのルートを比べれば、お金をどこに使うべきかは非常にはっきりしている：&lt;strong&gt;予算は優先的に 24GB VRAM のグラフィックスカードに振る。その見返りは先に 64GB メモリを積むよりはるかに高い。&lt;/strong&gt; 24GB カードに替えたあとは、&lt;code&gt;Balanced 128K&lt;/code&gt; がほぼ全部 VRAM で動き、システムメモリは &lt;code&gt;10.7 GiB&lt;/code&gt; の PLE と少量のバッファ（合わせて約 &lt;code&gt;12 ~ 14 GiB&lt;/code&gt;）をロックするだけで済む。&lt;strong&gt;今ある 40GB メモリのままで直接読み込み 0 を実現でき&lt;/strong&gt;、生成速度も ~25 tok/s から 80 ~ 130 tok/s まで引き上がる。読み込み 0 で &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; や &lt;code&gt;Ultra 128K&lt;/code&gt; を動かすことを明確に求める場合、あるいはモデルを動かしながら IDE、Docker、ブラウザを全部開けておく場合にだけ、64GB メモリが必須になる。&lt;/p&gt;
+&lt;aside class=&#34;rich-callout rich-callout--warning&#34;&gt;
+    &lt;strong&gt;i7-10700K &amp;#43; Z490 の旧プラットフォームに 24GB カードを挿す際の三点注意&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;PCIe 3.0 x16 は主なボトルネックにならない&lt;/strong&gt;：&lt;code&gt;Compact&lt;/code&gt; / &lt;code&gt;Balanced&lt;/code&gt; が全部 VRAM に常駐するとき、PCIe 3.0 が影響するのはモデル読み込みの数秒間と、&lt;code&gt;Ultra&lt;/code&gt; のごく少数のコールドエキスパートの再読み込みだけだ。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Vision 画像認識の VRAM スイッチに注意&lt;/strong&gt;：Strata はデフォルトで &lt;code&gt;&amp;gt;= 24 GB&lt;/code&gt; のグラフィックスカードでは、約 &lt;code&gt;1.2 ~ 1.4 GiB&lt;/code&gt; の画像認識エンコーダーも VRAM に押し込む。テキスト対話とコーディングが主体なら、&lt;code&gt;Balanced 128K&lt;/code&gt; や &lt;code&gt;Ultra&lt;/code&gt; を動かすときは &lt;code&gt;vision: cpu&lt;/code&gt; を維持し、VRAM をできるだけエキスパートスロットに譲ることを勧める。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;電源とケースの制限長を確認する&lt;/strong&gt;：RTX 3090 の消費電力は約 350W、RTX 4090 は約 450W。アップグレード前に電源の定格出力（十分な 850W 以上を推奨）と古いケースのグラフィックスカード長制限を確認すること。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;h2 id=&#34;まとめ&#34;&gt;まとめ
+&lt;/h2&gt;&lt;p&gt;このトラブルシューティングでいちばんの収穫は実は二つだけだ。第一に、Strata で大規模モデルを動かすときは、起動後に&lt;strong&gt;必ずログの &lt;code&gt;drive reads of experts&lt;/code&gt; と &lt;code&gt;PLE table&lt;/code&gt; の状態を一目見る&lt;/strong&gt;こと。プリセットファイルが一つ足りないだけで、SSD をメモリ代わりに黙って叩き続けることがある。第二に、12GB VRAM + 40GB メモリというありふれた民生用マシンでは、&lt;code&gt;UD-Q4_K_XL&lt;/code&gt; を無理に使わず、素直に &lt;code&gt;Compact 128K&lt;/code&gt; に切り替えれば読み込み 0 で 99%+ の VRAM ヒット率を出せる。本当に品質と速度をもう一段上げたいなら、予算は先にメモリを積むより 24GB の VRAM に回すほうが割に合う。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;執筆メモ&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;&lt;code&gt;g:\stratat\Strata-配置优化与硬件分析.md&lt;/code&gt; ここは新しい内容だ。どう扱うのが適切か、別の記事として書くか、昨日の記事に関連付けるか、それとも昨日の記事に章を追記するか&lt;/p&gt;
+&lt;p&gt;よし、新しい記事を書いてもいい&lt;/p&gt;
+&lt;/blockquote&gt;
+
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        <item>
+        <title>なぜ Strata は HF モデルをそのまま放り込んで動かせないのか</title>
+        <link>https://ttf248.life/ja/p/why-strata-requires-adapted-models/</link>
+        <pubDate>Fri, 11 Dec 2026 02:10:00 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/why-strata-requires-adapted-models/</guid>
+        <description>&lt;p&gt;最近のローカル大規模モデル界隈では、&lt;a class=&#34;link&#34; href=&#34;https://github.com/Niko1221/Strata&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;&lt;strong&gt;Strata&lt;/strong&gt;&lt;/a&gt;（&lt;code&gt;Niko1221/Strata&lt;/code&gt;）の勢いが急速に伸びている。Ollama や LM Studio に慣れ切った人が最初に触ると、たいてい戸惑う。動かしたいモデルは Hugging Face にちゃんと転がっているし、&lt;code&gt;safetensors&lt;/code&gt; もコミュニティが変換した GGUF もあるのに、なぜ Strata ではそのまま持ってきて動かせないのか。使えるモデルは一つずつ個別に適合させないといけないのか。&lt;/p&gt;
+&lt;p&gt;先に結論を言うと、&lt;strong&gt;モデル構造の面から見れば、はい、エンジンごとに個別に適合させる必要がある。重みファイルの面から見れば、モデルは確かに Hugging Face でホストされているが、ありふれた GGUF や生の重みを適当に放り込んでそのまま起動するわけにはいかない。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;これは Strata の互換性ができていないからではなく、民生用の一般機で百億・千億規模の疎な MoE（Mixture-of-Experts、混合エキスパート）モデルを動かすために、「万能ローダー」という道をあえて捨てたからだ。&lt;/p&gt;
+&lt;h2 id=&#34;一モデル適合なぜ-hugging-face-の生モデルをそのまま使えないのか&#34;&gt;一、モデル適合：なぜ Hugging Face の生モデルをそのまま使えないのか
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;llama.cpp&lt;/code&gt; のエコシステムでは、誰もが一つの直感を身につけている。モデルが &lt;code&gt;.gguf&lt;/code&gt; に変換されていれば、LM Studio や Ollama に渡してだいたい動く、というものだ。だが Strata のリポジトリの議論には、ずばりこう書かれている。&lt;strong&gt;GGUF はただの容器形式であり、万能のアーキテクチャアダプターではない。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;Strata の制約を二つの層に分けて見ると、なぜこんなに「好き嫌いが激しい」のかがすぐに分かる：&lt;/p&gt;
+&lt;h3 id=&#34;1-アーキテクチャ層特定モデル向けに直書きされた実行パス&#34;&gt;1. アーキテクチャ層：特定モデル向けに直書きされた実行パス
+&lt;/h3&gt;&lt;p&gt;Ollama と LM Studio は主に &lt;code&gt;llama.cpp&lt;/code&gt;（Apple プラットフォームでは MLX）に依存し、「汎用推論ベース」の路線を取る。さまざまな Transformer の派生をできるだけ一つの汎用グラフ計算に抽象化するので、新しいモデルが出ても数日のうちに互換対応できる。&lt;/p&gt;
+&lt;p&gt;Strata はその逆を行く。C++ の推論エンジンは、中核の実行パスを特定の MoE アーキテクチャごとに分割して手書きで最適化する（たとえばコードの中で &lt;code&gt;qwen35&lt;/code&gt;、Flash-Next などのネイティブルートを直接区別している）。さらに、それらの特定構造に向けて高度に融合した GPU/CPU 演算子（CUDA、HIP、Intel SYCL/Level Zero、Apple Metal）を書き起こしている。&lt;/p&gt;
+&lt;p&gt;つまりこういうことだ：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;エンジンに対応する実行パスが実装されていないモデル構造は、ファイルの拡張子が &lt;code&gt;.gguf&lt;/code&gt; であっても Strata では動かない。&lt;/li&gt;
+&lt;li&gt;もともとは 125B パラメーターの &lt;code&gt;Qwen3.8-Flash-Next&lt;/code&gt; のためほぼ専用に作られ、その後ようやく対応リストを段階的に広げた（&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;、&lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt;、&lt;code&gt;DeepSeek-V4-Flash&lt;/code&gt;、&lt;code&gt;Tencent Hy4-Flash&lt;/code&gt;、&lt;code&gt;Inkling 2 Mini&lt;/code&gt; など。具体的にはリポジトリの &lt;code&gt;docs/MODELS.md&lt;/code&gt; を参照）。&lt;/li&gt;
+&lt;li&gt;すでに対応しているモデルと&lt;strong&gt;まったく同じ構造、Tokenizer、MTP（Multi-Token Prediction）層&lt;/strong&gt;を共有する派生ファインチューン（たとえば &lt;code&gt;Ornith-1.5-35B-A3B&lt;/code&gt; が &lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt; のパスを再利用する）だけが、既存の適合をそのまま流用できる。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;2-ファイルとパッケージ層特定の量子化ファミリーと補助資産に依存する&#34;&gt;2. ファイルとパッケージ層：特定の量子化ファミリーと補助資産に依存する
+&lt;/h3&gt;&lt;p&gt;選んだモデル構造が対応リストにあっても、Hugging Face から普通のオープンソース &lt;code&gt;safetensors&lt;/code&gt; や、そこらでよく見る K-quant GGUF を直接ダウンロードしてきたら、たいていはうまく動かず、エラーで止まる。&lt;/p&gt;
+&lt;p&gt;Strata は実行時にエキスパートの重みを VRAM、システムメモリ、SSD の間でスケジューリングするため、テンソルの並び、量子化形式、付随ファイルに明確な要件がある。現在対応しているモデルは通常、「量子化ファミリー（&lt;code&gt;--family&lt;/code&gt;）」ごとに組織され、Hugging Face の &lt;code&gt;strata-engine&lt;/code&gt;、&lt;code&gt;unsloth&lt;/code&gt; などの専用にパッケージ化されたリポジトリでホストされている：&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;GSQ-RCO / Native&lt;/strong&gt;
+    &lt;p&gt;巨大 MoE を圧縮するための極低ビットパッケージ（&lt;code&gt;IQ2_XS&lt;/code&gt;、&lt;code&gt;IQ3_XXS&lt;/code&gt;、&lt;code&gt;IQ3_S&lt;/code&gt; など）。民生用メモリに百億規模のエキスパートライブラリを収めることを主眼にしている。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;unsloth&lt;/strong&gt;
+    &lt;p&gt;より高い精度を保つ 4-bit から 8-bit の量子化パッケージ（&lt;code&gt;UD-Q4_K_XL&lt;/code&gt;、&lt;code&gt;UD-Q5_K_XL&lt;/code&gt;、&lt;code&gt;UD-Q6_K_XL&lt;/code&gt; など）。出力品質は良いが、システムメモリをより多く食う。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;gyro&lt;/strong&gt;
+    &lt;p&gt;回転基底グリッド符号化を採用し、SSD 上の n-gram ルックアップテーブルを組み合わせる（&lt;code&gt;Gyro-S&lt;/code&gt;、&lt;code&gt;Gyro-M&lt;/code&gt;）。メモリの敷居を下げるために特化している。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;nvfp4&lt;/strong&gt;
+    &lt;p&gt;ハードウェア 4-bit アクセラレーションに対応する NVIDIA グラフィックスカード向けに、NVFP4 形式のまま実行する。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;さらに、一部のモデル設定では JSON でメインの GGUF、ルーティング/補助ファイル（&lt;code&gt;--ple-gguf&lt;/code&gt; など）、投機的デコードテーブルをまとめて結び付け、単一のモデルファイルだけで済ませようとしない。ありがたいことに、自分のファインチューンした挙動を上乗せしたいだけなら、Strata はロード時に標準の &lt;code&gt;llama.cpp&lt;/code&gt; GGUF LoRA アダプター（&lt;code&gt;adapter.type = lora&lt;/code&gt;）をマウントする対応も進めているので、ファインチューンのたびにエンジンの適合をやり直す必要はない。&lt;/p&gt;
+&lt;h2 id=&#34;二汎用性を犠牲にして何を得たのかstrata-の中核機能&#34;&gt;二、汎用性を犠牲にして何を得たのか？Strata の中核機能
+&lt;/h2&gt;&lt;p&gt;これほどモデルを選ぶのになぜ Strata はオープンソースコミュニティで人気が出たのか。Ollama や LM Studio がずっと頭を悩ませてきた場面を解決しているからだ。&lt;strong&gt;12GB〜16GB の VRAM しかない普通のデスクトップやノートパソコンで、100B+ クラスの疎な MoE 大規模モデルを実用的な速度で動かす。&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;1-層単位でアンロードするのではなくエキスパート単位で三層ストレージにする&#34;&gt;1. 「層」単位でアンロードするのではなく、「エキスパート」単位で三層ストレージにする
+&lt;/h3&gt;&lt;p&gt;従来のローカル推論フレームワークは、VRAM に収まらないとき、モデルを層（Layer）ごとに切り分け、一部を GPU に、残りをシステムメモリ（RAM）に置く。これが Ollama / LM Studio によくある経路だ。このやり方は密なモデルにはまだしも、巨大な MoE では非常に不利になる。トークンごとの推論がすべての層を通るため、大量の層がメモリに落ちると、PCIe 帯域とメモリ帯域がすぐに生成速度を引きずり下ろす。&lt;/p&gt;
+&lt;p&gt;MoE モデルの特徴は「総パラメーターは極端に大きいが、1 トークンを生成するときに活性化されるのはごく一部のエキスパートだけ」にある（たとえば 125B の総パラメーターのうち、1 ステップで動くパラメーターは約 6B にすぎない）。Strata はこの特性を軸にメモリ階層を書き直した：&lt;/p&gt;
+&lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;flowchart TB
+  %% layout: compare
+  accTitle: 従来の層単位アンロードと Strata のエキスパート三層構造の比較
+  accDescr: VRAM とメモリの間でデータを運ぶ従来の層単位アンロードのボトルネックと、ホットエキスパート・全エキスパートライブラリ・ルックアップテーブルをそれぞれ VRAM・メモリ・SSD に置く Strata の三層構造を対比する。
+
+  subgraph S2[&amp;#34;Strata のエキスパート三層構造&amp;#34;]
+    direction TB
+    B1[&amp;#34;GPU VRAM（12GB 以上）&amp;lt;br/&amp;gt;アテンション層、ルーター、共有エキスパート&amp;lt;br/&amp;gt;KV キャッシュ、ホットエキスパート動的キャッシュ&amp;#34;]
+    B2[&amp;#34;システムメモリ（32GB〜64GB 以上）&amp;lt;br/&amp;gt;疎なエキスパート重みの完全なライブラリ&amp;lt;br/&amp;gt;ミス時は CPU で並列計算&amp;#34;]
+    B3[&amp;#34;NVMe SSD（約 80GB）&amp;lt;br/&amp;gt;モデルの重み&amp;lt;br/&amp;gt;投機的デコード / n-gram ルックアップテーブル&amp;#34;]
+    B1 &amp;lt;--&amp;gt; B2
+    B2 &amp;lt;--&amp;gt; B3
+  end
+
+  subgraph S1[&amp;#34;従来の層単位アンロード&amp;#34;]
+    direction TB
+    A1[&amp;#34;GPU VRAM&amp;lt;br/&amp;gt;モデルを層で切り分け&amp;lt;br/&amp;gt;先頭 N 層の重み全体を VRAM に保持&amp;#34;]
+    A2[&amp;#34;システムメモリ&amp;lt;br/&amp;gt;残りの層の重み全体を配置&amp;lt;br/&amp;gt;トークンごとにこれらの層を通る&amp;#34;]
+    A3[&amp;#34;帯域のボトルネック&amp;lt;br/&amp;gt;推論ステップごとにバスをまたいで運ぶ&amp;lt;br/&amp;gt;PCIe とメモリ帯域の制約を受ける&amp;#34;]:::note
+    A1 --&amp;gt; A2 --&amp;gt; A3
+  end
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;要するに、GPU VRAM はもう何層分かの死んだ重みを素直に抱え込まない。毎ステップ必ず使うアテンション層、ルーター、共有エキスパート、KV キャッシュを残し、残りの VRAM を&lt;strong&gt;適応的なホットエキスパートキャッシュ&lt;/strong&gt;にする。ルーティングされる頻度が高いエキスパートほど VRAM に残り、マイナーなエキスパートはシステムメモリに常駐して、たまに呼ばれたら CPU で並列に計算する。SSD は重みと高速なルックアップテーブルの保管を担う。&lt;/p&gt;
+&lt;h3 id=&#34;2-自社開発の融合演算子--投機的デコードによる加速&#34;&gt;2. 自社開発の融合演算子 + 投機的デコードによる加速
+&lt;/h3&gt;&lt;p&gt;Strata も初期には &lt;code&gt;llama.cpp&lt;/code&gt; / GGML の一部の解析や Prompt 処理の能力を借りていたが、特定の MoE のスループットを極限まで搾り取るため、中核計算（Prompt 処理を含む）を徐々に独自の融合 GPU カーネルへ移していった。カバー範囲は NVIDIA CUDA、AMD HIP、Intel Arc（SYCL/Level Zero）、Apple Metal に及ぶ。&lt;/p&gt;
+&lt;p&gt;そのうえで、**投機的デコード（Speculative Decoding）**をデフォルトの経路に組み込んでいる。モデル自身が持つ MTP（Multi-Token Prediction）ドラフト層や SSD 上の n-gram ルックアップテーブルを使って「まず数トークンを推測し、その後メインモデルが一度に検証する」ことで、民生用ハードウェアで元々カクついていた巨大 MoE を、日常の会話やコーディングに使える速度まで持ち上げた。&lt;/p&gt;
+&lt;h3 id=&#34;3-ローカル-coding-agent-を前提にしたインターフェース設計&#34;&gt;3. ローカル Coding Agent を前提にしたインターフェース設計
+&lt;/h3&gt;&lt;p&gt;Strata は起動すると単にウェブのチャット画面を出すだけでなく、ローカル（デフォルト &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;）で二つのインターフェースを同時に公開する：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;OpenAI 互換インターフェース&lt;/strong&gt;（&lt;code&gt;/v1/chat/completions&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Anthropic 互換インターフェース&lt;/strong&gt;（&lt;code&gt;/v1/messages&lt;/code&gt;）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;さらにハードウェア負荷の監視パネル（VRAM、RAM、CPU 使用率をリアルタイム表示）と MCP（Model Context Protocol）対応も内蔵している。Claude Code、Codex CLI、OpenCode、Cursor を日常的に使う開発者なら、プロトコル変換プロキシを一枚かませる必要もなく、ローカルのポートをそのまま指定すれば大規模モデルをターミナルのワークフローに組み込める。&lt;/p&gt;
+&lt;h2 id=&#34;三ollamalm-studio-との比較三つをどう選ぶか&#34;&gt;三、Ollama、LM Studio との比較：三つをどう選ぶか
+&lt;/h2&gt;&lt;p&gt;この三つを並べて見ると、実はどれがどれを置き換えるという関係ではなく、&lt;strong&gt;汎用ワークベンチ&lt;/strong&gt;と&lt;strong&gt;専用エンジン&lt;/strong&gt;の役割分担だ。&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;観点&lt;/th&gt;
+					&lt;th&gt;Ollama&lt;/th&gt;
+					&lt;th&gt;LM Studio&lt;/th&gt;
+					&lt;th&gt;Strata&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;中核的な位置づけ&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;軽量なローカルモデルサービスと CLI デーモン&lt;/td&gt;
+					&lt;td&gt;デスクトップ向けの汎用モデルワークベンチと可視化管理&lt;/td&gt;
+					&lt;td&gt;民生用ハードウェアで巨大な疎 MoE を動かす専用エンジン&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;基盤の路線&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;&lt;code&gt;llama.cpp&lt;/code&gt; を中心に、汎用エコシステムも重視&lt;/td&gt;
+					&lt;td&gt;&lt;code&gt;llama.cpp&lt;/code&gt; / MLX を中心に、汎用互換性が強い&lt;/td&gt;
+					&lt;td&gt;自社開発の C++ エンジンと融合演算子、構造ごとに特化&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Hugging Face の汎用モデル&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;汎用 GGUF と標準モデルライブラリの取得に対応&lt;/td&gt;
+					&lt;td&gt;非常に優秀。検索を内蔵し、ほとんどの GGUF を放り込めば動く&lt;/td&gt;
+					&lt;td&gt;任意の生モデルは不可。適合済みの構造とパッケージファミリーが必要&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;巨大 MoE（100B+ など）の性能&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;民生用単一カードでは OOM しやすく、層単位アンロードで激しく減速&lt;/td&gt;
+					&lt;td&gt;上と同じく、汎用アンロード戦略の制約を受ける&lt;/td&gt;
+					&lt;td&gt;中核の得意分野。ホットエキスパートキャッシュ + メモリ/SSD 階層で実用速度を出す&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;ローカル API 互換&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;OpenAI 互換 + 独自 REST API&lt;/td&gt;
+					&lt;td&gt;OpenAI 互換 API&lt;/td&gt;
+					&lt;td&gt;OpenAI + Anthropic 両対応 API、MCP 対応付き&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;導入のハードル&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;非常に低い。コマンド一本で動く&lt;/td&gt;
+					&lt;td&gt;最も低い。GUI でクリックするだけ&lt;/td&gt;
+					&lt;td&gt;中〜低。ワンクリックスクリプトとガイド付き TUI があるが、ハードウェア構成には敏感&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;aside class=&#34;rich-callout rich-callout--tip&#34;&gt;
+    &lt;strong&gt;三つのどれを選ぶか&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;日常的に 7B〜32B の密なモデルを動かし、手軽さとスクリプト連携を求めるなら&lt;/strong&gt;：引き続き &lt;strong&gt;Ollama&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Hugging Face を見て回って各種コミュニティ GGUF を試したい、直感的にパラメーターを調整する画面が欲しいなら&lt;/strong&gt;：&lt;strong&gt;LM Studio&lt;/strong&gt; がいちばん手に馴染む。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;12GB 以上の VRAM と 64GB のメモリ（または大容量ユニファイドメモリの Mac）があり、百億規模の MoE 大規模モデルをローカルで使い倒してコーディング Agent に繋ぎたいなら&lt;/strong&gt;：&lt;strong&gt;Strata&lt;/strong&gt; こそわざわざ入れる価値がある。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;h2 id=&#34;四ローカルでどう導入するか簡潔な手順&#34;&gt;四、ローカルでどう導入するか？簡潔な手順
+&lt;/h2&gt;&lt;p&gt;Strata の導入は思うより簡単だ。作者が環境検出と重みの取得を &lt;code&gt;strata launch&lt;/code&gt; というガイドツールにまとめてくれている。ただし始める前に、数十 GB をダウンロードしてからメモリが爆発したと気付かないよう、ハードウェアの条件を確認しておこう。&lt;/p&gt;
+&lt;h3 id=&#34;1-まずハードウェアの下限を見る&#34;&gt;1. まずハードウェアの下限を見る
+&lt;/h3&gt;&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;推奨グラフィックス VRAM&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;12&amp;#43;&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVIDIA / AMD / Intel Arc、またはユニファイドメモリ&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;メインのシステムメモリ&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;64&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;32GB がぎりぎりの最低ライン、125B のメインパッケージは 64GB 以上を推奨&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;確保するディスク容量&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;~80&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVMe SSD。重みとルックアップテーブルを置く&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;量子化の階級によって「メモリ + VRAM」の合計使用量の幅はかなり大きい。公式が出す 125B 主力モデルの参考値を例にすると、&lt;code&gt;Q2_0&lt;/code&gt; は約 37.6 GB、ほぼフル品質に近い &lt;code&gt;IQ3_S&lt;/code&gt; は約 54.8 GB が必要になる（基本的に余計なものを置かない 64GB メモリ環境が前提）：&lt;/p&gt;
+&lt;figure class=&#34;rich-chart&#34;&gt;
+    &lt;figcaption id=&#34;chart-676ce2494f0430e930c9d83ca5d0bb27-3-caption&#34;&gt;&lt;strong&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考&lt;/strong&gt; &lt;span&gt;（GB）&lt;/span&gt;&lt;/figcaption&gt;&lt;div class=&#34;rich-chart__bars&#34; role=&#34;group&#34; aria-labelledby=&#34;chart-676ce2494f0430e930c9d83ca5d0bb27-3-caption&#34;&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;Q2_0（最轻）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;68.61313868613139&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;37.6&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ2_XS&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;71.53284671532847&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;39.2&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ3_XXS&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;85.76642335766424&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;47&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ3_S（接近全匹配质量）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;100&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;54.8&lt;/span&gt;
+        &lt;/div&gt;&lt;/div&gt;&lt;p class=&#34;rich-caption&#34;&gt;出典と算出方法：Niko1221/Strata 官方文档参考值（RAM &amp;#43; VRAM 合计占用，不含操作系统与其他常驻进程开销）&lt;/p&gt;
+    &lt;details class=&#34;rich-details rich-chart__data&#34;&gt;&lt;summary&gt;全データを表示&lt;/summary&gt;
+        &lt;div class=&#34;table-wrapper&#34;&gt;&lt;table&gt;&lt;caption&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考（GB）&lt;/caption&gt;&lt;thead&gt;&lt;tr&gt;&lt;th scope=&#34;col&#34;&gt;項目&lt;/th&gt;&lt;th scope=&#34;col&#34;&gt;数値&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+        &lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Q2_0（最轻）&lt;/th&gt;&lt;td&gt;37.6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ2_XS&lt;/th&gt;&lt;td&gt;39.2&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_XXS&lt;/th&gt;&lt;td&gt;47&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_S（接近全匹配质量）&lt;/th&gt;&lt;td&gt;54.8&lt;/td&gt;&lt;/tr&gt;
+        &lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
+    &lt;/details&gt;
+&lt;/figure&gt;
+&lt;h3 id=&#34;2-cli-と実行環境を一括インストール&#34;&gt;2. CLI と実行環境を一括インストール
+&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;Windows（PowerShell）&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;irm &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-TimeoutSec&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;120&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;https&lt;/span&gt;&lt;span class=&#34;err&#34;&gt;:&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;//&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;github&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;com&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Niko1221&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;releases&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;latest&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;download&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;install&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;ps1&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;|&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;iex
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;完了後は&lt;strong&gt;必ず新しいターミナルウィンドウを開き直して&lt;/strong&gt;、環境変数を有効にすること。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Linux / macOS（Terminal）&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;curl -fsSL --connect-timeout &lt;span class=&#34;m&#34;&gt;15&lt;/span&gt; --max-time &lt;span class=&#34;m&#34;&gt;120&lt;/span&gt; https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; sh install.sh
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;3-ダウンロード前にリハーサルdry-run&#34;&gt;3. ダウンロード前にリハーサル（Dry Run）
+&lt;/h3&gt;&lt;p&gt;巨大 MoE の重みは数十 GB になるので、まず &lt;code&gt;--plan&lt;/code&gt; モードで自分の VRAM とメモリで収まるかを見積もっておくのがおすすめだ。このコマンドはモデルファイルをダウンロードしない：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --plan --family qwen --model iq2_xs
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;4-モデルとローカルサービスの起動&#34;&gt;4. モデルとローカルサービスの起動
+&lt;/h3&gt;&lt;p&gt;設定に問題がなければ、対話式のガイド画面を直接起動し、グラフィックスカードとメモリを自動検出させて適切な量子化パッケージを推薦してもらう：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;取得したいファミリーと量子化バージョンがすでに分かっているなら、パラメーターを直接指定してもよいし、&lt;code&gt;--yes --no-tui&lt;/code&gt; を付けてヘッドレスな無音起動にすることもできる：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# unsloth 量子化ファミリーを指定して起動&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --family unsloth --model UD-Q5_K_XL
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# 設定が固まったら対話画面を飛ばして直接起動&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --yes --no-tui
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;5-チャット画面や開発ツールに接続する&#34;&gt;5. チャット画面や開発ツールに接続する
+&lt;/h3&gt;&lt;p&gt;サービスが起動すると、デフォルトで &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt; を待ち受ける：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;ブラウザでローカルアドレスを直接開けば、内蔵のウェブチャット画面とリアルタイムのハードウェア監視パネルが使える。&lt;/li&gt;
+&lt;li&gt;Claude Code、OpenCode、Codex CLI などのクライアントに繋ぐ場合は、Base URL を &lt;code&gt;http://127.0.0.1:8080/v1&lt;/code&gt;（OpenAI プロトコル）または &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;（Anthropic &lt;code&gt;/v1/messages&lt;/code&gt; プロトコル）に向けるだけだ。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;まとめ&#34;&gt;まとめ
+&lt;/h2&gt;&lt;p&gt;最初の問いに戻る。Strata は確かにモデルを選ぶ。Ollama や LM Studio に取って代わって「万能なモデルプレイヤー」になるためのものではない。その考え方は徹底して工学的だ。民生用マシンの VRAM と帯域はそこにある以上、汎用ベースをどう調整しても 100B+ の MoE を快適に動かすのは難しい。ならば価値の高い少数の疎 MoE アーキテクチャだけを選び、ストレージ階層から GPU 演算子まで徹底的に特化する。&lt;/p&gt;
+&lt;p&gt;普段 8B、14B、32B のよくあるモデルを動かすだけなら、わざわざ触る必要はない。だが自分のゲーミング PC や大容量メモリの Mac で、百億規模の MoE をローカルのコードアシスタントに実際に組み込みたいなら、Strata は今もっとも発想が大胆で、試す価値のある新フレームワークだ。&lt;/p&gt;
+&lt;p&gt;関連読み物：RTX 3060 12GB + 40GB 混挿メモリでの実際のトラブルシューティング、ゼロディスクリードのプリセット調整、64GB メモリと 24GB グラフィックスカードのアップグレード試算については、後続の実測記録&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/&#34; &gt;Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った&lt;/a&gt;を参照。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;執筆メモ&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;strata で使えるモデルはすべて個別に適合させないといけないのか。hg から直接ダウンロードしたモデルはそのまま使えないのか。lmstudio、ollama と比べて、この新しいフレームワークの特徴は何か、ローカルでの導入方法を簡単に教えて&lt;/p&gt;
+&lt;/blockquote&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        
+    </channel>
+</rss>

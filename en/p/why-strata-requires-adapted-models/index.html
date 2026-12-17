@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-theme="editorial" data-code-copy="Copy code" data-code-copied="Copied" data-code-expand="Expand all" data-code-collapse="Collapse code">
+<head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="In local LLM circles lately, Strata (Niko1221/Strata) has been picking up heat fast. Many people used to Ollama and LM Studio are confused at first: the model I want to run is sitting right there on Hugging Face, with safetensors and community-converted GGUF files, so why can&rsquo;t Strata just pull it down and run it? Does every model it can use have to be adapted separately?\nLet me give the conclusion first: from the model architecture side, yes, the engine has to adapt each one; from the weight-file side, the model is still hosted on Hugging Face, but you can&rsquo;t just drag any generic GGUF or bare weights in and start it directly.\n">
+<title>Why You Can&#39;t Just Drag a Hugging Face Model into Strata and Run It</title>
+
+<link rel='canonical' href='https://ttf248.life/en/p/why-strata-requires-adapted-models/'>
+
+<link rel="stylesheet" href="/scss/style.min.da33ea6664a4fa08d26f102deef45318024735b067619ea3c6390a6886fa2ee0.css"><meta property='og:title' content="Why You Can't Just Drag a Hugging Face Model into Strata and Run It">
+<meta property='og:description' content="In local LLM circles lately, Strata (Niko1221/Strata) has been picking up heat fast. Many people used to Ollama and LM Studio are confused at first: the model I want to run is sitting right there on Hugging Face, with safetensors and community-converted GGUF files, so why can&rsquo;t Strata just pull it down and run it? Does every model it can use have to be adapted separately?\nLet me give the conclusion first: from the model architecture side, yes, the engine has to adapt each one; from the weight-file side, the model is still hosted on Hugging Face, but you can&rsquo;t just drag any generic GGUF or bare weights in and start it directly.\n">
+<meta property='og:url' content='https://ttf248.life/en/p/why-strata-requires-adapted-models/'>
+<meta property='og:site_name' content='Uncle Xiang&#39;s Notebook'>
+<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='Strata' /><meta property='article:tag' content='Local LLMs' /><meta property='article:tag' content='MoE' /><meta property='article:tag' content='Ollama' /><meta property='article:tag' content='LM Studio' /><meta property='article:tag' content='Model Deployment' /><meta property='article:published_time' content='2026-12-11T02:10:00&#43;08:00'/><meta property='article:modified_time' content='2026-12-17T10:23:00&#43;08:00'/>
+<meta name="twitter:title" content="Why You Can't Just Drag a Hugging Face Model into Strata and Run It">
+<meta name="twitter:description" content="In local LLM circles lately, Strata (Niko1221/Strata) has been picking up heat fast. Many people used to Ollama and LM Studio are confused at first: the model I want to run is sitting right there on Hugging Face, with safetensors and community-converted GGUF files, so why can&rsquo;t Strata just pull it down and run it? Does every model it can use have to be adapted separately?\nLet me give the conclusion first: from the model architecture side, yes, the engine has to adapt each one; from the weight-file side, the model is still hosted on Hugging Face, but you can&rsquo;t just drag any generic GGUF or bare weights in and start it directly.\n">
+    <link rel="shortcut icon" href="/favicon-16x16.png" />
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-73CVP7MPC8');
+        }
+      </script><link rel="stylesheet" href="/scss/rich-content.min.f0c4303970aeab9da30c912cb4395e326c8d6803834fc13174493e97b118cf7b.css" integrity="sha256-8MQwOXCuq52jDJEstDleMmyNaAODT8ExdEk&#43;l7EYz3s=">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/en/","name":"Uncle Xiang's Notebook","position":1},{"@type":"ListItem","item":"https://ttf248.life/en/p/why-strata-requires-adapted-models/","name":"Why You Can't Just Drag a Hugging Face Model into Strata and Run It","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-17T10:23:00+08:00","datePublished":"2026-12-11T02:10:00+08:00","headline":"Why You Can't Just Drag a Hugging Face Model into Strata and Run It","inLanguage":"en","mainEntityOfPage":"https://ttf248.life/en/p/why-strata-requires-adapted-models/"}</script></head>
+<body class="
+    article-page">
+    <script>
+        (function() {
+            const colorSchemeKey = 'StackColorScheme';
+            if(!localStorage.getItem(colorSchemeKey)){
+                localStorage.setItem(colorSchemeKey, "auto");
+            }
+        })();
+    </script><script>
+    (function() {
+        const colorSchemeKey = 'StackColorScheme';
+        const colorSchemeItem = localStorage.getItem(colorSchemeKey);
+        const supportDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
+
+        if (colorSchemeItem == 'dark' || colorSchemeItem === 'auto' && supportDarkMode) {
+            
+
+            document.documentElement.dataset.scheme = 'dark';
+        } else {
+            document.documentElement.dataset.scheme = 'light';
+        }
+    })();
+</script>
+
+    <a class="skip-link" href="#main-content">Skip to main content</a><script type="application/json" id="site-rich-i18n">{"closeDialog":"Close","costResult":"{{ .label }} {{ .quantity }}: {{ .plans }}. {{ .comparison }}.","dashedLine":"Dashed line","diagramCanvas":"Diagram canvas; arrow keys to move, plus and minus to zoom, 0 to reset","diagramCaption":"Flow and relationship diagram {{ .index }}","diagramFailed":"The diagram could not be drawn. Read the source or try again.","diagramFullscreen":"Fullscreen","diagramHintWide":"Wide diagram: drag sideways to see the whole flow, or open fullscreen.","diagramLoading":"Loading and drawing the diagram…","diagramPreparing":"Preparing the diagram…","diagramSource":"Diagram source","diagramZoom":"Zoom {{ .scale }}% · Arrow keys to move, plus and minus to zoom, 0 to reset.","lessBy":"{{ .name }} is {{ .amount }} {{ .unit }} cheaper","listSeparator":"; ","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"Redraw","sameCost":"Both plans cost the same","selectedPoint":"Selected {{ .label }}: {{ .value }} {{ .unit }}","seriesLabel":"{{ .line }}: {{ .name }}","solidLine":"Solid line","tapPointHint":"Tap or select a point to inspect its value.","zoomIn":"Zoom in","zoomOut":"Zoom out","zoomReset":"Reset"}</script>
+<header class="site-header">
+    <div class="site-header__inner" data-mobile-header>
+        <a class="site-header__brand" href="/en/" aria-label="Uncle Xiang&#39;s Notebook Home">
+            <span class="site-header__title">Uncle Xiang&#39;s Notebook</span>
+            <span class="site-header__subtitle">Collecting Moments, Marking Time</span>
+        </a>
+<nav class="site-header__nav" aria-label="Navigation">
+            <div class="site-header__nav-group" role="group" aria-label="Browse">
+                <a href="/en/">Home</a>
+                <a href="/en/archives/">Archives</a>
+                <a href="/en/trash/">Trash</a>
+                <a href="/en/categories/">Categories</a>
+                <a href="/en/tags/">Tags</a>
+                <a href="/en/search/">Search</a>
+            </div><div class="site-header__nav-group site-header__nav-group--areas" role="group" aria-label="Learning hub">
+                
+                
+                <a class="site-header__nav-area" href="/en/projects/" aria-label="Projects">
+                    <svg class="site-header__nav-area-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    </svg>
+                    <span>Projects</span>
+                </a>
+                
+            </div><div class="site-header__source-toggle" data-source-toggle><button
+                    type="button"
+                    class="site-header__source-toggle-button"
+                    aria-haspopup="true"
+                    aria-expanded="false"
+                    aria-controls="site-header-source-menu"
+                    aria-label="Switch writing source"
+                    data-source-toggle-button>
+                    Author writing
+                    <span class="site-header__source-toggle-caret" aria-hidden="true">▾</span>
+                </button>
+                <ul class="site-header__source-toggle-menu" id="site-header-source-menu" role="menu" hidden data-source-toggle-menu>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/en/writing/author/"
+                            class="site-header__source-toggle-option">
+                            Author writing
+                            
+                        </a>
+                    </li>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/en/writing/ai/"
+                            class="site-header__source-toggle-option">
+                            AI writing
+                            
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </nav>
+        <div class="site-header__tools">
+            
+                <select class="site-header__language" aria-label="Switch language" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/why-strata-requires-adapted-models/">中文</option><option value="/en/p/why-strata-requires-adapted-models/" selected>English</option><option value="/ja/p/why-strata-requires-adapted-models/">日本語</option></select>
+
+            
+            
+                <button class="site-header__theme" id="dark-mode-toggle" data-theme-toggle type="button" aria-label="Switch color mode">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-left" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="8" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-right" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="16" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                </button>
+            
+            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="Open navigation menu">
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+            </button>
+        </div>
+    </div>
+
+</header>
+
+<div class="mobile-navigation" id="mobile-navigation" hidden>
+    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
+    <nav class="mobile-navigation__panel" aria-label="Navigation">
+        <div class="mobile-navigation__header">
+            <span>Navigation</span>
+            <button type="button" class="mobile-navigation__close" data-mobile-menu-close aria-label="Close navigation menu">×</button>
+        </div>
+        
+        <div class="mobile-navigation__search">
+            <form class="mobile-navigation__search-form" action="/en/search/" method="get" role="search">
+                <p class="mobile-navigation__search-field">
+                    <label class="mobile-navigation__search-label" for="mobile-navigation-search">Search</label>
+                    <input
+                        id="mobile-navigation-search"
+                        type="search"
+                        name="keyword"
+                        required
+                        placeholder="Type something..."
+                        inputmode="search"
+                        enterkeyhint="search"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck="false"
+                    />
+                </p>
+                <button type="submit" title="Search" aria-label="Search">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-search" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="10" cy="10" r="7" />
+  <line x1="21" y1="21" x2="15" y2="15" />
+</svg>
+
+
+
+                </button>
+            </form>
+        </div>
+        <div class="mobile-navigation__links">
+            <div class="mobile-navigation__group" role="group" aria-label="Browse">
+                <div class="mobile-navigation__group-label">Browse</div>
+                <a href="/en/">Home</a>
+                <a href="/en/archives/">Archives</a>
+                <a href="/en/trash/">Trash</a>
+                <a href="/en/categories/">Categories</a>
+                <a href="/en/tags/">Tags</a>
+                <a href="/en/search/">Search</a>
+            </div>
+            
+            
+            <div class="mobile-navigation__group mobile-navigation__group--area" role="group" aria-label="Projects">
+                <div class="mobile-navigation__group-label">Projects</div>
+                <a class="mobile-navigation__area" href="/en/projects/">
+                    <svg class="mobile-navigation__area-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    </svg>
+                    <span>Projects</span>
+                </a>
+            </div>
+            
+            <div class="mobile-navigation__group" role="group" aria-label="Writing">
+                <div class="mobile-navigation__group-label">Writing</div>
+                <a href="/en/writing/author/">Author writing</a>
+                <a href="/en/writing/ai/">AI writing</a>
+            </div>
+        </div>
+        
+        <div class="mobile-navigation__tools">
+            
+                <label class="mobile-navigation__language">
+                    <span>Language</span>
+                    <select aria-label="Switch language" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/why-strata-requires-adapted-models/">中文</option><option value="/en/p/why-strata-requires-adapted-models/" selected>English</option><option value="/ja/p/why-strata-requires-adapted-models/">日本語</option></select>
+
+                </label>
+            
+            
+                <button class="mobile-navigation__theme" data-theme-toggle type="button" hidden aria-label="Switch color mode" title="Switch color mode">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-left" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="8" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-right" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="16" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                </button>
+            
+        </div>
+    </nav>
+</div>
+<main class="editorial-main" id="main-content" tabindex="-1">
+    
+<div class="article-mobile-toolbar" aria-label="Article reading tools">
+    
+    
+    
+    <a class="article-mobile-toolbar__back" href="/en/archives/">
+        <span class="article-mobile-toolbar__back-icon" aria-hidden="true">←</span>
+        <span class="article-mobile-toolbar__back-label">Article list</span>
+    </a>
+    <div class="article-mobile-toolbar__actions">
+        
+            <button type="button" class="article-mobile-toolbar__button" data-article-toc-toggle aria-controls="article-toc" aria-expanded="false">Table of contents</button>
+        
+        <button type="button" class="article-mobile-toolbar__button" data-reading-settings-toggle aria-controls="article-reading-settings" aria-expanded="false">Font size</button>
+    </div>
+    <div class="article-reading-settings" id="article-reading-settings" hidden>
+        <span class="article-reading-settings__label">Reading font size</span>
+        <div class="article-reading-settings__options" role="group" aria-label="Reading font size">
+            <button type="button" data-reading-size="small" aria-pressed="false">Small</button>
+            <button type="button" data-reading-size="default" aria-pressed="true">Default</button>
+            <button type="button" data-reading-size="large" aria-pressed="false">Large</button>
+        </div>
+    </div>
+</div>
+
+<aside class="article-toc-rail" data-article-toc-rail aria-label="Table of contents">
+    <button type="button" class="article-toc-rail__toggle" id="article-toc-rail-toggle" data-article-toc-rail-toggle aria-controls="article-toc-rail-panel" aria-expanded="false">
+        <span class="article-toc-rail__label">Table of contents</span>
+        <span class="article-toc-rail__progress" role="progressbar" aria-label="Reading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span data-article-toc-progress></span>
+        </span>
+        <span class="article-toc-rail__progress-label" data-article-toc-progress-label>0%</span>
+    </button>
+    <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
+        <div class="article-toc-rail__header">
+            <span data-article-toc-current>On this page</span>
+            <small data-article-reading-remaining data-template="About #MINUTES min left">About 11 min left</small>
+        </div>
+        <nav id="article-toc-navigation">
+  <ol>
+    <li><a href="#1-model-adaptation-why-cant-it-use-a-bare-hugging-face-model-directly">1. Model Adaptation: Why Can&rsquo;t It Use a Bare Hugging Face Model Directly?</a>
+      <ol>
+        <li><a href="#1-architecture-layer-execution-paths-hard-written-for-specific-models">1. Architecture Layer: Execution Paths Hard-Written for Specific Models</a></li>
+        <li><a href="#2-file-and-packaging-layer-it-depends-on-specific-quantization-families-and-auxiliary-assets">2. File and Packaging Layer: It Depends on Specific Quantization Families and Auxiliary Assets</a></li>
+      </ol>
+    </li>
+    <li><a href="#2-what-does-giving-up-generality-buy-stratas-core-features">2. What Does Giving Up Generality Buy? Strata&rsquo;s Core Features</a>
+      <ol>
+        <li><a href="#1-not-offloading-by-layer-but-three-tier-storage-by-expert">1. Not Offloading by &ldquo;Layer&rdquo;, but Three-Tier Storage by &ldquo;Expert&rdquo;</a></li>
+        <li><a href="#2-in-house-fused-operators--speculative-decoding-acceleration">2. In-House Fused Operators + Speculative Decoding Acceleration</a></li>
+        <li><a href="#3-interfaces-natively-designed-for-local-coding-agents">3. Interfaces Natively Designed for Local Coding Agents</a></li>
+      </ol>
+    </li>
+    <li><a href="#3-compared-with-ollama-and-lm-studio-how-to-choose-among-the-three">3. Compared with Ollama and LM Studio: How to Choose Among the Three?</a></li>
+    <li><a href="#4-how-to-deploy-locally-a-concise-walkthrough">4. How to Deploy Locally? A Concise Walkthrough</a>
+      <ol>
+        <li><a href="#1-check-the-hardware-baseline-first">1. Check the Hardware Baseline First</a></li>
+        <li><a href="#2-one-click-install-of-the-cli-and-runtime">2. One-Click Install of the CLI and Runtime</a></li>
+        <li><a href="#3-rehearse-before-downloading-dry-run">3. Rehearse Before Downloading (Dry Run)</a></li>
+        <li><a href="#4-start-the-model-and-local-service">4. Start the Model and Local Service</a></li>
+        <li><a href="#5-connect-a-chat-ui-or-coding-tool">5. Connect a Chat UI or Coding Tool</a></li>
+      </ol>
+    </li>
+    <li><a href="#summary">Summary</a></li>
+  </ol>
+</nav>
+    </section>
+</aside>
+
+<article class="main-article has-lead" data-reading-minutes="11">
+    <header class="article-header">
+    <div class="article-details">
+    <div class="article-title-wrapper">
+        
+            <h1 class="article-title">Why You Can&#39;t Just Drag a Hugging Face Model into Strata and Run It</h1>
+        
+    
+        
+        
+        
+        <p class="article-subtitle">
+            Strata picks models by architecture, not weight format: GGUF is only a container, and the real threshold sits in the engine.
+        </p>
+        
+    </div>
+
+    
+    
+    
+    
+    
+    
+    
+    <div class="article-meta">
+        
+        <footer class="article-time"><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-calendar-time" width="56" height="56" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11.795 21h-6.795a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v4" />
+  <circle cx="18" cy="18" r="4" />
+  <path d="M15 3v4" />
+  <path d="M7 3v4" />
+  <path d="M3 11h16" />
+  <path d="M18 16.496v1.504l1 1" />
+</svg>
+                    <time class="article-time--published">Dec 11, 2026</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-clock" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="12" cy="12" r="9" />
+  <polyline points="12 7 12 12 15 15" />
+</svg>
+
+
+
+                    <time class="article-time--reading">8 minute read</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
+                    <span class="article-time--author">Gemini 4</span>
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-tag" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11 3L20 12a1.5 1.5 0 0 1 0 2L14 20a1.5 1.5 0 0 1 -2 0L3 11v-4a4 4 0 0 1 4 -4h4" />
+  <circle cx="9" cy="9" r="2" />
+</svg>
+
+
+
+                    <span class="article-time--skill">blog-writer-free v1.2.1</span>
+                </span></footer>
+        
+
+        
+        
+        <footer class="article-translations">
+            <span class="article-translations__label">Languages:</span>
+            
+                <a href="/p/why-strata-requires-adapted-models/" class="link">中文</a>
+            
+                <a href="/ja/p/why-strata-requires-adapted-models/" class="link">日本語</a>
+            
+        </footer>
+        
+    </div>
+    
+    
+    
+    <footer class="article-meta-tags" aria-label="Article metadata tags">
+        
+        <div class="article-meta-tags__group article-meta-tags__group--categories">
+            <span class="article-meta-tags__label">Category</span>
+            <ul class="article-meta-tags__chips">
+                
+                    <li><a class="article-tag article-tag--category" href="/en/categories/ai-computer/">AI Computer</a></li>
+                
+            </ul>
+        </div>
+        
+
+        <div class="article-meta-tags__group article-meta-tags__group--source">
+            
+            <span class="article-tag article-tag--source article-tag--source--ai">AI writing</span>
+        </div>
+    </footer>
+    
+
+    
+        
+    <details id="post-archive-versions" class="post-archive-versions">
+        <summary>Version history</summary>
+        
+        
+            <p>No earlier versions are available.</p>
+        
+    </details>
+
+    
+
+    
+    <div class="article-lead article-prose">
+        <p>In local LLM circles lately, <a class="link" href="https://github.com/Niko1221/Strata"  target="_blank" rel="noopener"
+    ><strong>Strata</strong></a> (<code>Niko1221/Strata</code>) has been picking up heat fast. Many people used to Ollama and LM Studio are confused at first: the model I want to run is sitting right there on Hugging Face, with <code>safetensors</code> and community-converted GGUF files, so why can&rsquo;t Strata just pull it down and run it? Does every model it can use have to be adapted separately?</p>
+<p>Let me give the conclusion first: <strong>from the model architecture side, yes, the engine has to adapt each one; from the weight-file side, the model is still hosted on Hugging Face, but you can&rsquo;t just drag any generic GGUF or bare weights in and start it directly.</strong></p>
+    </div>
+    
+</div>
+
+</header>
+
+
+    
+    <details class="article-toc" id="article-toc">
+        <summary>On this page</summary>
+        <nav id="TableOfContents">
+  <ol>
+    <li><a href="#1-model-adaptation-why-cant-it-use-a-bare-hugging-face-model-directly">1. Model Adaptation: Why Can&rsquo;t It Use a Bare Hugging Face Model Directly?</a>
+      <ol>
+        <li><a href="#1-architecture-layer-execution-paths-hard-written-for-specific-models">1. Architecture Layer: Execution Paths Hard-Written for Specific Models</a></li>
+        <li><a href="#2-file-and-packaging-layer-it-depends-on-specific-quantization-families-and-auxiliary-assets">2. File and Packaging Layer: It Depends on Specific Quantization Families and Auxiliary Assets</a></li>
+      </ol>
+    </li>
+    <li><a href="#2-what-does-giving-up-generality-buy-stratas-core-features">2. What Does Giving Up Generality Buy? Strata&rsquo;s Core Features</a>
+      <ol>
+        <li><a href="#1-not-offloading-by-layer-but-three-tier-storage-by-expert">1. Not Offloading by &ldquo;Layer&rdquo;, but Three-Tier Storage by &ldquo;Expert&rdquo;</a></li>
+        <li><a href="#2-in-house-fused-operators--speculative-decoding-acceleration">2. In-House Fused Operators + Speculative Decoding Acceleration</a></li>
+        <li><a href="#3-interfaces-natively-designed-for-local-coding-agents">3. Interfaces Natively Designed for Local Coding Agents</a></li>
+      </ol>
+    </li>
+    <li><a href="#3-compared-with-ollama-and-lm-studio-how-to-choose-among-the-three">3. Compared with Ollama and LM Studio: How to Choose Among the Three?</a></li>
+    <li><a href="#4-how-to-deploy-locally-a-concise-walkthrough">4. How to Deploy Locally? A Concise Walkthrough</a>
+      <ol>
+        <li><a href="#1-check-the-hardware-baseline-first">1. Check the Hardware Baseline First</a></li>
+        <li><a href="#2-one-click-install-of-the-cli-and-runtime">2. One-Click Install of the CLI and Runtime</a></li>
+        <li><a href="#3-rehearse-before-downloading-dry-run">3. Rehearse Before Downloading (Dry Run)</a></li>
+        <li><a href="#4-start-the-model-and-local-service">4. Start the Model and Local Service</a></li>
+        <li><a href="#5-connect-a-chat-ui-or-coding-tool">5. Connect a Chat UI or Coding Tool</a></li>
+      </ol>
+    </li>
+    <li><a href="#summary">Summary</a></li>
+  </ol>
+</nav>
+    </details>
+    
+
+    <section class="article-content">
+    
+    
+    <p>This is not Strata failing at compatibility. It is a deliberate choice: to run 10-billion- to 100-billion-parameter sparse MoE (Mixture-of-Experts) models on consumer hardware, Strata gave up the &ldquo;universal loader&rdquo; path.</p>
+<h2 id="1-model-adaptation-why-cant-it-use-a-bare-hugging-face-model-directly">1. Model Adaptation: Why Can&rsquo;t It Use a Bare Hugging Face Model Directly?
+</h2><p>In the <code>llama.cpp</code> ecosystem, everyone has developed an intuition: once a model has been converted to <code>.gguf</code>, hand it to LM Studio or Ollama and it will basically run. But one blunt line from the Strata repository discussions says it plainly: <strong>GGUF is just a container format, not a universal architecture adapter.</strong></p>
+<p>Split Strata&rsquo;s constraints into two layers, and it becomes easy to see why it is so picky:</p>
+<h3 id="1-architecture-layer-execution-paths-hard-written-for-specific-models">1. Architecture Layer: Execution Paths Hard-Written for Specific Models
+</h3><p>Ollama and LM Studio mainly rely on <code>llama.cpp</code> (or MLX on Apple platforms) underneath, taking the &ldquo;universal inference base&rdquo; route: abstract as many Transformer variants as possible into one generic graph computation, so that a new model can be supported within days of release.</p>
+<p>Strata goes the opposite way. Its C++ inference engine splits the core execution paths by specific MoE architecture and optimizes them by hand (for example, the code distinguishes native routes such as <code>qwen35</code> and Flash-Next directly), while writing highly fused GPU/CPU operators for those specific structures (CUDA, HIP, Intel SYCL/Level Zero, Apple Metal).</p>
+<p>That means:</p>
+<ul>
+<li>If the engine has no execution path implemented for a model architecture, Strata can&rsquo;t run it even if the file extension is <code>.gguf</code>.</li>
+<li>It was originally almost purpose-built for the 125B-parameter <code>Qwen3.8-Flash-Next</code>, and only later gradually expanded its support list (such as <code>Qwen4-35B-A3B</code>, <code>Qwen3.6-35B-A3B</code>, <code>DeepSeek-V4-Flash</code>, <code>Tencent Hy4-Flash</code>, <code>Inkling 2 Mini</code>, and so on; see the repository&rsquo;s <code>docs/MODELS.md</code> for the exact list).</li>
+<li>Only derivative fine-tunes that share the <strong>exact same architecture, tokenizer, and MTP (Multi-Token Prediction) layers</strong> as a supported model (for example, <code>Ornith-1.5-35B-A3B</code> reusing the <code>Qwen3.6-35B-A3B</code> path) can reuse the existing adaptation directly.</li>
+</ul>
+<h3 id="2-file-and-packaging-layer-it-depends-on-specific-quantization-families-and-auxiliary-assets">2. File and Packaging Layer: It Depends on Specific Quantization Families and Auxiliary Assets
+</h3><p>Even if the architecture you chose is on the supported list, downloading an ordinary open-source <code>safetensors</code> file or a random K-quant GGUF from Hugging Face will most likely stutter or error out directly.</p>
+<p>That&rsquo;s because Strata has to schedule expert weights across VRAM, system RAM, and SSD at runtime, and it has clear requirements for tensor layout, quantization format, and companion files. The models it currently supports are usually organized by &ldquo;quantization family (<code>--family</code>)&rdquo;, hosted in specially packaged Hugging Face repositories such as <code>strata-engine</code> and <code>unsloth</code>:</p>
+<div class="rich-cards rich-cards--columns-2">
+<section class="rich-card">
+    <strong class="rich-card__title">GSQ-RCO / Native</strong>
+    <p>Extremely low-bit packages for squeezing huge MoE models (such as <code>IQ2_XS</code>, <code>IQ3_XXS</code>, <code>IQ3_S</code>), aimed at fitting a tens-of-billions-parameter expert library into consumer memory.</p>
+
+</section>
+
+<section class="rich-card">
+    <strong class="rich-card__title">unsloth</strong>
+    <p>Higher-precision 4-bit to 8-bit quantization packages (such as <code>UD-Q4_K_XL</code>, <code>UD-Q5_K_XL</code>, <code>UD-Q6_K_XL</code>), for better output quality at the cost of more system RAM.</p>
+
+</section>
+
+<section class="rich-card">
+    <strong class="rich-card__title">gyro</strong>
+    <p>Uses rotated-basis grid encoding together with n-gram lookup tables on the SSD (<code>Gyro-S</code>, <code>Gyro-M</code>), specifically to lower the memory threshold.</p>
+
+</section>
+
+<section class="rich-card">
+    <strong class="rich-card__title">nvfp4</strong>
+    <p>For NVIDIA GPUs with hardware 4-bit acceleration, keeping the NVFP4 format directly at runtime.</p>
+
+</section>
+
+</div>
+
+<p>In addition, some model configurations use JSON to bind the main GGUF, routing/auxiliary files (such as <code>--ple-gguf</code>), or speculative decoding tables together, instead of relying on a single model file to do everything. Fortunately, if all you want is to layer on your own fine-tuned behavior, Strata is also working on support for mounting standard <code>llama.cpp</code> GGUF LoRA adapters (<code>adapter.type = lora</code>) at load time, so you don&rsquo;t need to redo engine adaptation for every fine-tuned version.</p>
+<h2 id="2-what-does-giving-up-generality-buy-stratas-core-features">2. What Does Giving Up Generality Buy? Strata&rsquo;s Core Features
+</h2><p>Why does Strata get popular in the open-source community despite being so picky about models? Because it solves a scenario that Ollama and LM Studio have always struggled with: <strong>how to run a 100B+ sparse MoE model at usable speed on an ordinary desktop or laptop with only a 12GB–16GB VRAM GPU.</strong></p>
+<h3 id="1-not-offloading-by-layer-but-three-tier-storage-by-expert">1. Not Offloading by &ldquo;Layer&rdquo;, but Three-Tier Storage by &ldquo;Expert&rdquo;
+</h3><p>When a traditional local inference framework can&rsquo;t fit the model in VRAM, its approach is to split the model by layer, putting some on the GPU and the rest in system RAM. This is the common path for Ollama / LM Studio. It works okay for dense models, but it&rsquo;s very costly for huge MoE models — every token inference has to pass through all layers, and as soon as a large number of layers land in RAM, PCIe bandwidth and memory bandwidth immediately drag generation speed down.</p>
+<p>MoE models are characterized by &ldquo;a huge total parameter count, but only a tiny slice of experts activated when generating a single token&rdquo; (for example, in a 125B-total model, only about 6B active parameters per step). Strata rewrote its memory hierarchy around this property:</p>
+<pre tabindex="0"><code class="language-mermaid" data-lang="mermaid">flowchart TB
+  %% layout: compare
+  accTitle: Traditional layer offloading vs. Strata&#39;s three-tier expert hierarchy
+  accDescr: Compares the bottleneck of moving data between VRAM and RAM in traditional layer offloading with Strata&#39;s three-tier hierarchy that places hot experts, the full expert library, and lookup tables in VRAM, RAM, and SSD respectively.
+
+  subgraph S2[&#34;Strata&#39;s three-tier expert hierarchy&#34;]
+    direction TB
+    B1[&#34;GPU VRAM (12GB+)&lt;br/&gt;attention layers, router, shared experts&lt;br/&gt;KV cache, hot-expert dynamic cache&#34;]
+    B2[&#34;System RAM (32GB–64GB+)&lt;br/&gt;full sparse expert weight library&lt;br/&gt;CPU parallel compute on misses&#34;]
+    B3[&#34;NVMe SSD (~80GB)&lt;br/&gt;model weights&lt;br/&gt;speculative decoding / n-gram lookup table&#34;]
+    B1 &lt;--&gt; B2
+    B2 &lt;--&gt; B3
+  end
+
+  subgraph S1[&#34;Traditional layer offloading&#34;]
+    direction TB
+    A1[&#34;GPU VRAM&lt;br/&gt;model split by layer&lt;br/&gt;first N layers&#39; full weights stay in VRAM&#34;]
+    A2[&#34;System RAM&lt;br/&gt;remaining layers&#39; full weights&lt;br/&gt;every token must pass through these layers&#34;]
+    A3[&#34;Bandwidth bottleneck&lt;br/&gt;data crosses the bus every inference step&lt;br/&gt;limited by PCIe and memory bandwidth&#34;]:::note
+    A1 --&gt; A2 --&gt; A3
+  end
+</code></pre><p>In plain terms, GPU VRAM no longer foolishly holds a few layers of dead weights. Instead it keeps the attention layers, router, shared experts, and KV cache used every step, and uses the rest of VRAM as an <strong>adaptive hot-expert cache</strong> — whichever experts get routed to more often stay in VRAM; cold experts stay in system RAM and are computed in parallel on the CPU when occasionally hit; the SSD is responsible for storing the weights and the fast lookup tables.</p>
+<h3 id="2-in-house-fused-operators--speculative-decoding-acceleration">2. In-House Fused Operators + Speculative Decoding Acceleration
+</h3><p>Strata also borrowed parts of <code>llama.cpp</code> / GGML for parsing and prompt processing early on, but to squeeze the throughput of specific MoE models to the limit, it gradually moved core computation (including prompt processing) onto its own fused GPU kernels, covering NVIDIA CUDA, AMD HIP, Intel Arc (SYCL/Level Zero), and Apple Metal.</p>
+<p>On top of that, it builds <strong>speculative decoding</strong> into the default path — using the model&rsquo;s own MTP (Multi-Token Prediction) draft layer or n-gram lookup tables on the SSD to &ldquo;guess a few tokens first, then let the main model verify them in one pass&rdquo;, pushing huge MoE models that used to stutter on consumer hardware up to speeds suitable for everyday conversation and coding.</p>
+<h3 id="3-interfaces-natively-designed-for-local-coding-agents">3. Interfaces Natively Designed for Local Coding Agents
+</h3><p>When Strata starts, it doesn&rsquo;t just give you a web chat box. It exposes two API sets locally at once (default <code>http://127.0.0.1:8080</code>):</p>
+<ul>
+<li><strong>OpenAI-compatible API</strong> (<code>/v1/chat/completions</code>)</li>
+<li><strong>Anthropic-compatible API</strong> (<code>/v1/messages</code>)</li>
+</ul>
+<p>It also includes a built-in hardware load dashboard (real-time VRAM, RAM, and CPU usage) and MCP (Model Context Protocol) support. For developers who use Claude Code, Codex CLI, OpenCode, or Cursor day to day, there is no need to put another protocol-conversion proxy in between — just point the client at the local port and plug the model into your terminal workflow.</p>
+<h2 id="3-compared-with-ollama-and-lm-studio-how-to-choose-among-the-three">3. Compared with Ollama and LM Studio: How to Choose Among the Three?
+</h2><p>Look at these three tools together, and they aren&rsquo;t replacements for one another. It&rsquo;s a division of labor between <strong>general-purpose workbenches</strong> and <strong>special-purpose engines</strong>.</p>
+<div class="table-wrapper"><table>
+    <thead>
+        <tr><th scope="col">Dimension</th><th scope="col">Ollama</th><th scope="col">LM Studio</th><th scope="col">Strata</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td data-label="Dimension"><span><strong>Core positioning</strong></span></td>
+            <td data-label="Ollama"><span>Lightweight local model service and CLI daemon</span></td>
+            <td data-label="LM Studio"><span>Desktop general-purpose model workbench with visual management</span></td>
+            <td data-label="Strata"><span>Specialized engine for running huge sparse MoE models on consumer hardware</span></td>
+        </tr>
+        <tr>
+            <td data-label="Dimension"><span><strong>Underlying approach</strong></span></td>
+            <td data-label="Ollama"><span>Mainly <code>llama.cpp</code>, with a broader ecosystem</span></td>
+            <td data-label="LM Studio"><span>Mainly <code>llama.cpp</code> / MLX, strong general compatibility</span></td>
+            <td data-label="Strata"><span>In-house C++ engine and fused operators, specialized by architecture</span></td>
+        </tr>
+        <tr>
+            <td data-label="Dimension"><span><strong>General Hugging Face models</strong></span></td>
+            <td data-label="Ollama"><span>Supports pulling generic GGUF files and standard model libraries</span></td>
+            <td data-label="LM Studio"><span>Excellent, built-in search, drag in almost any GGUF and run</span></td>
+            <td data-label="Strata"><span>No arbitrary bare models; must match an adapted architecture and packaging family</span></td>
+        </tr>
+        <tr>
+            <td data-label="Dimension"><span><strong>Huge MoE (e.g. 100B+) performance</strong></span></td>
+            <td data-label="Ollama"><span>Consumer single cards OOM easily or slow badly from layer offloading</span></td>
+            <td data-label="LM Studio"><span>Same as above, limited by the generic offloading strategy</span></td>
+            <td data-label="Strata"><span>Core strength: usable speed via hot-expert caching + RAM/SSD tiering</span></td>
+        </tr>
+        <tr>
+            <td data-label="Dimension"><span><strong>Local API compatibility</strong></span></td>
+            <td data-label="Ollama"><span>OpenAI-compatible + its own REST API</span></td>
+            <td data-label="LM Studio"><span>OpenAI-compatible API</span></td>
+            <td data-label="Strata"><span>OpenAI + Anthropic dual-compatible API, with MCP support</span></td>
+        </tr>
+        <tr>
+            <td data-label="Dimension"><span><strong>Learning curve</strong></span></td>
+            <td data-label="Ollama"><span>Very low, one command to start</span></td>
+            <td data-label="LM Studio"><span>Lowest, pure GUI point-and-click</span></td>
+            <td data-label="Strata"><span>Medium-low, one-click scripts and guided TUI, but more sensitive to hardware configuration</span></td>
+        </tr>
+    </tbody>
+</table></div>
+<aside class="rich-callout rich-callout--tip">
+    <strong>Which of the Three to Choose</strong>
+    <ul>
+<li><strong>Running 7B–32B dense models day to day, wanting convenience and script integration</strong>: stick with <strong>Ollama</strong>.</li>
+<li><strong>Browsing Hugging Face to try all kinds of community GGUFs and wanting an intuitive tuning UI</strong>: <strong>LM Studio</strong> is still the handiest.</li>
+<li><strong>Having 12GB+ VRAM and 64GB RAM (or a large-unified-memory Mac) and wanting to push 10-billion-parameter-plus MoE models locally to hook up a coding agent</strong>: <strong>Strata</strong> is the one worth installing specially.</li>
+</ul>
+
+</aside>
+
+<h2 id="4-how-to-deploy-locally-a-concise-walkthrough">4. How to Deploy Locally? A Concise Walkthrough
+</h2><p>Deploying Strata is simpler than you might think; the author packed environment detection and weight pulling into the <code>strata launch</code> guide tool. Before you start, though, check the hardware requirements so you don&rsquo;t download tens of GB only to find memory blown up.</p>
+<h3 id="1-check-the-hardware-baseline-first">1. Check the Hardware Baseline First
+</h3><div class="rich-cards rich-cards--columns-3">
+<dl class="rich-metric">
+    <dt>Recommended GPU VRAM</dt>
+    <dd><strong>12&#43;</strong> <span>GB</span></dd>
+    <dd class="rich-caption">NVIDIA / AMD / Intel Arc or unified memory</dd>
+</dl>
+
+<dl class="rich-metric">
+    <dt>Main system RAM</dt>
+    <dd><strong>64</strong> <span>GB</span></dd>
+    <dd class="rich-caption">32GB is a bare minimum; 64GB&#43; recommended for the 125B main package</dd>
+</dl>
+
+<dl class="rich-metric">
+    <dt>Reserved disk space</dt>
+    <dd><strong>~80</strong> <span>GB</span></dd>
+    <dd class="rich-caption">NVMe SSD for weights and lookup tables</dd>
+</dl>
+
+</div>
+
+<p>The total &ldquo;RAM + VRAM&rdquo; footprint varies widely across quantization tiers. Taking the official reference values for the 125B main model as an example, <code>Q2_0</code> needs about 37.6 GB, while the near-full-quality <code>IQ3_S</code> needs about 54.8 GB (basically requiring a clean 64GB memory environment):</p>
+<figure class="rich-chart">
+    <figcaption id="chart-df25d6026f4d571a41b427cf34857761-3-caption"><strong>Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考</strong> <span>（GB）</span></figcaption><div class="rich-chart__bars" role="group" aria-labelledby="chart-df25d6026f4d571a41b427cf34857761-3-caption"><div class="rich-chart__row">
+            <span class="rich-chart__label">Q2_0（最轻）</span>
+            <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" width="68.61313868613139" height="12" class="rich-chart__bar"/>
+                <line x1="0" x2="0" y1="0" y2="12" vector-effect="non-scaling-stroke" class="rich-chart__axis"/>
+            </svg>
+            <span class="rich-chart__value">37.6</span>
+        </div><div class="rich-chart__row">
+            <span class="rich-chart__label">IQ2_XS</span>
+            <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" width="71.53284671532847" height="12" class="rich-chart__bar"/>
+                <line x1="0" x2="0" y1="0" y2="12" vector-effect="non-scaling-stroke" class="rich-chart__axis"/>
+            </svg>
+            <span class="rich-chart__value">39.2</span>
+        </div><div class="rich-chart__row">
+            <span class="rich-chart__label">IQ3_XXS</span>
+            <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" width="85.76642335766424" height="12" class="rich-chart__bar"/>
+                <line x1="0" x2="0" y1="0" y2="12" vector-effect="non-scaling-stroke" class="rich-chart__axis"/>
+            </svg>
+            <span class="rich-chart__value">47</span>
+        </div><div class="rich-chart__row">
+            <span class="rich-chart__label">IQ3_S（接近全匹配质量）</span>
+            <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" width="100" height="12" class="rich-chart__bar"/>
+                <line x1="0" x2="0" y1="0" y2="12" vector-effect="non-scaling-stroke" class="rich-chart__axis"/>
+            </svg>
+            <span class="rich-chart__value">54.8</span>
+        </div></div><p class="rich-caption">Source and method: Niko1221/Strata 官方文档参考值（RAM &#43; VRAM 合计占用，不含操作系统与其他常驻进程开销）</p>
+    <details class="rich-details rich-chart__data"><summary>View full data</summary>
+        <div class="table-wrapper"><div class="table-wrapper"><table><caption>Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考（GB）</caption><thead><tr><th scope="col">Item</th><th scope="col">Value</th></tr></thead><tbody>
+        <tr><th scope="row">Q2_0（最轻）</th><td>37.6</td></tr><tr><th scope="row">IQ2_XS</th><td>39.2</td></tr><tr><th scope="row">IQ3_XXS</th><td>47</td></tr><tr><th scope="row">IQ3_S（接近全匹配质量）</th><td>54.8</td></tr>
+        </tbody></table></div></div>
+    </details>
+</figure>
+<h3 id="2-one-click-install-of-the-cli-and-runtime">2. One-Click Install of the CLI and Runtime
+</h3><p><strong>Windows (PowerShell)</strong>:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="nb">irm </span><span class="n">-TimeoutSec</span> <span class="mf">120</span> <span class="n">https</span><span class="err">:</span><span class="p">//</span><span class="n">github</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">Niko1221</span><span class="p">/</span><span class="n">Strata</span><span class="p">/</span><span class="n">releases</span><span class="p">/</span><span class="n">latest</span><span class="p">/</span><span class="n">download</span><span class="p">/</span><span class="n">install</span><span class="p">.</span><span class="py">ps1</span> <span class="p">|</span> <span class="nb">iex
+</span></span></span></code></pre></div><p>After it finishes, <strong>be sure to open a new terminal window</strong> so the environment variables take effect.</p>
+<p><strong>Linux / macOS (Terminal)</strong>:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">curl -fsSL --connect-timeout <span class="m">15</span> --max-time <span class="m">120</span> https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh <span class="o">&amp;&amp;</span> sh install.sh
+</span></span></code></pre></div><h3 id="3-rehearse-before-downloading-dry-run">3. Rehearse Before Downloading (Dry Run)
+</h3><p>Because the weights of a huge MoE model run to tens of GB, it&rsquo;s a good idea to use the <code>--plan</code> mode first to estimate whether your VRAM and RAM are enough; this command doesn&rsquo;t download model files:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">strata launch --plan --family qwen --model iq2_xs
+</span></span></code></pre></div><h3 id="4-start-the-model-and-local-service">4. Start the Model and Local Service
+</h3><p>Once you confirm the configuration is fine, you can start the interactive guide directly and let it detect your GPU and RAM and recommend a suitable quantization package:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">strata launch
+</span></span></code></pre></div><p>If you already know exactly which family and quantization version you want to pull, you can also pass parameters directly, or add <code>--yes --no-tui</code> for a headless silent start:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl"><span class="c1"># Start with the unsloth quantization family</span>
+</span></span><span class="line"><span class="cl">strata launch --family unsloth --model UD-Q5_K_XL
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1"># Skip the interactive UI and start directly once the configuration is fixed</span>
+</span></span><span class="line"><span class="cl">strata launch --yes --no-tui
+</span></span></code></pre></div><h3 id="5-connect-a-chat-ui-or-coding-tool">5. Connect a Chat UI or Coding Tool
+</h3><p>Once the service is up, it listens on <code>http://127.0.0.1:8080</code> by default:</p>
+<ul>
+<li>Open the local address directly in a browser to use the built-in web chat UI and the real-time hardware monitor.</li>
+<li>To connect Claude Code, OpenCode, Codex CLI, or another client, just point the Base URL at <code>http://127.0.0.1:8080/v1</code> (OpenAI protocol) or <code>http://127.0.0.1:8080</code> (Anthropic <code>/v1/messages</code> protocol).</li>
+</ul>
+<h2 id="summary">Summary
+</h2><p>Back to the original question: Strata is indeed picky about models. It is not meant to replace Ollama or LM Studio as a &ldquo;universal model player&rdquo;. Its approach is thoroughly engineering-minded: given that a consumer machine&rsquo;s VRAM and bandwidth are what they are, and a universal base can hardly run a 100B+ MoE smoothly no matter how you tune it, it&rsquo;s better to pick a handful of the most valuable sparse MoE architectures and specialize everything from storage tiering to GPU operators.</p>
+<p>If you normally just run common 8B, 14B, or 32B models, there&rsquo;s no need to mess with it; but if you want to put a 10-billion-parameter-plus MoE model to real use in a local coding assistant on your gaming PC or big-memory Mac, Strata is the most radical approach and the new framework most worth trying right now.</p>
+<p>Further reading: for the real-world troubleshooting on an RTX 3060 12GB + 40GB mixed memory setup, zero-disk-read preset tuning, and upgrade estimates for 64GB RAM vs. a 24GB GPU, see the follow-up hands-on record <a class="link" href="/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/" >After One Strata Run Read 3.35 TB from the Disk, I Went to Check the Memory Sticks First</a>.</p>
+<details class="article-notes">
+    <summary>Writing Notes</summary>
+    <div class="article-notes__content">
+        <h3 id="original-prompt">Original Prompt
+</h3><blockquote>
+<p>Does every model Strata can use have to be adapted separately? Can&rsquo;t it use models downloaded directly from Hugging Face? Compare it with LM Studio and Ollama: what are the features of this new framework, and briefly explain how to deploy it locally.</p>
+</blockquote>
+    </div>
+</details>
+</section>
+
+
+    <footer class="article-footer">
+    
+    
+    
+    <section class="article-footer-tags" aria-label="Tags">
+        
+            <a class="article-tag article-tag--category" href="/en/tags/strata/">Strata</a>
+        
+            <a class="article-tag article-tag--category" href="/en/tags/local-llms/">Local LLMs</a>
+        
+            <a class="article-tag article-tag--category" href="/en/tags/moe/">MoE</a>
+        
+            <a class="article-tag article-tag--category" href="/en/tags/ollama/">Ollama</a>
+        
+            <a class="article-tag article-tag--category" href="/en/tags/lm-studio/">LM Studio</a>
+        
+            <a class="article-tag article-tag--category" href="/en/tags/model-deployment/">Model Deployment</a>
+        
+    </section>
+
+
+    
+</footer>
+
+
+    <link rel="modulepreload" href="/ts/mermaid-render.36c5997a2146ea20ff52d5244dd8a64e4880c9656860ff63ec26fe84b461c24d.js">
+    <span hidden data-mermaid-runtime="/ts/mermaid-render.36c5997a2146ea20ff52d5244dd8a64e4880c9656860ff63ec26fe84b461c24d.js"></span><script src="/ts/diagram-viewer.b49ad429c191de22092be568994a3f0e6652ec56b2c3a8ea082fb8f3606d7c34.js" integrity="sha256-tJrUKcGR3iIJK&#43;VomUo/DmZS7Fayw6jqCC&#43;482BtfDQ=" defer></script>
+<script src="/ts/article-widgets.45cec886b03c857cb62924989108e7022e2abb7141b57f67394a220c4b48bf0d.js" integrity="sha256-Rc7IhrA8hXy2KSSYkQjnAi4qu3FBtX9nOUoiDEtIvw0=" defer></script>
+</article>
+
+
+<dialog class="article-toc-dialog" id="article-toc-dialog" aria-labelledby="article-toc-dialog-title">
+    <div class="article-toc-dialog__header">
+        <h2 id="article-toc-dialog-title">Table of contents</h2>
+        <button type="button" data-article-toc-close aria-label="Close table of contents">×</button>
+    </div>
+    <div class="article-toc-dialog__body" data-article-toc-slot></div>
+</dialog>
+<script src="/ts/article-tools.ad8cd5accd4ee8d22d1642bafb25be2d597e853c60c98dd6ee1be1f32089d6ca.js" integrity="sha256-rYzVrM1O6NItFkK6&#43;yW&#43;LVl&#43;hTxgyY3W7hvh8yCJ1so=" defer></script>
+
+    
+    
+
+<section class="related-content--wrapper" aria-label="Related content">
+    <header class="related-content__header">
+        <h2 class="section-title">Related content</h2>
+        <span class="related-content__count">01</span>
+    </header>
+    <ol class="related-content__list">
+            
+                <li class="related-content__item">
+                    <a href="/en/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/" class="related-content__link">
+                        <span class="related-content__index">01</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">After One Strata Run Read 3.35 TB from the Disk, I Went to Check the Memory Sticks First</h3>
+                            <time class="related-content__date" datetime='2026-12-11T18:10:00&#43;08:00'>Dec 11, 2026</time>
+                        </div>
+                    </a>
+                </li>
+            
+    </ol>
+</section>
+
+
+    <section class="article-comments" aria-labelledby="article-comments-title">
+    <header class="article-comments__header">
+        <h2 id="article-comments-title" class="article-comments__title">Comments</h2>
+    </header>
+    <div id="waline" class="waline-container" aria-live="polite" aria-busy="true">
+        <p class="waline-container__status">Comments will load when you scroll here.</p>
+    </div>
+    <noscript><p>Comments require JavaScript.</p></noscript>
+</section>
+<style>
+    .waline-container {
+        --waline-font-size: var(--type-comment);
+        --waline-white: var(--color-on-accent);
+        --waline-light-grey: var(--color-text-subtle);
+        --waline-dark-grey: var(--color-text-primary);
+        --waline-theme-color: var(--color-accent);
+        --waline-active-color: var(--color-accent-strong);
+        --waline-badge-color: var(--color-accent);
+        --waline-bg-color: var(--color-bg-surface);
+        --waline-bg-color-light: var(--color-bg-muted);
+        --waline-bg-color-hover: var(--color-bg-muted);
+        --waline-color: var(--color-text-secondary);
+        --waline-border-color: var(--color-border-default);
+        --waline-border: 1px solid var(--color-border-default);
+        --waline-box-shadow: var(--shadow-none);
+        --waline-info-bg-color: var(--color-bg-muted);
+        --waline-info-color: var(--color-text-subtle);
+        --waline-disable-bg-color: var(--color-bg-muted);
+        --waline-disable-color: var(--color-text-subtle);
+        --waline-code-bg-color: var(--color-code-bg);
+        --waline-bq-color: var(--color-quote-bg);
+    }
+</style><script type="module">
+    const container = document.getElementById('waline');
+    const unavailableMessage = "Comment service is temporarily unavailable. Please try again later.";
+    const loadWaline = async () => {
+        if (!container || container.dataset.loaded) return;
+        container.dataset.loaded = 'true';
+        const stylesheet = document.createElement('link');
+        stylesheet.rel = 'stylesheet';
+        stylesheet.href = 'https://unpkg.com/@waline/client@v3/dist/waline.css';
+        document.head.append(stylesheet);
+        try {
+            const { init } = await import('https://unpkg.com/@waline/client@v3/dist/waline.js');
+            container.replaceChildren();
+            init({"avatar":"","comment":true,"dark":"html[data-scheme=\"dark\"]","el":"#waline","emoji":["https://cdn.jsdelivr.net/gh/walinejs/emojis/weibo","https://cdn.jsdelivr.net/gh/walinejs/emojis@1.0.0/tieba","https://cdn.jsdelivr.net/gh/walinejs/emojis/qq"],"lang":"en","locale":{"admin":"ttf248"},"pageview":true,"placeholder":"","requiredMeta":["nick","mail"],"serverURL":"https://waline.ttf248.life/"});
+            container.setAttribute('aria-busy', 'false');
+        } catch {
+            container.dataset.loaded = '';
+            container.setAttribute('aria-busy', 'false');
+            container.replaceChildren(unavailableMessage);
+        }
+    };
+    if (container && 'IntersectionObserver' in window) {
+        new IntersectionObserver((entries, observer) => {
+            if (!entries.some((entry) => entry.isIntersecting)) return;
+            observer.disconnect();
+            loadWaline();
+        }, { rootMargin: '320px 0px' }).observe(container);
+    } else {
+        loadWaline();
+    }
+</script>
+    <footer class="site-footer">
+    <section class="copyright">
+        &copy; 
+        
+            2019 - 
+        
+        2026 Uncle Xiang&#39;s Notebook
+    </section>
+    
+    <section class="powerby">
+        
+            A financial IT programmer's tinkering and daily life musings <br/>
+        Built with <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> <br />
+        Theme <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> designed by <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a>
+    </section>
+</footer>
+
+    
+</main><button
+    class="back-to-top"
+    type="button"
+    data-back-to-top
+    aria-label="Back to top"
+    title="Back to top"
+    hidden
+>
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m5 14 7-7 7 7" />
+    </svg>
+</button>
+<script
+                src="https://cdn.jsdelivr.net/npm/node-vibrant@3.1.6/dist/vibrant.min.js"
+                integrity="sha256-awcR2jno4kI5X0zL8ex0vi2z&#43;KMkF24hUW8WePSA9HM="
+                crossorigin="anonymous"
+                
+            ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
+<script>
+    (function () {
+        const customFont = document.createElement('link');
+        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
+
+        customFont.type = "text/css";
+        customFont.rel = "stylesheet";
+
+        document.head.appendChild(customFont);
+    }());
+</script>
+<script src="/ts/site-shell.f3c49db78570490ea6278cf998b635400aa95eab4625e114a0503abae320a750.js" integrity="sha256-88Sdt4VwSQ6mJ4z5mLY1QAqpXqtGJeEUoFA6uuMgp1A=" defer></script>
+</body>
+</html>

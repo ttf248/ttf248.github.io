@@ -6,8 +6,568 @@
         <description>Recent content in AI Computer on Uncle Xiang&#39;s Notebook</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>en</language>
-        <lastBuildDate>Wed, 09 Dec 2026 21:03:58 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/categories/ai-computer/index.xml" rel="self" type="application/rss+xml" /><item>
-        <title>Let Claude Code Wait Until the MiniMax Quota Resets</title>
+        <lastBuildDate>Thu, 17 Dec 2026 10:23:00 +0800</lastBuildDate><atom:link href="https://ttf248.life/en/categories/ai-computer/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>After One Strata Run Read 3.35 TB from the Disk, I Went to Check the Memory Sticks First</title>
+        <link>https://ttf248.life/en/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/</link>
+        <pubDate>Fri, 11 Dec 2026 18:10:00 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/</guid>
+        <description>&lt;p&gt;After the last piece on &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/why-strata-requires-adapted-models/&#34; &gt;why you can&amp;rsquo;t just drag an HF model into Strata and run it&lt;/a&gt;, I actually got Strata running on my old desktop — a very typical config: &lt;strong&gt;Intel i7-10700K + Z490 motherboard + RTX 3060 12GB + 40GB DDR4 RAM&lt;/strong&gt;, with three tiers of &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; pulled locally: &lt;code&gt;Compact&lt;/code&gt;, &lt;code&gt;Balanced&lt;/code&gt;, and &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;.&lt;/p&gt;
+&lt;p&gt;I figured once it was installed I could just run local models in peace. Then I glanced at the engine log and instantly woke up: in one session, just reading expert weight blocks from the SSD pulled &lt;strong&gt;&lt;code&gt;3,349,979.7 MB&lt;/code&gt; (about 3.35 TB)&lt;/strong&gt; — and that doesn&amp;rsquo;t even count the direct reads of the PLE table. Another time was even crazier: right after handling one 23-token short request, the SSD read volume had already spiked to &lt;strong&gt;9.86 GB&lt;/strong&gt;.&lt;/p&gt;
+&lt;p&gt;At that rate, the system drive would wear out before I got the model tuned. Tracing it down through the logs, I took apart the preset config, how each of the three model tiers actually resides on this machine, the mixed memory stick channels, and whether the money should go to a RAM upgrade or a new GPU first.&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;Disk reads in the bad session&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;3.35&lt;/strong&gt; &lt;span&gt;TB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;UD-Q4_K_XL fell back to direct SSD reads, excluding PLE traffic&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;Disk reads during inference after switching&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;0&lt;/strong&gt; &lt;span&gt;B&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;Compact 128K, experts and PLE all pinned in VRAM/RAM&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;VRAM hot-expert hit rate&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;99.4–99.9&lt;/strong&gt; &lt;span&gt;%&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;Measured on RTX 3060 12GB dynamic scheduling&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;/div&gt;
+
+&lt;h2 id=&#34;1-why-was-it-reading-and-writing-the-ssd-like-crazy&#34;&gt;1. Why Was It Reading and Writing the SSD Like Crazy?
+&lt;/h2&gt;&lt;p&gt;Tracing it down, the cause was quite concrete: &lt;strong&gt;preset fallback at launch&lt;/strong&gt; and &lt;strong&gt;insufficient RAM capacity&lt;/strong&gt; collided.&lt;/p&gt;
+&lt;h3 id=&#34;1-i-thought-i-was-running-balanced-128k-but-it-had-silently-fallen-back-to-ud-q4_k_xl&#34;&gt;1. I Thought I Was Running &lt;code&gt;Balanced 128K&lt;/code&gt;, but It Had Silently Fallen Back to &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;
+&lt;/h3&gt;&lt;p&gt;I originally meant to run &lt;code&gt;Balanced 128K&lt;/code&gt;, but the launch script reads the &lt;code&gt;strata-preset.txt&lt;/code&gt; in the same directory. The file actually sitting in the directory had been renamed to &lt;code&gt;strata-preset-Balanced 128K.txt&lt;/code&gt;; when it couldn&amp;rsquo;t find the default filename, the launcher fell back to starting with no preset parameters and casually kept the last selected &lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt; (which maps to the main engine &lt;code&gt;strata.exe&lt;/code&gt;).&lt;/p&gt;
+&lt;h3 id=&#34;2-40gb-of-ram-couldnt-hold-the-expert-arena-so-it-fell-back-to-direct-disk-reads&#34;&gt;2. 40GB of RAM Couldn&amp;rsquo;t Hold the Expert Arena, So It Fell Back to Direct Disk Reads
+&lt;/h3&gt;&lt;p&gt;Open &lt;code&gt;ud-q4_k_xl-128k.engine.log&lt;/code&gt; and the whole degradation chain is written out plainly:&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;Expert weights fell back to &lt;code&gt;FileExpertSource&lt;/code&gt;&lt;/strong&gt;: all of &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;&amp;rsquo;s expert weights need &lt;strong&gt;27.92 GiB&lt;/strong&gt; of RAM, and adding the Windows safety margin (&lt;code&gt;--ram-keep-gib 8.00&lt;/code&gt;) requires at least about 36 GiB of free RAM (officially 64 GB recommended). But when I launched it, the system plus browser, IDE, and WeChat were already taking up &lt;strong&gt;20.9 GiB&lt;/strong&gt;, leaving only &lt;strong&gt;14.91 ~ 16.06 GiB&lt;/strong&gt; available. The expert Arena allocation was short by more than ten GiB, so the engine had to fall back to direct disk read mode:
+&lt;ul&gt;
+&lt;li&gt;The RTX 3060 VRAM only fit &lt;code&gt;2607 / 10240&lt;/code&gt; experts (&lt;code&gt;5.07 GiB&lt;/code&gt;, about &lt;code&gt;25.5%&lt;/code&gt;);&lt;/li&gt;
+&lt;li&gt;Locked page memory kept &lt;code&gt;3691&lt;/code&gt; experts (&lt;code&gt;7.18 GiB&lt;/code&gt;);&lt;/li&gt;
+&lt;li&gt;The remaining ~&lt;strong&gt;3942 experts (about 7.67 GiB)&lt;/strong&gt; plus &lt;strong&gt;858 / 858 long-prompt borrowing slots&lt;/strong&gt; all stayed on disk, relying entirely on unbuffered direct SSD reads during inference and long-context reads.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;The PLE table was also continuously reading the SSD&lt;/strong&gt;: &lt;code&gt;strata.exe&lt;/code&gt; uses &lt;code&gt;--ple-io direct&lt;/code&gt; by default, so that &lt;strong&gt;10.73 GiB&lt;/strong&gt; PLE n-gram table never enters RAM and reads directly from the SSD throughout inference, plus a keep-alive SSD read every &lt;code&gt;100 ms&lt;/code&gt;. Even forcing &lt;code&gt;--ple-io ram&lt;/code&gt;, &lt;code&gt;27.92 + 10.73 + 1.29 (KV) + ~1.5&lt;/code&gt; would still come to about &lt;strong&gt;41.4 GiB&lt;/strong&gt;, already over the 40 GB physical memory ceiling.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;System virtual memory was squeezed to the bottom&lt;/strong&gt;: during the run, the process&amp;rsquo;s virtual committed memory (&lt;code&gt;PageFileUsage&lt;/code&gt;) shot up to about &lt;code&gt;22.9 GB&lt;/code&gt;, Windows &lt;code&gt;Memory Compression&lt;/code&gt; took &lt;code&gt;4.9 GB&lt;/code&gt;, and available system virtual memory briefly dropped to &lt;code&gt;1.78 GB&lt;/code&gt;.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;In short, with Strata&amp;rsquo;s &amp;ldquo;VRAM + RAM + SSD&amp;rdquo; three-tier hierarchy, when RAM is enough the SSD only handles cold-start loading and very light table lookups; once RAM can&amp;rsquo;t hold the expert library, then in order not to crash straight into OOM, it treats the SSD as slow memory and hammers it — which is where the 3.35 TB from a single session came from.&lt;/p&gt;
+&lt;h2 id=&#34;2-real-measurement-comparison-of-the-three-local-model-tiers-how-to-get-zero-disk-reads-during-inference&#34;&gt;2. Real Measurement Comparison of the Three Local Model Tiers: How to Get Zero Disk Reads During Inference?
+&lt;/h2&gt;&lt;p&gt;Since I already had all three tiers of &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; locally, let&amp;rsquo;s pull the real logs of all three on the same machine (RTX 3060 12GB + 40GB RAM) and compare them side by side. First, how many experts can fit directly in the 12GB VRAM:&lt;/p&gt;
+&lt;figure class=&#34;rich-chart&#34;&gt;
+    &lt;figcaption id=&#34;chart-f3d29eb05f11f04f1abc086243bfdb94-1-caption&#34;&gt;&lt;strong&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例&lt;/strong&gt; &lt;span&gt;（%）&lt;/span&gt;&lt;/figcaption&gt;&lt;div class=&#34;rich-chart__bars&#34; role=&#34;group&#34; aria-labelledby=&#34;chart-f3d29eb05f11f04f1abc086243bfdb94-1-caption&#34;&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;Compact 128K（8453 / 10240）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;82.5&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;82.5%&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;Balanced 128K（3092 / 10240）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;30.2&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;30.2%&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;UD-Q4_K_XL 128K（2607 / 10240）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;25.5&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;25.5%&lt;/span&gt;
+        &lt;/div&gt;&lt;/div&gt;&lt;p class=&#34;rich-caption&#34;&gt;Source and method: 本机 Strata 引擎日志实测（总专家数 10240，RTX 3060 12GB &amp;#43; 40GB DDR4）&lt;/p&gt;
+    &lt;details class=&#34;rich-details rich-chart__data&#34;&gt;&lt;summary&gt;View full data&lt;/summary&gt;
+        &lt;div class=&#34;table-wrapper&#34;&gt;&lt;table&gt;&lt;caption&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例（%）&lt;/caption&gt;&lt;thead&gt;&lt;tr&gt;&lt;th scope=&#34;col&#34;&gt;Item&lt;/th&gt;&lt;th scope=&#34;col&#34;&gt;Value&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+        &lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Compact 128K（8453 / 10240）&lt;/th&gt;&lt;td&gt;82.5&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Balanced 128K（3092 / 10240）&lt;/th&gt;&lt;td&gt;30.2&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;UD-Q4_K_XL 128K（2607 / 10240）&lt;/th&gt;&lt;td&gt;25.5&lt;/td&gt;&lt;/tr&gt;
+        &lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
+    &lt;/details&gt;
+&lt;/figure&gt;
+&lt;p&gt;Put that together with the dynamic scheduling hit rate, memory usage, and SSD read volume, and the gap between the three tiers is huge:&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Preset name&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Engine binary&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;VRAM-resident experts and hit rate&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;RAM usage (experts + PLE + runtime)&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Disk reads during inference&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Fit for 40 GB RAM&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata-q4-lite.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Initially &lt;strong&gt;82.5%&lt;/strong&gt; (&lt;code&gt;8453 / 10240&lt;/code&gt;, &lt;code&gt;6.69 GiB&lt;/code&gt;); hit rate &lt;strong&gt;99.4% ~ 99.9%&lt;/strong&gt; after dynamic scheduling&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;2.5 + 10.7 (PLE pinned) + ~1.3&lt;/code&gt; ≈ &lt;strong&gt;14.5 GiB&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;0 bytes&lt;/strong&gt; (&lt;code&gt;drive reads of experts: 0&lt;/code&gt; + PLE locked in RAM)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;Best&lt;/strong&gt;: all resident even with IDE and browser open day to day, no paging triggered, fastest&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata-q4-lite.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Initially &lt;strong&gt;30.2%&lt;/strong&gt; (&lt;code&gt;3092 / 10240&lt;/code&gt;, &lt;code&gt;6.52 GiB&lt;/code&gt;); hit rate &lt;strong&gt;49.5%&lt;/strong&gt; after dynamic scheduling&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;12.9 + 10.7 (PLE pinned) + ~1.3&lt;/code&gt; ≈ &lt;strong&gt;25 GiB&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;0 bytes from the engine itself&lt;/strong&gt; (when RAM is tight Windows swaps other apps out to &lt;code&gt;pagefile.sys&lt;/code&gt;)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;Barely&lt;/strong&gt;: must close heavy background apps before launch, keep free RAM &amp;gt; &lt;code&gt;26 ~ 28 GiB&lt;/code&gt;; about half the experts go through RAM/CPU, noticeably slower&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;strata.exe&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Initially &lt;strong&gt;25.5%&lt;/strong&gt; (&lt;code&gt;2607 / 10240&lt;/code&gt;, &lt;code&gt;5.07 GiB&lt;/code&gt;)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Experts need &lt;code&gt;27.92 GiB&lt;/code&gt; + PLE &lt;code&gt;10.73 GiB&lt;/code&gt; (can&amp;rsquo;t all fit, forced fallback)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;Extremely high&lt;/strong&gt; (measured up to &lt;strong&gt;3.35 TB&lt;/strong&gt; in a single session)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;Not a fit&lt;/strong&gt;: 40 GB can&amp;rsquo;t hold it, officially 64 GB recommended&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;The conclusion is blunt: with &lt;strong&gt;12GB VRAM + 40GB RAM&lt;/strong&gt;, &lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt; is the real sweet spot.&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;In &lt;code&gt;compact-128k.engine.log&lt;/code&gt; you can see that on startup &lt;code&gt;strata-q4-lite.exe&lt;/code&gt; pins the &lt;code&gt;10.7 GiB&lt;/code&gt; PLE table and all overflow experts (only &lt;code&gt;1.31 GiB&lt;/code&gt;, about &lt;code&gt;2.5 GiB&lt;/code&gt; with pool overhead) into RAM all at once (&lt;code&gt;locked in RAM&lt;/code&gt;), and the remaining hot experts almost all hit in the RTX 3060 VRAM (&lt;code&gt;99.4% ~ 99.9%&lt;/code&gt;). The log literally prints:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;During inference it truly achieves &lt;strong&gt;0 bytes read from SSD&lt;/strong&gt;, and RAM usage is only about 14.5 GiB; keeping a code editor and a pile of browser tabs open day to day doesn&amp;rsquo;t feel slow at all.&lt;/p&gt;
+&lt;h3 id=&#34;switching-and-tuning-steps&#34;&gt;Switching and Tuning Steps
+&lt;/h3&gt;&lt;ol&gt;
+&lt;li&gt;First stop the currently running &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; service (the &lt;code&gt;Stop-Strata.bat&lt;/code&gt; in the working directory).&lt;/li&gt;
+&lt;li&gt;Create a &lt;code&gt;strata-preset.txt&lt;/code&gt; in the Strata working root directory and write only one line — the preset name:
+&lt;ul&gt;
+&lt;li&gt;For the safe first choice: &lt;code&gt;Compact 128K&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;If you want higher precision and are willing to close background apps first: &lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;Run the launcher script again (such as &lt;code&gt;Start-Strata.bat&lt;/code&gt; or the proxy launcher), and confirm the log loads the matching preset and shows &lt;code&gt;PLE table: locked in RAM&lt;/code&gt; and &lt;code&gt;drive reads of experts: 0&lt;/code&gt;.&lt;/li&gt;
+&lt;li&gt;If the log shows the current preset is still &lt;code&gt;not tuned&lt;/code&gt;, run a quick tune once in a PowerShell inside the Strata directory:&lt;/li&gt;
+&lt;/ol&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nv&#34;&gt;$env:STRATA_COMPONENTS_DIR&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;Join-Path&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$PWD&lt;/span&gt; &lt;span class=&#34;s1&#34;&gt;&amp;#39;components&amp;#39;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;.\&lt;/span&gt;&lt;span class=&#34;nb&#34;&gt;strata-control&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;bin&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;cmd&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;launch&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-preset&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Compact 128K&amp;#34;&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-tune&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;quick&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Once you confirm you&amp;rsquo;ll only use one tier long term, you can clean up the other two sets of tens-of-GB old weights in the same directory to save quite a bit of SSD space.&lt;/p&gt;
+&lt;h2 id=&#34;3-i-also-checked-the-memory-hardware-how-much-do-mixed-sticks-channels-frequency-and-timings-matter&#34;&gt;3. I Also Checked the Memory Hardware: How Much Do Mixed Sticks, Channels, Frequency and Timings Matter?
+&lt;/h2&gt;&lt;p&gt;During the troubleshooting I also checked what this 40GB of RAM is actually made of with &lt;code&gt;Win32_PhysicalMemory&lt;/code&gt;, and it turned out to be another historical &amp;ldquo;Frankenstein&amp;rdquo; — a Z490 motherboard with four DDR4 slots (max 64 GB support), with three sticks installed:&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Slot&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Brand and model&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Capacity&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Current frequency&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Voltage / Rank&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Channel interleave (SMBIOS)&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelA-DIMM1&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;em&gt;Empty&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;—&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelA-DIMM2&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Kingston &lt;code&gt;KHX2400C15/8G&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;8 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / single rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Dual-channel (&lt;code&gt;Depth=2&lt;/code&gt;)&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelB-DIMM1&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;A-DATA &lt;code&gt;DDR4 3200&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;16 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / single rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;Single-channel (&lt;code&gt;Depth=0&lt;/code&gt;)&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;code&gt;ChannelB-DIMM2&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;A-DATA &lt;code&gt;DDR4 3200&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;16 GB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;2400 MHz&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;1.20V / single rank&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Dual-channel (&lt;code&gt;Depth=2&lt;/code&gt;)&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;This mixed setup stepped right into two bandwidth pits:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;The 8GB Kingston that runs 2400 MHz natively dragged the two 3200 MHz 16GB A-DATA sticks down to &lt;strong&gt;2400 MHz&lt;/strong&gt; with it;&lt;/li&gt;
+&lt;li&gt;Both 16GB sticks sit in channel B, so only the first 16GB (8+8) runs dual-channel, while the remaining &lt;strong&gt;24GB is effectively running at single-channel bandwidth&lt;/strong&gt;. The CPU 7-core pool measured in the log was only about &lt;strong&gt;&lt;code&gt;18.3 GB/s&lt;/code&gt;&lt;/strong&gt;, whereas the theoretical peak of symmetric dual-channel DDR4-3200 is &lt;strong&gt;&lt;code&gt;51.2 GB/s&lt;/code&gt;&lt;/strong&gt;.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;One troubleshooting detail worth noting: the native Windows WMI / SMBIOS interfaces &lt;strong&gt;do not expose the actual live DRAM timings (CL-tRCD-tRP-tRAS)&lt;/strong&gt;, and you can&amp;rsquo;t read them from the command line without a tool carrying a kernel driver. Based on &lt;code&gt;1.20V&lt;/code&gt; and Kingston 2400 CL15, a mixed setup with XMP off is basically running conservative JEDEC 2400 (roughly CL15 ~ CL17); to see exact timings you still need CPU-Z, HWiNFO64, or the motherboard BIOS.&lt;/p&gt;
+&lt;aside class=&#34;rich-callout rich-callout--note&#34;&gt;
+    &lt;strong&gt;Ranking the Impact of Memory Parameters on Local LLMs&lt;/strong&gt;
+    &lt;p&gt;&lt;strong&gt;Avoiding SSD reads/writes ≫ symmetric dual-channel + high frequency (memory bandwidth) ≫ memory timings (CL latency)&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Memory timings (CL) matter very little (about 1% ~ 3%)&lt;/strong&gt;: local model inference and weight movement are continuous large-block &lt;strong&gt;bandwidth-bound tasks&lt;/strong&gt;, not the random small-block access of games; tightening sub-timings barely buys any perceptible tok/s gain.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Frequency and symmetric dual-channel depend on which tier you run&lt;/strong&gt;: when running &lt;code&gt;Compact 128K&lt;/code&gt;, 99%+ of hot experts are in VRAM, so memory bandwidth is barely felt; when running mixed inference like &lt;code&gt;Balanced 128K&lt;/code&gt;, where about half the experts go through RAM/CPU, restoring symmetric dual-channel 3200 MHz can directly improve throughput.&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;p&gt;If you&amp;rsquo;re sure you&amp;rsquo;ll only run &lt;code&gt;Compact 128K&lt;/code&gt; from now on, there&amp;rsquo;s even a zero-cost tinkering option: pull the 8GB Kingston, put the two 16GB A-DATA sticks into the corresponding A/B dual-channel slots (slots 2 and 4), and enable XMP to get &lt;strong&gt;32GB symmetric dual-channel 3200 MHz&lt;/strong&gt; (at the cost of total capacity dropping to 32GB, no longer suitable for &lt;code&gt;Balanced&lt;/code&gt;).&lt;/p&gt;
+&lt;h2 id=&#34;4-if-youre-ready-to-spend-money-on-upgrades-64gb-ram-first-or-a-24gb-gpu-first&#34;&gt;4. If You&amp;rsquo;re Ready to Spend Money on Upgrades: 64GB RAM First or a 24GB GPU First?
+&lt;/h2&gt;&lt;p&gt;Since the old machine&amp;rsquo;s bottlenecks have been measured clearly, let&amp;rsquo;s also work through the two most common upgrade paths, so no money is wasted.&lt;/p&gt;
+&lt;h3 id=&#34;route-a-ram-only-swap-out-the-8gb-form-416-gb--64-gb-ddr4-3200&#34;&gt;Route A: RAM Only (Swap Out the 8GB, Form 4×16 GB = 64 GB DDR4-3200)
+&lt;/h3&gt;&lt;p&gt;With XMP enabled it becomes full-capacity symmetric dual-channel DDR4-3200 (real-world sustained bandwidth about &lt;code&gt;35 ~ 42 GB/s&lt;/code&gt;, roughly &lt;code&gt;1.8 ~ 2.2×&lt;/code&gt; the current setup), and after subtracting the OS and daily apps you still have &lt;code&gt;44 ~ 49 GiB&lt;/code&gt; usable RAM. But under the constraint of RTX 3060 12GB + PCIe 3.0 x16 (measured H2D about &lt;code&gt;11.6 ~ 12.0 GB/s&lt;/code&gt;), the estimated performance of each tier is:&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Model preset&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;State before upgrade&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Estimated Decode after 64GB 3200&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Prompt prefill change&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Key bottleneck&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;0 disk reads, almost all in VRAM&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 55 ~ 80 tok/s&lt;/strong&gt; (only &lt;code&gt;+2% ~ +5%&lt;/code&gt;)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Stays fast&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Bottleneck is the 3060&amp;rsquo;s VRAM bandwidth (360 GB/s); more RAM is barely felt&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;40G RAM very tight, easily spills into &lt;code&gt;pagefile.sys&lt;/code&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 24 ~ 35 tok/s&lt;/strong&gt; (&lt;code&gt;+25% ~ +50%&lt;/code&gt;)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Noticeably steadier and faster, no more paging&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Still about 50% of experts limited by RAM bandwidth, PCIe 3.0, and AVX2&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Decode &lt;code&gt;27.0 ~ 31.3 tok/s&lt;/code&gt;, short prompts only &lt;code&gt;13.8 ~ 16.6 tok/s&lt;/code&gt;, hammering the SSD for 3.35 TB&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 32 ~ 45 tok/s&lt;/strong&gt; (disk-read stutter gone)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;Jumps to hundreds ~ 1000+ tok/s&lt;/strong&gt; (SSD slot blocking gone)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Expert layer reaches 0 disk reads; but 12GB VRAM only fits 25.5% of experts, can&amp;rsquo;t reach &lt;code&gt;Compact&lt;/code&gt; speed&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;In one sentence, Route A: &lt;strong&gt;upgrading to 64GB RAM completely cures &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;&amp;rsquo;s disk-read disease and prompt stutter, but with only 12GB of VRAM sitting there, high-tier Decode speed stays capped by PCIe 3.0 and memory bandwidth.&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;route-b-upgrade-to-a-24gb-vram-gpu-such-as-rtx-3090--4090&#34;&gt;Route B: Upgrade to a 24GB VRAM GPU (such as RTX 3090 / 4090)
+&lt;/h3&gt;&lt;p&gt;&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;&amp;rsquo;s &lt;strong&gt;&lt;code&gt;Balanced&lt;/code&gt;&lt;/strong&gt; (&lt;code&gt;21.08 GiB&lt;/code&gt;) was designed by Strata specifically as the golden tier for &lt;strong&gt;24GB VRAM GPUs&lt;/strong&gt;. Once VRAM is enough to hold almost all the main experts, the bottleneck immediately moves from PCIe 3.0 (12 GB/s) and DDR4 to the 24GB card&amp;rsquo;s own VRAM bandwidth (RTX 3090 is &lt;code&gt;936 GB/s&lt;/code&gt;, RTX 4090 is &lt;code&gt;1008 GB/s&lt;/code&gt;).&lt;/p&gt;
+&lt;p&gt;Combining the measured baseline from Strata&amp;rsquo;s local &lt;code&gt;qwen4_fit.py&lt;/code&gt; with bandwidth-ratio estimates:&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;Model preset&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;24GB VRAM residency&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;RAM and SSD state&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;RTX 3090 (24GB) Decode&lt;/th&gt;
+					&lt;th style=&#34;text-align: left&#34;&gt;RTX 4090 (24GB) Decode&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Compact 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;100% fully resident&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;PLE &lt;code&gt;10.7 GiB&lt;/code&gt; pinned; 0 disk reads&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 100 ~ 130 tok/s&lt;/strong&gt; (official 128K baseline &lt;code&gt;104 tok/s&lt;/code&gt;)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 140 ~ 180+ tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Balanced 128K&lt;/code&gt;&lt;/strong&gt; &lt;em&gt;(24G golden tier)&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;nearly 100% resident&lt;/strong&gt; (keeping &lt;code&gt;vision: cpu&lt;/code&gt; recommended)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;PLE &lt;code&gt;10.7 GiB&lt;/code&gt; pinned + small buffer; 0 disk reads&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 75 ~ 105 tok/s&lt;/strong&gt; (3×+ faster than the 3060)&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 100 ~ 140 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;~90% ~ 95%+ in VRAM&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Needs 64GB RAM to hold the 27.92 GiB expert Arena&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 55 ~ 85 tok/s&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 80 ~ 115 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;&lt;code&gt;Ultra 128K&lt;/code&gt;&lt;/strong&gt; &lt;em&gt;(highest precision, &lt;code&gt;26.15 GiB&lt;/code&gt;)&lt;/em&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;~80%+ resident in VRAM&lt;/strong&gt;, about 5~6 GiB spilling to RAM&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;Needs 64GB RAM for spillover experts + PLE; 0 disk reads&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;about 55 ~ 85 tok/s&lt;/strong&gt;&lt;/td&gt;
+					&lt;td style=&#34;text-align: left&#34;&gt;&lt;strong&gt;official measured 95 ~ 131 tok/s&lt;/strong&gt;&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3 id=&#34;upgrade-priority-and-old-platform-caveats&#34;&gt;Upgrade Priority and Old-Platform Caveats
+&lt;/h3&gt;&lt;p&gt;After comparing the two routes, where the money should go is very clear: &lt;strong&gt;spend the budget on a 24GB VRAM GPU first; the payoff is far higher than upgrading to 64GB RAM first.&lt;/strong&gt; After putting in a 24GB card, &lt;code&gt;Balanced 128K&lt;/code&gt; runs almost entirely in VRAM, and system RAM only needs to pin the &lt;code&gt;10.7 GiB&lt;/code&gt; PLE plus a small buffer (about &lt;code&gt;12 ~ 14 GiB&lt;/code&gt; total), so &lt;strong&gt;the existing 40GB of RAM can directly achieve zero disk reads&lt;/strong&gt;, and generation speed can climb from ~25 tok/s to 80 ~ 130 tok/s. Only when you definitely need zero-disk-read &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; or &lt;code&gt;Ultra 128K&lt;/code&gt;, or run the model while keeping IDE, Docker, and the browser fully loaded, is 64GB RAM a hard requirement.&lt;/p&gt;
+&lt;aside class=&#34;rich-callout rich-callout--warning&#34;&gt;
+    &lt;strong&gt;Three Things to Watch When Putting a 24GB GPU in an i7-10700K &amp;#43; Z490 Old Platform&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;PCIe 3.0 x16 won&amp;rsquo;t become the main bottleneck&lt;/strong&gt;: with &lt;code&gt;Compact&lt;/code&gt; / &lt;code&gt;Balanced&lt;/code&gt; fully VRAM-resident, PCIe 3.0 only affects the few seconds of model loading at startup and the very few cold-expert fallbacks in &lt;code&gt;Ultra&lt;/code&gt;.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Watch the Vision image-recognition VRAM switch&lt;/strong&gt;: by default on &lt;code&gt;&amp;gt;= 24 GB&lt;/code&gt; GPUs, Strata also stuffs the ~&lt;code&gt;1.2 ~ 1.4 GiB&lt;/code&gt; image encoder into VRAM. If you mostly do text chat and coding, keeping &lt;code&gt;vision: cpu&lt;/code&gt; when running &lt;code&gt;Balanced 128K&lt;/code&gt; or &lt;code&gt;Ultra&lt;/code&gt; is recommended, leaving as much VRAM as possible for expert slots.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Check the power supply and case clearance&lt;/strong&gt;: the RTX 3090 draws about 350W and the RTX 4090 about 450W; before upgrading, confirm the PSU&amp;rsquo;s rated wattage (a full 850W or above recommended) and the old case&amp;rsquo;s GPU length limit.&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;h2 id=&#34;summary&#34;&gt;Summary
+&lt;/h2&gt;&lt;p&gt;The biggest takeaways from this troubleshooting run are just two: first, when running large models in Strata, &lt;strong&gt;always glance at the log&amp;rsquo;s &lt;code&gt;drive reads of experts&lt;/code&gt; and &lt;code&gt;PLE table&lt;/code&gt; status after launch&lt;/strong&gt; — one missing preset file can quietly turn the SSD into RAM and hammer it; second, on a common consumer machine like 12GB VRAM + 40GB RAM, don&amp;rsquo;t force &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; — simply switch back to &lt;code&gt;Compact 128K&lt;/code&gt; for zero disk reads and a 99%+ VRAM hit rate; if you really want to jump up a tier in quality and speed, putting the budget into 24GB of VRAM is a better deal than piling on RAM first.&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;Writing Notes&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;&lt;code&gt;g:\stratat\Strata-配置优化与硬件分析.md&lt;/code&gt; here is the new content. How do you think it&amp;rsquo;s best handled: write a separate article related to yesterday&amp;rsquo;s, or add a chapter to yesterday&amp;rsquo;s article?&lt;/p&gt;
+&lt;p&gt;Sure, you can write a new article&lt;/p&gt;
+&lt;/blockquote&gt;
+
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        <item>
+        <title>Why You Can&#39;t Just Drag a Hugging Face Model into Strata and Run It</title>
+        <link>https://ttf248.life/en/p/why-strata-requires-adapted-models/</link>
+        <pubDate>Fri, 11 Dec 2026 02:10:00 +0800</pubDate>
+        
+        <guid>https://ttf248.life/en/p/why-strata-requires-adapted-models/</guid>
+        <description>&lt;p&gt;In local LLM circles lately, &lt;a class=&#34;link&#34; href=&#34;https://github.com/Niko1221/Strata&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;&lt;strong&gt;Strata&lt;/strong&gt;&lt;/a&gt; (&lt;code&gt;Niko1221/Strata&lt;/code&gt;) has been picking up heat fast. Many people used to Ollama and LM Studio are confused at first: the model I want to run is sitting right there on Hugging Face, with &lt;code&gt;safetensors&lt;/code&gt; and community-converted GGUF files, so why can&amp;rsquo;t Strata just pull it down and run it? Does every model it can use have to be adapted separately?&lt;/p&gt;
+&lt;p&gt;Let me give the conclusion first: &lt;strong&gt;from the model architecture side, yes, the engine has to adapt each one; from the weight-file side, the model is still hosted on Hugging Face, but you can&amp;rsquo;t just drag any generic GGUF or bare weights in and start it directly.&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;This is not Strata failing at compatibility. It is a deliberate choice: to run 10-billion- to 100-billion-parameter sparse MoE (Mixture-of-Experts) models on consumer hardware, Strata gave up the &amp;ldquo;universal loader&amp;rdquo; path.&lt;/p&gt;
+&lt;h2 id=&#34;1-model-adaptation-why-cant-it-use-a-bare-hugging-face-model-directly&#34;&gt;1. Model Adaptation: Why Can&amp;rsquo;t It Use a Bare Hugging Face Model Directly?
+&lt;/h2&gt;&lt;p&gt;In the &lt;code&gt;llama.cpp&lt;/code&gt; ecosystem, everyone has developed an intuition: once a model has been converted to &lt;code&gt;.gguf&lt;/code&gt;, hand it to LM Studio or Ollama and it will basically run. But one blunt line from the Strata repository discussions says it plainly: &lt;strong&gt;GGUF is just a container format, not a universal architecture adapter.&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;Split Strata&amp;rsquo;s constraints into two layers, and it becomes easy to see why it is so picky:&lt;/p&gt;
+&lt;h3 id=&#34;1-architecture-layer-execution-paths-hard-written-for-specific-models&#34;&gt;1. Architecture Layer: Execution Paths Hard-Written for Specific Models
+&lt;/h3&gt;&lt;p&gt;Ollama and LM Studio mainly rely on &lt;code&gt;llama.cpp&lt;/code&gt; (or MLX on Apple platforms) underneath, taking the &amp;ldquo;universal inference base&amp;rdquo; route: abstract as many Transformer variants as possible into one generic graph computation, so that a new model can be supported within days of release.&lt;/p&gt;
+&lt;p&gt;Strata goes the opposite way. Its C++ inference engine splits the core execution paths by specific MoE architecture and optimizes them by hand (for example, the code distinguishes native routes such as &lt;code&gt;qwen35&lt;/code&gt; and Flash-Next directly), while writing highly fused GPU/CPU operators for those specific structures (CUDA, HIP, Intel SYCL/Level Zero, Apple Metal).&lt;/p&gt;
+&lt;p&gt;That means:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;If the engine has no execution path implemented for a model architecture, Strata can&amp;rsquo;t run it even if the file extension is &lt;code&gt;.gguf&lt;/code&gt;.&lt;/li&gt;
+&lt;li&gt;It was originally almost purpose-built for the 125B-parameter &lt;code&gt;Qwen3.8-Flash-Next&lt;/code&gt;, and only later gradually expanded its support list (such as &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;, &lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt;, &lt;code&gt;DeepSeek-V4-Flash&lt;/code&gt;, &lt;code&gt;Tencent Hy4-Flash&lt;/code&gt;, &lt;code&gt;Inkling 2 Mini&lt;/code&gt;, and so on; see the repository&amp;rsquo;s &lt;code&gt;docs/MODELS.md&lt;/code&gt; for the exact list).&lt;/li&gt;
+&lt;li&gt;Only derivative fine-tunes that share the &lt;strong&gt;exact same architecture, tokenizer, and MTP (Multi-Token Prediction) layers&lt;/strong&gt; as a supported model (for example, &lt;code&gt;Ornith-1.5-35B-A3B&lt;/code&gt; reusing the &lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt; path) can reuse the existing adaptation directly.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;2-file-and-packaging-layer-it-depends-on-specific-quantization-families-and-auxiliary-assets&#34;&gt;2. File and Packaging Layer: It Depends on Specific Quantization Families and Auxiliary Assets
+&lt;/h3&gt;&lt;p&gt;Even if the architecture you chose is on the supported list, downloading an ordinary open-source &lt;code&gt;safetensors&lt;/code&gt; file or a random K-quant GGUF from Hugging Face will most likely stutter or error out directly.&lt;/p&gt;
+&lt;p&gt;That&amp;rsquo;s because Strata has to schedule expert weights across VRAM, system RAM, and SSD at runtime, and it has clear requirements for tensor layout, quantization format, and companion files. The models it currently supports are usually organized by &amp;ldquo;quantization family (&lt;code&gt;--family&lt;/code&gt;)&amp;rdquo;, hosted in specially packaged Hugging Face repositories such as &lt;code&gt;strata-engine&lt;/code&gt; and &lt;code&gt;unsloth&lt;/code&gt;:&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;GSQ-RCO / Native&lt;/strong&gt;
+    &lt;p&gt;Extremely low-bit packages for squeezing huge MoE models (such as &lt;code&gt;IQ2_XS&lt;/code&gt;, &lt;code&gt;IQ3_XXS&lt;/code&gt;, &lt;code&gt;IQ3_S&lt;/code&gt;), aimed at fitting a tens-of-billions-parameter expert library into consumer memory.&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;unsloth&lt;/strong&gt;
+    &lt;p&gt;Higher-precision 4-bit to 8-bit quantization packages (such as &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;, &lt;code&gt;UD-Q5_K_XL&lt;/code&gt;, &lt;code&gt;UD-Q6_K_XL&lt;/code&gt;), for better output quality at the cost of more system RAM.&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;gyro&lt;/strong&gt;
+    &lt;p&gt;Uses rotated-basis grid encoding together with n-gram lookup tables on the SSD (&lt;code&gt;Gyro-S&lt;/code&gt;, &lt;code&gt;Gyro-M&lt;/code&gt;), specifically to lower the memory threshold.&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;nvfp4&lt;/strong&gt;
+    &lt;p&gt;For NVIDIA GPUs with hardware 4-bit acceleration, keeping the NVFP4 format directly at runtime.&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;In addition, some model configurations use JSON to bind the main GGUF, routing/auxiliary files (such as &lt;code&gt;--ple-gguf&lt;/code&gt;), or speculative decoding tables together, instead of relying on a single model file to do everything. Fortunately, if all you want is to layer on your own fine-tuned behavior, Strata is also working on support for mounting standard &lt;code&gt;llama.cpp&lt;/code&gt; GGUF LoRA adapters (&lt;code&gt;adapter.type = lora&lt;/code&gt;) at load time, so you don&amp;rsquo;t need to redo engine adaptation for every fine-tuned version.&lt;/p&gt;
+&lt;h2 id=&#34;2-what-does-giving-up-generality-buy-stratas-core-features&#34;&gt;2. What Does Giving Up Generality Buy? Strata&amp;rsquo;s Core Features
+&lt;/h2&gt;&lt;p&gt;Why does Strata get popular in the open-source community despite being so picky about models? Because it solves a scenario that Ollama and LM Studio have always struggled with: &lt;strong&gt;how to run a 100B+ sparse MoE model at usable speed on an ordinary desktop or laptop with only a 12GB–16GB VRAM GPU.&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;1-not-offloading-by-layer-but-three-tier-storage-by-expert&#34;&gt;1. Not Offloading by &amp;ldquo;Layer&amp;rdquo;, but Three-Tier Storage by &amp;ldquo;Expert&amp;rdquo;
+&lt;/h3&gt;&lt;p&gt;When a traditional local inference framework can&amp;rsquo;t fit the model in VRAM, its approach is to split the model by layer, putting some on the GPU and the rest in system RAM. This is the common path for Ollama / LM Studio. It works okay for dense models, but it&amp;rsquo;s very costly for huge MoE models — every token inference has to pass through all layers, and as soon as a large number of layers land in RAM, PCIe bandwidth and memory bandwidth immediately drag generation speed down.&lt;/p&gt;
+&lt;p&gt;MoE models are characterized by &amp;ldquo;a huge total parameter count, but only a tiny slice of experts activated when generating a single token&amp;rdquo; (for example, in a 125B-total model, only about 6B active parameters per step). Strata rewrote its memory hierarchy around this property:&lt;/p&gt;
+&lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;flowchart TB
+  %% layout: compare
+  accTitle: Traditional layer offloading vs. Strata&amp;#39;s three-tier expert hierarchy
+  accDescr: Compares the bottleneck of moving data between VRAM and RAM in traditional layer offloading with Strata&amp;#39;s three-tier hierarchy that places hot experts, the full expert library, and lookup tables in VRAM, RAM, and SSD respectively.
+
+  subgraph S2[&amp;#34;Strata&amp;#39;s three-tier expert hierarchy&amp;#34;]
+    direction TB
+    B1[&amp;#34;GPU VRAM (12GB+)&amp;lt;br/&amp;gt;attention layers, router, shared experts&amp;lt;br/&amp;gt;KV cache, hot-expert dynamic cache&amp;#34;]
+    B2[&amp;#34;System RAM (32GB–64GB+)&amp;lt;br/&amp;gt;full sparse expert weight library&amp;lt;br/&amp;gt;CPU parallel compute on misses&amp;#34;]
+    B3[&amp;#34;NVMe SSD (~80GB)&amp;lt;br/&amp;gt;model weights&amp;lt;br/&amp;gt;speculative decoding / n-gram lookup table&amp;#34;]
+    B1 &amp;lt;--&amp;gt; B2
+    B2 &amp;lt;--&amp;gt; B3
+  end
+
+  subgraph S1[&amp;#34;Traditional layer offloading&amp;#34;]
+    direction TB
+    A1[&amp;#34;GPU VRAM&amp;lt;br/&amp;gt;model split by layer&amp;lt;br/&amp;gt;first N layers&amp;#39; full weights stay in VRAM&amp;#34;]
+    A2[&amp;#34;System RAM&amp;lt;br/&amp;gt;remaining layers&amp;#39; full weights&amp;lt;br/&amp;gt;every token must pass through these layers&amp;#34;]
+    A3[&amp;#34;Bandwidth bottleneck&amp;lt;br/&amp;gt;data crosses the bus every inference step&amp;lt;br/&amp;gt;limited by PCIe and memory bandwidth&amp;#34;]:::note
+    A1 --&amp;gt; A2 --&amp;gt; A3
+  end
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;In plain terms, GPU VRAM no longer foolishly holds a few layers of dead weights. Instead it keeps the attention layers, router, shared experts, and KV cache used every step, and uses the rest of VRAM as an &lt;strong&gt;adaptive hot-expert cache&lt;/strong&gt; — whichever experts get routed to more often stay in VRAM; cold experts stay in system RAM and are computed in parallel on the CPU when occasionally hit; the SSD is responsible for storing the weights and the fast lookup tables.&lt;/p&gt;
+&lt;h3 id=&#34;2-in-house-fused-operators--speculative-decoding-acceleration&#34;&gt;2. In-House Fused Operators + Speculative Decoding Acceleration
+&lt;/h3&gt;&lt;p&gt;Strata also borrowed parts of &lt;code&gt;llama.cpp&lt;/code&gt; / GGML for parsing and prompt processing early on, but to squeeze the throughput of specific MoE models to the limit, it gradually moved core computation (including prompt processing) onto its own fused GPU kernels, covering NVIDIA CUDA, AMD HIP, Intel Arc (SYCL/Level Zero), and Apple Metal.&lt;/p&gt;
+&lt;p&gt;On top of that, it builds &lt;strong&gt;speculative decoding&lt;/strong&gt; into the default path — using the model&amp;rsquo;s own MTP (Multi-Token Prediction) draft layer or n-gram lookup tables on the SSD to &amp;ldquo;guess a few tokens first, then let the main model verify them in one pass&amp;rdquo;, pushing huge MoE models that used to stutter on consumer hardware up to speeds suitable for everyday conversation and coding.&lt;/p&gt;
+&lt;h3 id=&#34;3-interfaces-natively-designed-for-local-coding-agents&#34;&gt;3. Interfaces Natively Designed for Local Coding Agents
+&lt;/h3&gt;&lt;p&gt;When Strata starts, it doesn&amp;rsquo;t just give you a web chat box. It exposes two API sets locally at once (default &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;):&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;OpenAI-compatible API&lt;/strong&gt; (&lt;code&gt;/v1/chat/completions&lt;/code&gt;)&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Anthropic-compatible API&lt;/strong&gt; (&lt;code&gt;/v1/messages&lt;/code&gt;)&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;It also includes a built-in hardware load dashboard (real-time VRAM, RAM, and CPU usage) and MCP (Model Context Protocol) support. For developers who use Claude Code, Codex CLI, OpenCode, or Cursor day to day, there is no need to put another protocol-conversion proxy in between — just point the client at the local port and plug the model into your terminal workflow.&lt;/p&gt;
+&lt;h2 id=&#34;3-compared-with-ollama-and-lm-studio-how-to-choose-among-the-three&#34;&gt;3. Compared with Ollama and LM Studio: How to Choose Among the Three?
+&lt;/h2&gt;&lt;p&gt;Look at these three tools together, and they aren&amp;rsquo;t replacements for one another. It&amp;rsquo;s a division of labor between &lt;strong&gt;general-purpose workbenches&lt;/strong&gt; and &lt;strong&gt;special-purpose engines&lt;/strong&gt;.&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;Dimension&lt;/th&gt;
+					&lt;th&gt;Ollama&lt;/th&gt;
+					&lt;th&gt;LM Studio&lt;/th&gt;
+					&lt;th&gt;Strata&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Core positioning&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;Lightweight local model service and CLI daemon&lt;/td&gt;
+					&lt;td&gt;Desktop general-purpose model workbench with visual management&lt;/td&gt;
+					&lt;td&gt;Specialized engine for running huge sparse MoE models on consumer hardware&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Underlying approach&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;Mainly &lt;code&gt;llama.cpp&lt;/code&gt;, with a broader ecosystem&lt;/td&gt;
+					&lt;td&gt;Mainly &lt;code&gt;llama.cpp&lt;/code&gt; / MLX, strong general compatibility&lt;/td&gt;
+					&lt;td&gt;In-house C++ engine and fused operators, specialized by architecture&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;General Hugging Face models&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;Supports pulling generic GGUF files and standard model libraries&lt;/td&gt;
+					&lt;td&gt;Excellent, built-in search, drag in almost any GGUF and run&lt;/td&gt;
+					&lt;td&gt;No arbitrary bare models; must match an adapted architecture and packaging family&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Huge MoE (e.g. 100B+) performance&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;Consumer single cards OOM easily or slow badly from layer offloading&lt;/td&gt;
+					&lt;td&gt;Same as above, limited by the generic offloading strategy&lt;/td&gt;
+					&lt;td&gt;Core strength: usable speed via hot-expert caching + RAM/SSD tiering&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Local API compatibility&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;OpenAI-compatible + its own REST API&lt;/td&gt;
+					&lt;td&gt;OpenAI-compatible API&lt;/td&gt;
+					&lt;td&gt;OpenAI + Anthropic dual-compatible API, with MCP support&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Learning curve&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;Very low, one command to start&lt;/td&gt;
+					&lt;td&gt;Lowest, pure GUI point-and-click&lt;/td&gt;
+					&lt;td&gt;Medium-low, one-click scripts and guided TUI, but more sensitive to hardware configuration&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;aside class=&#34;rich-callout rich-callout--tip&#34;&gt;
+    &lt;strong&gt;Which of the Three to Choose&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Running 7B–32B dense models day to day, wanting convenience and script integration&lt;/strong&gt;: stick with &lt;strong&gt;Ollama&lt;/strong&gt;.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Browsing Hugging Face to try all kinds of community GGUFs and wanting an intuitive tuning UI&lt;/strong&gt;: &lt;strong&gt;LM Studio&lt;/strong&gt; is still the handiest.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Having 12GB+ VRAM and 64GB RAM (or a large-unified-memory Mac) and wanting to push 10-billion-parameter-plus MoE models locally to hook up a coding agent&lt;/strong&gt;: &lt;strong&gt;Strata&lt;/strong&gt; is the one worth installing specially.&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;h2 id=&#34;4-how-to-deploy-locally-a-concise-walkthrough&#34;&gt;4. How to Deploy Locally? A Concise Walkthrough
+&lt;/h2&gt;&lt;p&gt;Deploying Strata is simpler than you might think; the author packed environment detection and weight pulling into the &lt;code&gt;strata launch&lt;/code&gt; guide tool. Before you start, though, check the hardware requirements so you don&amp;rsquo;t download tens of GB only to find memory blown up.&lt;/p&gt;
+&lt;h3 id=&#34;1-check-the-hardware-baseline-first&#34;&gt;1. Check the Hardware Baseline First
+&lt;/h3&gt;&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;Recommended GPU VRAM&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;12&amp;#43;&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVIDIA / AMD / Intel Arc or unified memory&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;Main system RAM&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;64&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;32GB is a bare minimum; 64GB&amp;#43; recommended for the 125B main package&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;Reserved disk space&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;~80&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVMe SSD for weights and lookup tables&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;The total &amp;ldquo;RAM + VRAM&amp;rdquo; footprint varies widely across quantization tiers. Taking the official reference values for the 125B main model as an example, &lt;code&gt;Q2_0&lt;/code&gt; needs about 37.6 GB, while the near-full-quality &lt;code&gt;IQ3_S&lt;/code&gt; needs about 54.8 GB (basically requiring a clean 64GB memory environment):&lt;/p&gt;
+&lt;figure class=&#34;rich-chart&#34;&gt;
+    &lt;figcaption id=&#34;chart-df25d6026f4d571a41b427cf34857761-3-caption&#34;&gt;&lt;strong&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考&lt;/strong&gt; &lt;span&gt;（GB）&lt;/span&gt;&lt;/figcaption&gt;&lt;div class=&#34;rich-chart__bars&#34; role=&#34;group&#34; aria-labelledby=&#34;chart-df25d6026f4d571a41b427cf34857761-3-caption&#34;&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;Q2_0（最轻）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;68.61313868613139&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;37.6&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ2_XS&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;71.53284671532847&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;39.2&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ3_XXS&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;85.76642335766424&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;47&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ3_S（接近全匹配质量）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;100&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;54.8&lt;/span&gt;
+        &lt;/div&gt;&lt;/div&gt;&lt;p class=&#34;rich-caption&#34;&gt;Source and method: Niko1221/Strata 官方文档参考值（RAM &amp;#43; VRAM 合计占用，不含操作系统与其他常驻进程开销）&lt;/p&gt;
+    &lt;details class=&#34;rich-details rich-chart__data&#34;&gt;&lt;summary&gt;View full data&lt;/summary&gt;
+        &lt;div class=&#34;table-wrapper&#34;&gt;&lt;table&gt;&lt;caption&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考（GB）&lt;/caption&gt;&lt;thead&gt;&lt;tr&gt;&lt;th scope=&#34;col&#34;&gt;Item&lt;/th&gt;&lt;th scope=&#34;col&#34;&gt;Value&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+        &lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Q2_0（最轻）&lt;/th&gt;&lt;td&gt;37.6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ2_XS&lt;/th&gt;&lt;td&gt;39.2&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_XXS&lt;/th&gt;&lt;td&gt;47&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_S（接近全匹配质量）&lt;/th&gt;&lt;td&gt;54.8&lt;/td&gt;&lt;/tr&gt;
+        &lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
+    &lt;/details&gt;
+&lt;/figure&gt;
+&lt;h3 id=&#34;2-one-click-install-of-the-cli-and-runtime&#34;&gt;2. One-Click Install of the CLI and Runtime
+&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;Windows (PowerShell)&lt;/strong&gt;:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;irm &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-TimeoutSec&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;120&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;https&lt;/span&gt;&lt;span class=&#34;err&#34;&gt;:&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;//&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;github&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;com&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Niko1221&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;releases&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;latest&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;download&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;install&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;ps1&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;|&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;iex
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;After it finishes, &lt;strong&gt;be sure to open a new terminal window&lt;/strong&gt; so the environment variables take effect.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Linux / macOS (Terminal)&lt;/strong&gt;:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;curl -fsSL --connect-timeout &lt;span class=&#34;m&#34;&gt;15&lt;/span&gt; --max-time &lt;span class=&#34;m&#34;&gt;120&lt;/span&gt; https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; sh install.sh
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;3-rehearse-before-downloading-dry-run&#34;&gt;3. Rehearse Before Downloading (Dry Run)
+&lt;/h3&gt;&lt;p&gt;Because the weights of a huge MoE model run to tens of GB, it&amp;rsquo;s a good idea to use the &lt;code&gt;--plan&lt;/code&gt; mode first to estimate whether your VRAM and RAM are enough; this command doesn&amp;rsquo;t download model files:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --plan --family qwen --model iq2_xs
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;4-start-the-model-and-local-service&#34;&gt;4. Start the Model and Local Service
+&lt;/h3&gt;&lt;p&gt;Once you confirm the configuration is fine, you can start the interactive guide directly and let it detect your GPU and RAM and recommend a suitable quantization package:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;If you already know exactly which family and quantization version you want to pull, you can also pass parameters directly, or add &lt;code&gt;--yes --no-tui&lt;/code&gt; for a headless silent start:&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Start with the unsloth quantization family&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --family unsloth --model UD-Q5_K_XL
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Skip the interactive UI and start directly once the configuration is fixed&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --yes --no-tui
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;5-connect-a-chat-ui-or-coding-tool&#34;&gt;5. Connect a Chat UI or Coding Tool
+&lt;/h3&gt;&lt;p&gt;Once the service is up, it listens on &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt; by default:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Open the local address directly in a browser to use the built-in web chat UI and the real-time hardware monitor.&lt;/li&gt;
+&lt;li&gt;To connect Claude Code, OpenCode, Codex CLI, or another client, just point the Base URL at &lt;code&gt;http://127.0.0.1:8080/v1&lt;/code&gt; (OpenAI protocol) or &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt; (Anthropic &lt;code&gt;/v1/messages&lt;/code&gt; protocol).&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;summary&#34;&gt;Summary
+&lt;/h2&gt;&lt;p&gt;Back to the original question: Strata is indeed picky about models. It is not meant to replace Ollama or LM Studio as a &amp;ldquo;universal model player&amp;rdquo;. Its approach is thoroughly engineering-minded: given that a consumer machine&amp;rsquo;s VRAM and bandwidth are what they are, and a universal base can hardly run a 100B+ MoE smoothly no matter how you tune it, it&amp;rsquo;s better to pick a handful of the most valuable sparse MoE architectures and specialize everything from storage tiering to GPU operators.&lt;/p&gt;
+&lt;p&gt;If you normally just run common 8B, 14B, or 32B models, there&amp;rsquo;s no need to mess with it; but if you want to put a 10-billion-parameter-plus MoE model to real use in a local coding assistant on your gaming PC or big-memory Mac, Strata is the most radical approach and the new framework most worth trying right now.&lt;/p&gt;
+&lt;p&gt;Further reading: for the real-world troubleshooting on an RTX 3060 12GB + 40GB mixed memory setup, zero-disk-read preset tuning, and upgrade estimates for 64GB RAM vs. a 24GB GPU, see the follow-up hands-on record &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/&#34; &gt;After One Strata Run Read 3.35 TB from the Disk, I Went to Check the Memory Sticks First&lt;/a&gt;.&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;Writing Notes&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;Does every model Strata can use have to be adapted separately? Can&amp;rsquo;t it use models downloaded directly from Hugging Face? Compare it with LM Studio and Ollama: what are the features of this new framework, and briefly explain how to deploy it locally.&lt;/p&gt;
+&lt;/blockquote&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        <item>
+        <title>After the Quota Runs Out, Let Claude Code Wait for MiniMax to Recover on Its Own</title>
         <link>https://ttf248.life/en/p/claude-code-minimax-quota-retry/</link>
         <pubDate>Tue, 08 Dec 2026 22:01:38 +0800</pubDate>
         
@@ -20,7 +580,7 @@
 &lt;/h2&gt;&lt;p&gt;The first thing I thought of was turning the retry count up. But ordinary rate limiting and exhausted plan quota run on two different time scales. When the server is merely busy for a moment, waiting a little and trying again makes sense. When the plan has hit its cap, I already know roughly when the next attempt can be made. Adding more attempts would only repeat requests between the two windows. Claude Code&amp;rsquo;s native retries still have to handle the other errors as usual, so I attached the fixed-time wait to &lt;code&gt;StopFailure&lt;/code&gt;. This event fires after a turn has finally ended with an API error. The script checks MiniMax&amp;rsquo;s service address, &lt;code&gt;rate_limit&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; at the end of the error body; only when all three match does it schedule the wait. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code automatic retry notes&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;StopFailure hook&lt;/a&gt;&lt;/p&gt;
-&lt;p&gt;My schedule is Beijing time &lt;strong&gt;00:00, 05:00, 10:00, 15:00, 20:00&lt;/strong&gt;, with an extra ten seconds at each point. A failure at 19:59 waits until 20:00:10. A failure at 21:30 waits until 00:00:10 the next day. I look for the next time slot inside the day directly, since eight in the evening to midnight is only four hours apart.&lt;/p&gt;
+&lt;p&gt;My schedule is Beijing time &lt;strong&gt;00:00, 05:00, 10:00, 15:00, 20:00&lt;/strong&gt;, with an extra ten seconds at each point. A failure at 19:59 waits until 20:00:10. A failure at 21:30 waits until 00:00:10 the next day. The script picks the next reset time of the day directly; eight in the evening to midnight is only four hours apart.&lt;/p&gt;
 &lt;aside class=&#34;rich-callout rich-callout--note&#34;&gt;
     &lt;strong&gt;Reset Times Follow Your Own Account&lt;/strong&gt;
     &lt;p&gt;When I set up this table, I used the times this account gave me. MiniMax&amp;rsquo;s current M Plan documentation also describes a window counted from the first use, plus a weekly quota that resets on its own, so readers should adjust the &lt;code&gt;RESET_HOURS&lt;/code&gt; in the script according to what their own console shows. &lt;a class=&#34;link&#34; href=&#34;https://platform.minimax.cn/docs/m-plan/faq&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -28,7 +588,7 @@
 
 &lt;/aside&gt;
 
-&lt;p&gt;Once the time comes, the timer process exits with code 2 and writes a prompt to resume the task to standard error. Claude Code&amp;rsquo;s &lt;code&gt;asyncRewake&lt;/code&gt; hands that prompt back to the same, still-open interactive session and starts a new round of requests. That round can make use of the existing conversation and tool results, while the actual execution still goes through the session&amp;rsquo;s permission flow. Closing the window ends the wait. In practice &lt;code&gt;claude -p&lt;/code&gt; exits right after the error, so the applicable scenario is the ordinary interactive terminal. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;p&gt;Once the time comes, the timer process exits with code 2 and writes a prompt to resume the task to standard error output. Claude Code&amp;rsquo;s &lt;code&gt;asyncRewake&lt;/code&gt; hands that prompt back to the same, still-open interactive session and starts a new round of requests. That round can make use of the existing conversation and tool results, while the actual execution still goes through the session&amp;rsquo;s permission flow. Closing the window ends the wait. In practice &lt;code&gt;claude -p&lt;/code&gt; exits right after the error, so the applicable scenario is the ordinary interactive terminal. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code async hooks&lt;/a&gt;&lt;/p&gt;
 &lt;h2 id=&#34;what-the-wait-is-bound-to&#34;&gt;What the Wait Is Bound To
 &lt;/h2&gt;&lt;p&gt;The hook is registered only once, in &lt;code&gt;~/.claude/settings.json&lt;/code&gt;. Every time Claude Code enters a final failure, it can call the script once. The script uses two identifiers. &lt;code&gt;session_id&lt;/code&gt; decides which session this wait belongs to, and it is also the scope of the timing lock. &lt;code&gt;prompt_id&lt;/code&gt; records which turn of that session is to be resumed. Each timing plan records the process id, the request identifier, the retry time, and the wake-up flag.&lt;/p&gt;

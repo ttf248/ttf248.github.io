@@ -6,7 +6,7 @@
         <description>Recent content in api on 向叔记事簿</description>
         <generator>Hugo -- gohugo.io</generator>
         <language>zh-cn</language><atom:link href="https://ttf248.life/tags/api/index.xml" rel="self" type="application/rss+xml" /><item>
-        <title>让 Claude Code 等到 MiniMax 额度恢复</title>
+        <title>额度耗尽后，让 Claude Code 自己等到 MiniMax 恢复</title>
         <link>https://ttf248.life/p/claude-code-minimax-quota-retry/</link>
         <pubDate>Tue, 08 Dec 2026 22:01:38 +0800</pubDate>
         
@@ -19,7 +19,7 @@
 &lt;/h2&gt;&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 自动重试说明&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;StopFailure 钩子&lt;/a&gt;&lt;/p&gt;
-&lt;p&gt;我的时刻表是北京时间 &lt;strong&gt;00:00、05:00、10:00、15:00、20:00&lt;/strong&gt;，每个点额外等 10 秒。比如 19:59 失败，会等到 20:00:10。21:30 失败，会等到次日 00:00:10。这里直接找下一个日内时刻，晚上八点到零点只隔四小时。&lt;/p&gt;
+&lt;p&gt;我的时刻表是北京时间 &lt;strong&gt;00:00、05:00、10:00、15:00、20:00&lt;/strong&gt;，每个点额外等 10 秒。比如 19:59 失败，会等到 20:00:10。21:30 失败，会等到次日 00:00:10。脚本直接找下一个当日重置时刻，晚上八点到零点也只隔四小时。&lt;/p&gt;
 &lt;aside class=&#34;rich-callout rich-callout--note&#34;&gt;
     &lt;strong&gt;重置时刻以自己的账户为准&lt;/strong&gt;
     &lt;p&gt;设置这张表时用的是这次账户提供的时刻。MiniMax 现行 M Plan 文档还描述了从首次使用开始计时的窗口，以及独立重置的周额度，读者要按自己控制台的口径调整脚本里的 &lt;code&gt;RESET_HOURS&lt;/code&gt;。&lt;a class=&#34;link&#34; href=&#34;https://platform.minimax.cn/docs/m-plan/faq&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -27,7 +27,7 @@
 
 &lt;/aside&gt;
 
-&lt;p&gt;到点后，计时进程用退出码 2 结束，把一条继续任务的提示写到标准错误。Claude Code 的 &lt;code&gt;asyncRewake&lt;/code&gt; 会把提示交回同一个仍然打开的交互会话，发起新一轮请求。这一轮能用上既有对话与工具结果，实际执行仍走会话的权限流程。关闭窗口会结束等待。实测 &lt;code&gt;claude -p&lt;/code&gt; 在报错后就退出，适用场景是普通交互终端。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;p&gt;到点后，计时进程用退出码 2 结束，把一条继续任务的提示写到标准错误流。Claude Code 的 &lt;code&gt;asyncRewake&lt;/code&gt; 会把提示交回同一个仍然打开的交互会话，发起新一轮请求。这一轮能用上既有对话与工具结果，实际执行仍走会话的权限流程。关闭窗口会结束等待。实测 &lt;code&gt;claude -p&lt;/code&gt; 在报错后就退出，适用场景是普通交互终端。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 异步钩子&lt;/a&gt;&lt;/p&gt;
 &lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿
 &lt;/h2&gt;&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;

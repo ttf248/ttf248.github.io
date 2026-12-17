@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="ja" dir="ltr" data-theme="editorial" data-code-copy="コードをコピー" data-code-copied="コピーしました" data-code-expand="すべて展開" data-code-collapse="コードを折りたたむ">
+<head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="前回のなぜ Strata は HF モデルをそのまま放り込んで動かせないのかを書いたあと、私は Strata を本当にこの古いデスクトップで動かしてみた。構成はごく典型的で、Intel i7-10700K + Z490 マザーボード + RTX 3060 12GB + 40GB DDR4 メモリ。ローカルには Qwen4-35B-A3B の Compact、Balanced、UD-Q4_K_XL の三つの階級を引いてきた。\nインストールすれば安心してローカルモデルを動かせる、と思っていた。ところがエンジンのログをちらりと見て、一気に目が覚めた。あるセッションでは、エキスパートの重みブロックを読むだけで SSD から **3,349,979.7 MB（約 3.35 TB）**を読み込んでいた。しかもこれは PLE テーブルの直接読み込みを含んでいない。別の回はもっとすごく、23 トークンの短いリクエストを一つ処理しただけで、SSD の読み込み量がすでに 9.86 GB まで跳ね上がっていた。\n">
+<title>Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った</title>
+
+<link rel='canonical' href='https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/'>
+
+<link rel="stylesheet" href="/scss/style.min.da33ea6664a4fa08d26f102deef45318024735b067619ea3c6390a6886fa2ee0.css"><meta property='og:title' content="Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った">
+<meta property='og:description' content="前回のなぜ Strata は HF モデルをそのまま放り込んで動かせないのかを書いたあと、私は Strata を本当にこの古いデスクトップで動かしてみた。構成はごく典型的で、Intel i7-10700K + Z490 マザーボード + RTX 3060 12GB + 40GB DDR4 メモリ。ローカルには Qwen4-35B-A3B の Compact、Balanced、UD-Q4_K_XL の三つの階級を引いてきた。\nインストールすれば安心してローカルモデルを動かせる、と思っていた。ところがエンジンのログをちらりと見て、一気に目が覚めた。あるセッションでは、エキスパートの重みブロックを読むだけで SSD から **3,349,979.7 MB（約 3.35 TB）**を読み込んでいた。しかもこれは PLE テーブルの直接読み込みを含んでいない。別の回はもっとすごく、23 トークンの短いリクエストを一つ処理しただけで、SSD の読み込み量がすでに 9.86 GB まで跳ね上がっていた。\n">
+<meta property='og:url' content='https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/'>
+<meta property='og:site_name' content='向叔の手帳'>
+<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='Strata' /><meta property='article:tag' content='ローカル大規模モデル' /><meta property='article:tag' content='MoE' /><meta property='article:tag' content='ハードウェア最適化' /><meta property='article:tag' content='RTX 3060' /><meta property='article:tag' content='メモリ帯域' /><meta property='article:published_time' content='2026-12-11T18:10:00&#43;08:00'/><meta property='article:modified_time' content='2026-12-17T10:23:00&#43;08:00'/>
+<meta name="twitter:title" content="Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った">
+<meta name="twitter:description" content="前回のなぜ Strata は HF モデルをそのまま放り込んで動かせないのかを書いたあと、私は Strata を本当にこの古いデスクトップで動かしてみた。構成はごく典型的で、Intel i7-10700K + Z490 マザーボード + RTX 3060 12GB + 40GB DDR4 メモリ。ローカルには Qwen4-35B-A3B の Compact、Balanced、UD-Q4_K_XL の三つの階級を引いてきた。\nインストールすれば安心してローカルモデルを動かせる、と思っていた。ところがエンジンのログをちらりと見て、一気に目が覚めた。あるセッションでは、エキスパートの重みブロックを読むだけで SSD から **3,349,979.7 MB（約 3.35 TB）**を読み込んでいた。しかもこれは PLE テーブルの直接読み込みを含んでいない。別の回はもっとすごく、23 トークンの短いリクエストを一つ処理しただけで、SSD の読み込み量がすでに 9.86 GB まで跳ね上がっていた。\n">
+    <link rel="shortcut icon" href="/favicon-16x16.png" />
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-73CVP7MPC8');
+        }
+      </script><link rel="stylesheet" href="/scss/rich-content.min.f0c4303970aeab9da30c912cb4395e326c8d6803834fc13174493e97b118cf7b.css" integrity="sha256-8MQwOXCuq52jDJEstDleMmyNaAODT8ExdEk&#43;l7EYz3s=">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/","name":"Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-17T10:23:00+08:00","datePublished":"2026-12-11T18:10:00+08:00","headline":"Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/"}</script></head>
+<body class="
+    article-page">
+    <script>
+        (function() {
+            const colorSchemeKey = 'StackColorScheme';
+            if(!localStorage.getItem(colorSchemeKey)){
+                localStorage.setItem(colorSchemeKey, "auto");
+            }
+        })();
+    </script><script>
+    (function() {
+        const colorSchemeKey = 'StackColorScheme';
+        const colorSchemeItem = localStorage.getItem(colorSchemeKey);
+        const supportDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
+
+        if (colorSchemeItem == 'dark' || colorSchemeItem === 'auto' && supportDarkMode) {
+            
+
+            document.documentElement.dataset.scheme = 'dark';
+        } else {
+            document.documentElement.dataset.scheme = 'light';
+        }
+    })();
+</script>
+
+    <a class="skip-link" href="#main-content">メインコンテンツへ移動</a><script type="application/json" id="site-rich-i18n">{"closeDialog":"閉じる","costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"破線","diagramCanvas":"図形キャンバス。矢印キーで移動、＋と－で拡大縮小、0 でリセット","diagramCaption":"フローと関係図 {{ .index }}","diagramFailed":"図を描画できませんでした。ソースを読むか再試行してください。","diagramFullscreen":"全画面","diagramHintWide":"図が広いため、横にドラッグして全体を確認するか、全画面で開いてください。","diagramLoading":"図を読み込んで描画しています…","diagramPreparing":"図を準備しています…","diagramSource":"図のソース","diagramZoom":"ズーム {{ .scale }}% · 矢印キーで移動、＋と－で拡大縮小、0 でリセット。","lessBy":"{{ .name }} の方が {{ .amount }} {{ .unit }} 安い","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"再描画","sameCost":"両プランのコストは同じ","selectedPoint":"選択中 {{ .label }}：{{ .value }} {{ .unit }}","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"実線","tapPointHint":"データ点を選択すると数値を確認できます。","zoomIn":"拡大","zoomOut":"縮小","zoomReset":"リセット"}</script>
+<header class="site-header">
+    <div class="site-header__inner" data-mobile-header>
+        <a class="site-header__brand" href="/ja/" aria-label="向叔の手帳 ホーム">
+            <span class="site-header__title">向叔の手帳</span>
+            <span class="site-header__subtitle">時を集め、歳月に痕跡を残す</span>
+        </a>
+<nav class="site-header__nav" aria-label="ナビゲーション">
+            <div class="site-header__nav-group" role="group" aria-label="閲覧">
+                <a href="/ja/">ホーム</a>
+                <a href="/ja/archives/">アーカイブ</a>
+                <a href="/ja/trash/">ごみ箱</a>
+                <a href="/ja/categories/">カテゴリー</a>
+                <a href="/ja/tags/">タグ</a>
+                <a href="/ja/search/">検索</a>
+            </div><div class="site-header__nav-group site-header__nav-group--areas" role="group" aria-label="学習エリア">
+                
+                
+                <a class="site-header__nav-area" href="/ja/projects/" aria-label="プロジェクト">
+                    <svg class="site-header__nav-area-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    </svg>
+                    <span>プロジェクト</span>
+                </a>
+                
+            </div><div class="site-header__source-toggle" data-source-toggle><button
+                    type="button"
+                    class="site-header__source-toggle-button"
+                    aria-haspopup="true"
+                    aria-expanded="false"
+                    aria-controls="site-header-source-menu"
+                    aria-label="執筆ソースを切り替え"
+                    data-source-toggle-button>
+                    著者執筆
+                    <span class="site-header__source-toggle-caret" aria-hidden="true">▾</span>
+                </button>
+                <ul class="site-header__source-toggle-menu" id="site-header-source-menu" role="menu" hidden data-source-toggle-menu>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/ja/writing/author/"
+                            class="site-header__source-toggle-option">
+                            著者執筆
+                            
+                        </a>
+                    </li>
+                    <li role="none">
+                        <a
+                            role="menuitem"
+                            href="/ja/writing/ai/"
+                            class="site-header__source-toggle-option">
+                            AI 執筆
+                            
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </nav>
+        <div class="site-header__tools">
+            
+                <select class="site-header__language" aria-label="言語を切り替え" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/">中文</option><option value="/en/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/">English</option><option value="/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/" selected>日本語</option></select>
+
+            
+            
+                <button class="site-header__theme" id="dark-mode-toggle" data-theme-toggle type="button" aria-label="カラーモードを切り替え">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-left" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="8" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-right" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="16" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                </button>
+            
+            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="ナビゲーションメニューを開く">
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+            </button>
+        </div>
+    </div>
+
+</header>
+
+<div class="mobile-navigation" id="mobile-navigation" hidden>
+    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
+    <nav class="mobile-navigation__panel" aria-label="ナビゲーション">
+        <div class="mobile-navigation__header">
+            <span>ナビゲーション</span>
+            <button type="button" class="mobile-navigation__close" data-mobile-menu-close aria-label="ナビゲーションメニューを閉じる">×</button>
+        </div>
+        
+        <div class="mobile-navigation__search">
+            <form class="mobile-navigation__search-form" action="/ja/search/" method="get" role="search">
+                <p class="mobile-navigation__search-field">
+                    <label class="mobile-navigation__search-label" for="mobile-navigation-search">検索</label>
+                    <input
+                        id="mobile-navigation-search"
+                        type="search"
+                        name="keyword"
+                        required
+                        placeholder="入力..."
+                        inputmode="search"
+                        enterkeyhint="search"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck="false"
+                    />
+                </p>
+                <button type="submit" title="検索" aria-label="検索">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-search" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="10" cy="10" r="7" />
+  <line x1="21" y1="21" x2="15" y2="15" />
+</svg>
+
+
+
+                </button>
+            </form>
+        </div>
+        <div class="mobile-navigation__links">
+            <div class="mobile-navigation__group" role="group" aria-label="閲覧">
+                <div class="mobile-navigation__group-label">閲覧</div>
+                <a href="/ja/">ホーム</a>
+                <a href="/ja/archives/">アーカイブ</a>
+                <a href="/ja/trash/">ごみ箱</a>
+                <a href="/ja/categories/">カテゴリー</a>
+                <a href="/ja/tags/">タグ</a>
+                <a href="/ja/search/">検索</a>
+            </div>
+            
+            
+            <div class="mobile-navigation__group mobile-navigation__group--area" role="group" aria-label="プロジェクト">
+                <div class="mobile-navigation__group-label">プロジェクト</div>
+                <a class="mobile-navigation__area" href="/ja/projects/">
+                    <svg class="mobile-navigation__area-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    </svg>
+                    <span>プロジェクト</span>
+                </a>
+            </div>
+            
+            <div class="mobile-navigation__group" role="group" aria-label="執筆">
+                <div class="mobile-navigation__group-label">執筆</div>
+                <a href="/ja/writing/author/">著者執筆</a>
+                <a href="/ja/writing/ai/">AI 執筆</a>
+            </div>
+        </div>
+        
+        <div class="mobile-navigation__tools">
+            
+                <label class="mobile-navigation__language">
+                    <span>言語</span>
+                    <select aria-label="言語を切り替え" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/">中文</option><option value="/en/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/">English</option><option value="/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/" selected>日本語</option></select>
+
+                </label>
+            
+            
+                <button class="mobile-navigation__theme" data-theme-toggle type="button" hidden aria-label="カラーモードを切り替え" title="カラーモードを切り替え">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-left" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="8" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-toggle-right" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="16" cy="12" r="2" />
+  <rect x="2" y="6" width="20" height="12" rx="6" />
+</svg>
+
+
+
+                </button>
+            
+        </div>
+    </nav>
+</div>
+<main class="editorial-main" id="main-content" tabindex="-1">
+    
+<div class="article-mobile-toolbar" aria-label="記事閲覧ツール">
+    
+    
+    
+    <a class="article-mobile-toolbar__back" href="/ja/archives/">
+        <span class="article-mobile-toolbar__back-icon" aria-hidden="true">←</span>
+        <span class="article-mobile-toolbar__back-label">記事一覧</span>
+    </a>
+    <div class="article-mobile-toolbar__actions">
+        
+            <button type="button" class="article-mobile-toolbar__button" data-article-toc-toggle aria-controls="article-toc" aria-expanded="false">目次</button>
+        
+        <button type="button" class="article-mobile-toolbar__button" data-reading-settings-toggle aria-controls="article-reading-settings" aria-expanded="false">文字サイズ</button>
+    </div>
+    <div class="article-reading-settings" id="article-reading-settings" hidden>
+        <span class="article-reading-settings__label">閲覧時の文字サイズ</span>
+        <div class="article-reading-settings__options" role="group" aria-label="閲覧時の文字サイズ">
+            <button type="button" data-reading-size="small" aria-pressed="false">小</button>
+            <button type="button" data-reading-size="default" aria-pressed="true">標準</button>
+            <button type="button" data-reading-size="large" aria-pressed="false">大</button>
+        </div>
+    </div>
+</div>
+
+<aside class="article-toc-rail" data-article-toc-rail aria-label="目次">
+    <button type="button" class="article-toc-rail__toggle" id="article-toc-rail-toggle" data-article-toc-rail-toggle aria-controls="article-toc-rail-panel" aria-expanded="false">
+        <span class="article-toc-rail__label">目次</span>
+        <span class="article-toc-rail__progress" role="progressbar" aria-label="閲覧進捗" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span data-article-toc-progress></span>
+        </span>
+        <span class="article-toc-rail__progress-label" data-article-toc-progress-label>0%</span>
+    </button>
+    <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
+        <div class="article-toc-rail__header">
+            <span data-article-toc-current>この記事の目次</span>
+            <small data-article-reading-remaining data-template="残り約 #MINUTES 分">残り約 15 分</small>
+        </div>
+        <nav id="article-toc-navigation">
+  <ol>
+    <li><a href="#一なぜ-ssd-を狂ったように読み書きしていたのか">一、なぜ SSD を狂ったように読み書きしていたのか？</a>
+      <ol>
+        <li><a href="#1-balanced-128k-を動かしているつもりが実は黙って-ud-q4_k_xl-に戻っていた">1. <code>Balanced 128K</code> を動かしているつもりが、実は黙って <code>UD-Q4_K_XL</code> に戻っていた</a></li>
+        <li><a href="#2-40gb-メモリではエキスパート-arena-が収まらずディスク直接読み込みに戻された">2. 40GB メモリではエキスパート Arena が収まらず、ディスク直接読み込みに戻された</a></li>
+      </ol>
+    </li>
+    <li><a href="#二ローカルの三階級モデル実測比較推論中のディスク読み込みゼロをどう実現するか">二、ローカルの三階級モデル実測比較：推論中のディスク読み込みゼロをどう実現するか？</a>
+      <ol>
+        <li><a href="#切り替えとチューニングの手順">切り替えとチューニングの手順</a></li>
+      </ol>
+    </li>
+    <li><a href="#三ついでにメモリハードウェアも調べた混挿チャンネル周波数タイミングの影響はどれほどか">三、ついでにメモリハードウェアも調べた：混挿、チャンネル、周波数、タイミングの影響はどれほどか？</a></li>
+    <li><a href="#四お金をかけてアップグレードするなら先に-64gb-メモリかそれとも先に-24gb-グラフィックスカードか">四、お金をかけてアップグレードするなら：先に 64GB メモリか、それとも先に 24GB グラフィックスカードか？</a>
+      <ol>
+        <li><a href="#ルート-aメモリだけ増やす8gb-を交換し416-gb--64-gb-ddr4-3200-にする">ルート A：メモリだけ増やす（8GB を交換し、4×16 GB = 64 GB DDR4-3200 にする）</a></li>
+        <li><a href="#ルート-b24gb-vram-のグラフィックスカードにアップグレードrtx-3090--4090-など">ルート B：24GB VRAM のグラフィックスカードにアップグレード（RTX 3090 / 4090 など）</a></li>
+        <li><a href="#アップグレードの優先順位と旧世代プラットフォームの注意点">アップグレードの優先順位と旧世代プラットフォームの注意点</a></li>
+      </ol>
+    </li>
+    <li><a href="#まとめ">まとめ</a></li>
+  </ol>
+</nav>
+    </section>
+</aside>
+
+<article class="main-article has-lead" data-reading-minutes="15">
+    <header class="article-header">
+    <div class="article-details">
+    <div class="article-title-wrapper">
+        
+            <h1 class="article-title">Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った</h1>
+        
+    
+        
+        
+        
+        <p class="article-subtitle">
+            一度のセッションで 3.35 TB を読み込んだ。原因はプリセットのフォールバック、メモリ容量、混挿メモリの帯域に隠れていた。ついでにメモリ増設とグラフィックスカード交換、どちらを先にすべきかも試算する。
+        </p>
+        
+    </div>
+
+    
+    
+    
+    
+    
+    
+    
+    <div class="article-meta">
+        
+        <footer class="article-time"><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-calendar-time" width="56" height="56" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11.795 21h-6.795a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v4" />
+  <circle cx="18" cy="18" r="4" />
+  <path d="M15 3v4" />
+  <path d="M7 3v4" />
+  <path d="M3 11h16" />
+  <path d="M18 16.496v1.504l1 1" />
+</svg>
+                    <time class="article-time--published">2026年12月11日</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-clock" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <circle cx="12" cy="12" r="9" />
+  <polyline points="12 7 12 12 15 15" />
+</svg>
+
+
+
+                    <time class="article-time--reading">読了時間: 24分</time>
+                    
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
+                    <span class="article-time--author">Gemini 4</span>
+                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-tag" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z"/>
+  <path d="M11 3L20 12a1.5 1.5 0 0 1 0 2L14 20a1.5 1.5 0 0 1 -2 0L3 11v-4a4 4 0 0 1 4 -4h4" />
+  <circle cx="9" cy="9" r="2" />
+</svg>
+
+
+
+                    <span class="article-time--skill">blog-writer-free v1.2.1</span>
+                </span></footer>
+        
+
+        
+        
+        <footer class="article-translations">
+            <span class="article-translations__label">言語：</span>
+            
+                <a href="/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/" class="link">中文</a>
+            
+                <a href="/en/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/" class="link">English</a>
+            
+        </footer>
+        
+    </div>
+    
+    
+    
+    <footer class="article-meta-tags" aria-label="記事のメタデータタグ">
+        
+        <div class="article-meta-tags__group article-meta-tags__group--categories">
+            <span class="article-meta-tags__label">カテゴリー</span>
+            <ul class="article-meta-tags__chips">
+                
+                    <li><a class="article-tag article-tag--category" href="/ja/categories/ai-%E3%82%B3%E3%83%B3%E3%83%94%E3%83%A5%E3%83%BC%E3%82%BF%E3%83%BC/">AI コンピューター</a></li>
+                
+            </ul>
+        </div>
+        
+
+        <div class="article-meta-tags__group article-meta-tags__group--source">
+            
+            <span class="article-tag article-tag--source article-tag--source--ai">AI 執筆</span>
+        </div>
+    </footer>
+    
+
+    
+        
+    <details id="post-archive-versions" class="post-archive-versions">
+        <summary>版の履歴</summary>
+        
+        
+            <p>過去の版はありません。</p>
+        
+    </details>
+
+    
+
+    
+    <div class="article-lead article-prose">
+        <p>前回の<a class="link" href="/p/why-strata-requires-adapted-models/" >なぜ Strata は HF モデルをそのまま放り込んで動かせないのか</a>を書いたあと、私は Strata を本当にこの古いデスクトップで動かしてみた。構成はごく典型的で、<strong>Intel i7-10700K + Z490 マザーボード + RTX 3060 12GB + 40GB DDR4 メモリ</strong>。ローカルには <code>Qwen4-35B-A3B</code> の <code>Compact</code>、<code>Balanced</code>、<code>UD-Q4_K_XL</code> の三つの階級を引いてきた。</p>
+<p>インストールすれば安心してローカルモデルを動かせる、と思っていた。ところがエンジンのログをちらりと見て、一気に目が覚めた。あるセッションでは、エキスパートの重みブロックを読むだけで SSD から **<code>3,349,979.7 MB</code>（約 3.35 TB）**を読み込んでいた。しかもこれは PLE テーブルの直接読み込みを含んでいない。別の回はもっとすごく、23 トークンの短いリクエストを一つ処理しただけで、SSD の読み込み量がすでに <strong>9.86 GB</strong> まで跳ね上がっていた。</p>
+    </div>
+    
+</div>
+
+</header>
+
+
+    
+    <details class="article-toc" id="article-toc">
+        <summary>この記事の目次</summary>
+        <nav id="TableOfContents">
+  <ol>
+    <li><a href="#一なぜ-ssd-を狂ったように読み書きしていたのか">一、なぜ SSD を狂ったように読み書きしていたのか？</a>
+      <ol>
+        <li><a href="#1-balanced-128k-を動かしているつもりが実は黙って-ud-q4_k_xl-に戻っていた">1. <code>Balanced 128K</code> を動かしているつもりが、実は黙って <code>UD-Q4_K_XL</code> に戻っていた</a></li>
+        <li><a href="#2-40gb-メモリではエキスパート-arena-が収まらずディスク直接読み込みに戻された">2. 40GB メモリではエキスパート Arena が収まらず、ディスク直接読み込みに戻された</a></li>
+      </ol>
+    </li>
+    <li><a href="#二ローカルの三階級モデル実測比較推論中のディスク読み込みゼロをどう実現するか">二、ローカルの三階級モデル実測比較：推論中のディスク読み込みゼロをどう実現するか？</a>
+      <ol>
+        <li><a href="#切り替えとチューニングの手順">切り替えとチューニングの手順</a></li>
+      </ol>
+    </li>
+    <li><a href="#三ついでにメモリハードウェアも調べた混挿チャンネル周波数タイミングの影響はどれほどか">三、ついでにメモリハードウェアも調べた：混挿、チャンネル、周波数、タイミングの影響はどれほどか？</a></li>
+    <li><a href="#四お金をかけてアップグレードするなら先に-64gb-メモリかそれとも先に-24gb-グラフィックスカードか">四、お金をかけてアップグレードするなら：先に 64GB メモリか、それとも先に 24GB グラフィックスカードか？</a>
+      <ol>
+        <li><a href="#ルート-aメモリだけ増やす8gb-を交換し416-gb--64-gb-ddr4-3200-にする">ルート A：メモリだけ増やす（8GB を交換し、4×16 GB = 64 GB DDR4-3200 にする）</a></li>
+        <li><a href="#ルート-b24gb-vram-のグラフィックスカードにアップグレードrtx-3090--4090-など">ルート B：24GB VRAM のグラフィックスカードにアップグレード（RTX 3090 / 4090 など）</a></li>
+        <li><a href="#アップグレードの優先順位と旧世代プラットフォームの注意点">アップグレードの優先順位と旧世代プラットフォームの注意点</a></li>
+      </ol>
+    </li>
+    <li><a href="#まとめ">まとめ</a></li>
+  </ol>
+</nav>
+    </details>
+    
+
+    <section class="article-content">
+    
+    
+    <p>このペースで読み続けたら、モデルを調整しきる前にシステムディスクの寿命が先に尽きる。ログを辿って原因を調べ、プリセット設定、三つのモデル階級のこのマシンでの実際の常駐状況、メモリの混挿チャンネル、そして将来メモリを先に増やすべきかグラフィックスカードを先に替えるべきかを、すべて分解した。</p>
+<div class="rich-cards rich-cards--columns-3">
+<dl class="rich-metric">
+    <dt>問題が起きたセッションのディスク読み込み</dt>
+    <dd><strong>3.35</strong> <span>TB</span></dd>
+    <dd class="rich-caption">UD-Q4_K_XL が SSD 直接読み込みに戻った分、PLE 流量は含まない</dd>
+</dl>
+
+<dl class="rich-metric">
+    <dt>切り替え後の推論中のディスク読み込み</dt>
+    <dd><strong>0</strong> <span>B</span></dd>
+    <dd class="rich-caption">Compact 128K、エキスパートと PLE はすべて VRAM/メモリに固定</dd>
+</dl>
+
+<dl class="rich-metric">
+    <dt>VRAM ホットエキスパートのヒット率</dt>
+    <dd><strong>99.4–99.9</strong> <span>%</span></dd>
+    <dd class="rich-caption">RTX 3060 12GB の動的スケジューリング実測</dd>
+</dl>
+
+</div>
+
+<h2 id="一なぜ-ssd-を狂ったように読み書きしていたのか">一、なぜ SSD を狂ったように読み書きしていたのか？
+</h2><p>追ってみると、原因はわりと具体的で、<strong>起動時のプリセットのフォールバック</strong>と<strong>メモリ容量不足</strong>がぶつかったことにあった。</p>
+<h3 id="1-balanced-128k-を動かしているつもりが実は黙って-ud-q4_k_xl-に戻っていた">1. <code>Balanced 128K</code> を動かしているつもりが、実は黙って <code>UD-Q4_K_XL</code> に戻っていた
+</h3><p>もともとは <code>Balanced 128K</code> を動かすつもりだったが、起動スクリプトが読むのは同じディレクトリの <code>strata-preset.txt</code> だ。ディレクトリに実際に置かれていたのは名前を変えた <code>strata-preset-Balanced 128K.txt</code> で、デフォルトのファイル名が見つからないと、ランチャーはプリセット引数なしでの起動にフォールバックし、前回選んでいた <strong><code>UD-Q4_K_XL 128K</code></strong>（メインエンジン <code>strata.exe</code> に対応）をそのまま使い続けた。</p>
+<h3 id="2-40gb-メモリではエキスパート-arena-が収まらずディスク直接読み込みに戻された">2. 40GB メモリではエキスパート Arena が収まらず、ディスク直接読み込みに戻された
+</h3><p><code>ud-q4_k_xl-128k.engine.log</code> を開けば、劣化の連鎖がはっきり書いてある：</p>
+<ol>
+<li><strong>エキスパートの重みが <code>FileExpertSource</code> に戻る</strong>：<code>UD-Q4_K_XL</code> の全エキスパート重みには <strong>27.92 GiB</strong> のメモリが必要で、Windows の保護マージン（<code>--ram-keep-gib 8.00</code>）を足すと、最低でも約 36 GiB の空きメモリが要る（公式は 64 GB 推奨）。だが起動時点で、システムに加えてブラウザ、IDE、WeChat がすでに <strong>20.9 GiB</strong> を占めており、空きは <strong>14.91 ~ 16.06 GiB</strong> しかなかった。エキスパート Arena の割り当てが十数 GiB 不足し、エンジンはディスク直接読み込みモードに戻るしかなかった：
+<ul>
+<li>RTX 3060 の VRAM には <code>2607 / 10240</code> 個のエキスパート（<code>5.07 GiB</code>、約 <code>25.5%</code>）だけが収まった；</li>
+<li>ロックページメモリに <code>3691</code> 個のエキスパート（<code>7.18 GiB</code>）を残した；</li>
+<li>残りの約 <strong>3942 個のエキスパート（約 7.67 GiB）</strong> と <strong>858 / 858 個の長いプロンプト用借用スロット</strong> はすべてディスクに残り、推論時も長いコンテキストの読み込み時も、SSD の非バッファ直接読み込みに頼ってしのぐことになった。</li>
+</ul>
+</li>
+<li><strong>PLE テーブルも SSD を直接読み続けていた</strong>：<code>strata.exe</code> はデフォルトで <code>--ple-io direct</code> を使うため、その <strong>10.73 GiB</strong> の PLE n-gram テーブルはメモリに入らず、推論中ずっと SSD から直接読む。さらに <code>100 ms</code> ごとに SSD のスリープ防止のための読み込みが付く。仮に <code>--ple-io ram</code> を強制しても、<code>27.92 + 10.73 + 1.29 (KV) + ~1.5</code> で約 <strong>41.4 GiB</strong> になり、40 GB の物理メモリ上限をとうに超えている。</li>
+<li><strong>システムの仮想メモリが底を突いた</strong>：実行中にプロセスの仮想コミットメモリ（<code>PageFileUsage</code>）は約 <code>22.9 GB</code> まで跳ね上がり、Windows の <code>Memory Compression</code> が <code>4.9 GB</code> を占め、利用可能な仮想メモリが一時 <code>1.78 GB</code> まで落ち込んだ。</li>
+</ol>
+<p>要するに、Strata の「VRAM + メモリ + SSD」という三層構造は、メモリが足りているときは SSD がコールドスタート時の読み込みとごく軽いテーブル参照だけを担う。いったんメモリがエキスパートライブラリを抱えきれなくなると、OOM でそのままクラッシュしないために、SSD を遅いメモリとして狂ったように叩く。これが一度のセッションで 3.35 TB を読み出した由来だ。</p>
+<h2 id="二ローカルの三階級モデル実測比較推論中のディスク読み込みゼロをどう実現するか">二、ローカルの三階級モデル実測比較：推論中のディスク読み込みゼロをどう実現するか？
+</h2><p><code>Qwen4-35B-A3B</code> の三つの階級はすでに全部ローカルに落としてあるので、同じマシン（RTX 3060 12GB + 40GB メモリ）での実際の実行ログを引っ張り出して横並びで比べる。まず 12GB の VRAM に直接どれだけのエキスパートを常駐させられるか：</p>
+<figure class="rich-chart">
+    <figcaption id="chart-9b01bf821b0c19f197b6fdb2ad06e5bf-1-caption"><strong>RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例</strong> <span>（%）</span></figcaption><div class="rich-chart__bars" role="group" aria-labelledby="chart-9b01bf821b0c19f197b6fdb2ad06e5bf-1-caption"><div class="rich-chart__row">
+            <span class="rich-chart__label">Compact 128K（8453 / 10240）</span>
+            <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" width="82.5" height="12" class="rich-chart__bar"/>
+                <line x1="0" x2="0" y1="0" y2="12" vector-effect="non-scaling-stroke" class="rich-chart__axis"/>
+            </svg>
+            <span class="rich-chart__value">82.5%</span>
+        </div><div class="rich-chart__row">
+            <span class="rich-chart__label">Balanced 128K（3092 / 10240）</span>
+            <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" width="30.2" height="12" class="rich-chart__bar"/>
+                <line x1="0" x2="0" y1="0" y2="12" vector-effect="non-scaling-stroke" class="rich-chart__axis"/>
+            </svg>
+            <span class="rich-chart__value">30.2%</span>
+        </div><div class="rich-chart__row">
+            <span class="rich-chart__label">UD-Q4_K_XL 128K（2607 / 10240）</span>
+            <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" width="25.5" height="12" class="rich-chart__bar"/>
+                <line x1="0" x2="0" y1="0" y2="12" vector-effect="non-scaling-stroke" class="rich-chart__axis"/>
+            </svg>
+            <span class="rich-chart__value">25.5%</span>
+        </div></div><p class="rich-caption">出典と算出方法：本机 Strata 引擎日志实测（总专家数 10240，RTX 3060 12GB &#43; 40GB DDR4）</p>
+    <details class="rich-details rich-chart__data"><summary>全データを表示</summary>
+        <div class="table-wrapper"><div class="table-wrapper"><table><caption>RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例（%）</caption><thead><tr><th scope="col">項目</th><th scope="col">数値</th></tr></thead><tbody>
+        <tr><th scope="row">Compact 128K（8453 / 10240）</th><td>82.5</td></tr><tr><th scope="row">Balanced 128K（3092 / 10240）</th><td>30.2</td></tr><tr><th scope="row">UD-Q4_K_XL 128K（2607 / 10240）</th><td>25.5</td></tr>
+        </tbody></table></div></div>
+    </details>
+</figure>
+<p>さらに動的スケジューリングのヒット率、メモリ使用量、SSD の読み込み量を合わせて見ると、三階級の差は非常に大きい：</p>
+<div class="table-wrapper"><table>
+    <thead>
+        <tr><th scope="col" style="text-align: left">プリセット名</th><th scope="col" style="text-align: left">エンジン実行ファイル</th><th scope="col" style="text-align: left">VRAM 常駐エキスパートとヒット率</th><th scope="col" style="text-align: left">メモリ使用量（エキスパート + PLE + ランタイム）</th><th scope="col" style="text-align: left">推論中の SSD 読み込み</th><th scope="col" style="text-align: left">40 GB メモリへの適合度</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td style="text-align: left" data-label="プリセット名"><span><strong><code>Compact 128K</code></strong></span></td>
+            <td style="text-align: left" data-label="エンジン実行ファイル"><span><code>strata-q4-lite.exe</code></span></td>
+            <td style="text-align: left" data-label="VRAM 常駐エキスパートとヒット率"><span>初期 <strong>82.5%</strong>（<code>8453 / 10240</code>、<code>6.69 GiB</code>）、動的スケジューリング後のヒット率 <strong>99.4% ~ 99.9%</strong></span></td>
+            <td style="text-align: left" data-label="メモリ使用量（エキスパート &#43; PLE &#43; ランタイム）"><span><code>2.5 + 10.7 (PLE ロックページ) + ~1.3</code> ≈ <strong>14.5 GiB</strong></span></td>
+            <td style="text-align: left" data-label="推論中の SSD 読み込み"><span><strong>0 バイト</strong>（<code>drive reads of experts: 0</code> + PLE をメモリにロック）</span></td>
+            <td style="text-align: left" data-label="40 GB メモリへの適合度"><span><strong>最適</strong>：日常的に IDE とブラウザを開いていても全量常駐し、ページングを起こさず、最速</span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="プリセット名"><span><strong><code>Balanced 128K</code></strong></span></td>
+            <td style="text-align: left" data-label="エンジン実行ファイル"><span><code>strata-q4-lite.exe</code></span></td>
+            <td style="text-align: left" data-label="VRAM 常駐エキスパートとヒット率"><span>初期 <strong>30.2%</strong>（<code>3092 / 10240</code>、<code>6.52 GiB</code>）、動的スケジューリング後のヒット率 <strong>49.5%</strong></span></td>
+            <td style="text-align: left" data-label="メモリ使用量（エキスパート &#43; PLE &#43; ランタイム）"><span><code>12.9 + 10.7 (PLE ロックページ) + ~1.3</code> ≈ <strong>25 GiB</strong></span></td>
+            <td style="text-align: left" data-label="推論中の SSD 読み込み"><span><strong>エンジン自身は 0 バイト</strong>（メモリが逼迫すると Windows は他のソフトを <code>pagefile.sys</code> にスワップアウトする）</span></td>
+            <td style="text-align: left" data-label="40 GB メモリへの適合度"><span><strong>ぎりぎり</strong>：起動前に重いバックグラウンドを閉じ、空きメモリ &gt; <code>26 ~ 28 GiB</code> を確保する必要あり。エキスパートの約半分がメモリ/CPU を通り、明らかに遅い</span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="プリセット名"><span><strong><code>UD-Q4_K_XL 128K</code></strong></span></td>
+            <td style="text-align: left" data-label="エンジン実行ファイル"><span><code>strata.exe</code></span></td>
+            <td style="text-align: left" data-label="VRAM 常駐エキスパートとヒット率"><span>初期 <strong>25.5%</strong>（<code>2607 / 10240</code>、<code>5.07 GiB</code>）</span></td>
+            <td style="text-align: left" data-label="メモリ使用量（エキスパート &#43; PLE &#43; ランタイム）"><span>エキスパートに <code>27.92 GiB</code> + PLE <code>10.73 GiB</code>（全部常駐できず、フォールバックを強いられる）</span></td>
+            <td style="text-align: left" data-label="推論中の SSD 読み込み"><span><strong>極めて高い</strong>（実測で一度のセッションが <strong>3.35 TB</strong> に達した）</span></td>
+            <td style="text-align: left" data-label="40 GB メモリへの適合度"><span><strong>不適合</strong>：40 GB メモリでは収まらず、公式推奨は 64 GB</span></td>
+        </tr>
+    </tbody>
+</table></div>
+<p>結論はきっぱりしている：<strong>12GB VRAM + 40GB メモリ</strong>という構成では、<strong><code>Compact 128K</code> こそが本当のスイートスポットの階級だ</strong>。</p>
+<p><code>compact-128k.engine.log</code> を見ると、<code>strata-q4-lite.exe</code> は起動時に <code>10.7 GiB</code> の PLE テーブルとすべてのオーバーフローエキスパート（わずか <code>1.31 GiB</code>、プールのオーバーヘッドを含めて約 <code>2.5 GiB</code>）を一括でメモリにロック（<code>locked in RAM</code>）し、残りのホットエキスパートはほぼすべて RTX 3060 の VRAM でヒットする（<code>99.4% ~ 99.9%</code>）。ログには直接こう出力される：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl">drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
+</span></span></code></pre></div><p>推論中は本当に <strong>SSD 読み込み 0 バイト</strong>を達成し、しかもメモリ消費は約 14.5 GiB だけ。普段からコードエディタと大量のブラウザタブを開いていてもまったく重くならない。</p>
+<h3 id="切り替えとチューニングの手順">切り替えとチューニングの手順
+</h3><ol>
+<li>まず現在動いている <code>UD-Q4_K_XL</code> サービスを停止する（実行ディレクトリの <code>Stop-Strata.bat</code>）。</li>
+<li>Strata の作業ルートディレクトリに <code>strata-preset.txt</code> を新規作成し、プリセット名を一行だけ書く：
+<ul>
+<li>まずは無難な選択なら：<code>Compact 128K</code></li>
+<li>より高い精度を求めて、先にバックグラウンドを閉じる覚悟があるなら：<code>Balanced 128K</code></li>
+</ul>
+</li>
+<li>起動スクリプト（<code>Start-Strata.bat</code> やプロキシ起動スクリプトなど）をもう一度実行し、ログに対応するプリセットが読み込まれ、<code>PLE table: locked in RAM</code> と <code>drive reads of experts: 0</code> が出ていることを確認する。</li>
+<li>ログで現在のプリセットがまだ <code>not tuned</code> と表示されるなら、Strata ディレクトリの PowerShell でクイックチューニングを一度走らせる：</li>
+</ol>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="nv">$env:STRATA_COMPONENTS_DIR</span> <span class="p">=</span> <span class="nb">Join-Path</span> <span class="nv">$PWD</span> <span class="s1">&#39;components&#39;</span>
+</span></span><span class="line"><span class="cl"><span class="p">.\</span><span class="nb">strata-control</span><span class="p">\</span><span class="n">bin</span><span class="p">\</span><span class="n">strata</span><span class="p">.</span><span class="py">cmd</span> <span class="n">launch</span> <span class="p">-</span><span class="n">-preset</span> <span class="s2">&#34;Compact 128K&#34;</span> <span class="p">-</span><span class="n">-tune</span> <span class="n">quick</span>
+</span></span></code></pre></div><p>長期で一つの階級だけを使うと確信したら、同じディレクトリにある他の二組の数十 GB の旧ウェイトを整理して、SSD の場所をかなり節約できる。</p>
+<h2 id="三ついでにメモリハードウェアも調べた混挿チャンネル周波数タイミングの影響はどれほどか">三、ついでにメモリハードウェアも調べた：混挿、チャンネル、周波数、タイミングの影響はどれほどか？
+</h2><p>トラブルシューティングの途中で、<code>Win32_PhysicalMemory</code> でこの 40GB メモリがどう構成されているかもついでに調べた。するとこれまた歴史の遺物な「継ぎ接ぎモンスター」で、Z490 マザーボードの DDR4 スロット 4 本（最大 64 GB 対応）に 3 本挿していた：</p>
+<div class="table-wrapper"><table>
+    <thead>
+        <tr><th scope="col" style="text-align: left">スロット位置</th><th scope="col" style="text-align: left">ブランドと型番</th><th scope="col" style="text-align: left">容量</th><th scope="col" style="text-align: left">現在の周波数</th><th scope="col" style="text-align: left">電圧 / Rank</th><th scope="col" style="text-align: left">チャンネルインターリーブ状態（SMBIOS）</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td style="text-align: left" data-label="スロット位置"><span><code>ChannelA-DIMM1</code></span></td>
+            <td style="text-align: left" data-label="ブランドと型番"><span><em>空き</em></span></td>
+            <td style="text-align: left" data-label="容量"><span>—</span></td>
+            <td style="text-align: left" data-label="現在の周波数"><span>—</span></td>
+            <td style="text-align: left" data-label="電圧 / Rank"><span>—</span></td>
+            <td style="text-align: left" data-label="チャンネルインターリーブ状態（SMBIOS）"><span>—</span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="スロット位置"><span><code>ChannelA-DIMM2</code></span></td>
+            <td style="text-align: left" data-label="ブランドと型番"><span>Kingston <code>KHX2400C15/8G</code></span></td>
+            <td style="text-align: left" data-label="容量"><span>8 GB</span></td>
+            <td style="text-align: left" data-label="現在の周波数"><span><strong>2400 MHz</strong></span></td>
+            <td style="text-align: left" data-label="電圧 / Rank"><span>1.20V / シングル Rank</span></td>
+            <td style="text-align: left" data-label="チャンネルインターリーブ状態（SMBIOS）"><span>デュアルチャンネル（<code>Depth=2</code>）</span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="スロット位置"><span><code>ChannelB-DIMM1</code></span></td>
+            <td style="text-align: left" data-label="ブランドと型番"><span>A-DATA <code>DDR4 3200</code></span></td>
+            <td style="text-align: left" data-label="容量"><span>16 GB</span></td>
+            <td style="text-align: left" data-label="現在の周波数"><span><strong>2400 MHz</strong></span></td>
+            <td style="text-align: left" data-label="電圧 / Rank"><span>1.20V / シングル Rank</span></td>
+            <td style="text-align: left" data-label="チャンネルインターリーブ状態（SMBIOS）"><span><strong>シングルチャンネル（<code>Depth=0</code>）</strong></span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="スロット位置"><span><code>ChannelB-DIMM2</code></span></td>
+            <td style="text-align: left" data-label="ブランドと型番"><span>A-DATA <code>DDR4 3200</code></span></td>
+            <td style="text-align: left" data-label="容量"><span>16 GB</span></td>
+            <td style="text-align: left" data-label="現在の周波数"><span><strong>2400 MHz</strong></span></td>
+            <td style="text-align: left" data-label="電圧 / Rank"><span>1.20V / シングル Rank</span></td>
+            <td style="text-align: left" data-label="チャンネルインターリーブ状態（SMBIOS）"><span>デュアルチャンネル（<code>Depth=2</code>）</span></td>
+        </tr>
+    </tbody>
+</table></div>
+<p>この混挿はそのまま二つの帯域の罠を踏んでいる：</p>
+<ul>
+<li>元から 2400 MHz の 8GB キングストンが、3200 MHz の 16GB ADATA 二本を一緒に <strong>2400 MHz</strong> まで引き下げていた；</li>
+<li>16GB の二本がどちらも B チャンネルに挿さっているため、最初の 16GB（8+8）だけがデュアルチャンネルで動き、残りの <strong>24GB は実質シングルチャンネル帯域</strong>になっている。ログの CPU 7 コアプールの実測スループットは約 <strong><code>18.3 GB/s</code></strong> しかなく、DDR4-3200 の対称デュアルチャンネルの理論ピークは <strong><code>51.2 GB/s</code></strong> だ。</li>
+</ul>
+<p>ついでに記録しておくトラブルシューティングの細部：Windows 標準の WMI / SMBIOS インターフェースは<strong>実際に効いている DRAM タイミング（CL-tRCD-tRP-tRAS）を公開しない</strong>。カーネルドライバー付きのツールを入れないと、コマンドラインから読み出すことはできない。<code>1.20V</code> とキングストン 2400 CL15 から推定すると、XMP を有効にしていない混挿は基本的に保守的な JEDEC 2400（おおよそ CL15 ~ CL17）で動いている。正確なタイミングを見たいなら CPU-Z、HWiNFO64、またはマザーボードの BIOS を開く必要がある。</p>
+<aside class="rich-callout rich-callout--note">
+    <strong>メモリパラメーターがローカル大規模モデルに与える影響力の順位</strong>
+    <p><strong>SSD の読み書きを避ける ≫ 対称デュアルチャンネル + 高周波数（メモリ帯域） ≫ メモリタイミング（CL レイテンシ）</strong></p>
+<ul>
+<li><strong>メモリタイミング（CL 値）の影響はごくわずか（約 1% ~ 3%）</strong>：ローカルモデルの推論とウェイト転送は連続した大きな塊の<strong>帯域律速型タスク</strong>であり、ゲームのようなランダムな小ブロックのメモリアクセスではない。サブタイミングを詰めても、体感できる tok/s の向上はほとんど得られない。</li>
+<li><strong>周波数と対称デュアルチャンネルはどの階級を動かすか次第</strong>：<code>Compact 128K</code> を動かすときはホットエキスパートの 99%+ が VRAM にあるので、メモリ帯域はほとんど感じない。<code>Balanced 128K</code> のようにエキスパートの約半分がメモリ/CPU を通る混合推論では、対称デュアルチャンネル 3200 MHz に戻すとスループットが直接改善する。</li>
+</ul>
+
+</aside>
+
+<p>今後ずっと <code>Compact 128K</code> だけを動かすと決めているなら、お金をかけない弄り方もある。あの 8GB キングストンを抜き、16GB ADATA 二本を A/B の対応するデュアルチャンネルスロット（2 番目と 4 番目）に挿し分けて XMP を有効にすれば、<strong>32GB の対称デュアルチャンネル 3200 MHz</strong>になる（代わりに総容量が 32GB になり、<code>Balanced</code> には向かなくなる）。</p>
+<h2 id="四お金をかけてアップグレードするなら先に-64gb-メモリかそれとも先に-24gb-グラフィックスカードか">四、お金をかけてアップグレードするなら：先に 64GB メモリか、それとも先に 24GB グラフィックスカードか？
+</h2><p>古いマシンのボトルネックはもうはっきり測れているので、ついでに一番よくある二つのアップグレードルートも試算しておく。無駄遣いを避けるためだ。</p>
+<h3 id="ルート-aメモリだけ増やす8gb-を交換し416-gb--64-gb-ddr4-3200-にする">ルート A：メモリだけ増やす（8GB を交換し、4×16 GB = 64 GB DDR4-3200 にする）
+</h3><p>XMP を有効にすると、全容量の対称デュアルチャンネル DDR4-3200 になる（実際の連続帯域は約 <code>35 ~ 42 GB/s</code>、今の約 <code>1.8 ~ 2.2 倍</code>）。システムと日常ソフトを差し引いても <code>44 ~ 49 GiB</code> の空きメモリを残せる。ただし RTX 3060 12GB + PCIe 3.0 x16（実測 H2D は約 <code>11.6 ~ 12.0 GB/s</code>）という制約の下では、各階級の推定パフォーマンスは次のとおりだ：</p>
+<div class="table-wrapper"><table>
+    <thead>
+        <tr><th scope="col" style="text-align: left">モデルプリセット</th><th scope="col" style="text-align: left">アップグレード前の状態</th><th scope="col" style="text-align: left">64GB 3200 に上げた後の Decode 推定</th><th scope="col" style="text-align: left">Prompt プリフィルの変化</th><th scope="col" style="text-align: left">主なボトルネック</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td style="text-align: left" data-label="モデルプリセット"><span><strong><code>Compact 128K</code></strong></span></td>
+            <td style="text-align: left" data-label="アップグレード前の状態"><span>読み込み 0、ほぼ全部 VRAM</span></td>
+            <td style="text-align: left" data-label="64GB 3200 に上げた後の Decode 推定"><span><strong>約 55 ~ 80 tok/s</strong>（わずか <code>+2% ~ +5%</code>）</span></td>
+            <td style="text-align: left" data-label="Prompt プリフィルの変化"><span>高速を維持</span></td>
+            <td style="text-align: left" data-label="主なボトルネック"><span>ボトルネックは 3060 の VRAM 帯域（360 GB/s）。メモリ増設はほとんど体感できない</span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="モデルプリセット"><span><strong><code>Balanced 128K</code></strong></span></td>
+            <td style="text-align: left" data-label="アップグレード前の状態"><span>40G メモリが極めて逼迫、<code>pagefile.sys</code> に押し出されやすい</span></td>
+            <td style="text-align: left" data-label="64GB 3200 に上げた後の Decode 推定"><span><strong>約 24 ~ 35 tok/s</strong>（<code>+25% ~ +50%</code>）</span></td>
+            <td style="text-align: left" data-label="Prompt プリフィルの変化"><span>明らかに安定して速くなり、スワップしなくなる</span></td>
+            <td style="text-align: left" data-label="主なボトルネック"><span>エキスパートの約 50% が依然メモリ帯域、PCIe 3.0、AVX2 に制限される</span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="モデルプリセット"><span><strong><code>UD-Q4_K_XL 128K</code></strong></span></td>
+            <td style="text-align: left" data-label="アップグレード前の状態"><span>Decode <code>27.0 ~ 31.3 tok/s</code>、短い Prompt はわずか <code>13.8 ~ 16.6 tok/s</code>、SSD を 3.35 TB 狂読み</span></td>
+            <td style="text-align: left" data-label="64GB 3200 に上げた後の Decode 推定"><span><strong>約 32 ~ 45 tok/s</strong>（読み込みによるカクつきを解消）</span></td>
+            <td style="text-align: left" data-label="Prompt プリフィルの変化"><span><strong>数百 ~ 1000+ tok/s 規模に急上昇</strong>（SSD スロットの詰まりを解消）</span></td>
+            <td style="text-align: left" data-label="主なボトルネック"><span>エキスパート層は読み込み 0 を実現するが、12GB VRAM には 25.5% のエキスパートしか入らず、<code>Compact</code> の速度には届かない</span></td>
+        </tr>
+    </tbody>
+</table></div>
+<p>一言でまとめるとルート A：<strong>64GB メモリに上げれば <code>UD-Q4_K_XL</code> の読み込み病と Prompt のカクつきは完全に治るが、12GB の VRAM がそこにある以上、上位階級の Decode 速度は依然 PCIe 3.0 とメモリ帯域に頭打ちにされる。</strong></p>
+<h3 id="ルート-b24gb-vram-のグラフィックスカードにアップグレードrtx-3090--4090-など">ルート B：24GB VRAM のグラフィックスカードにアップグレード（RTX 3090 / 4090 など）
+</h3><p><code>Qwen4-35B-A3B</code> の <strong><code>Balanced</code></strong>（<code>21.08 GiB</code>）はもともと Strata が <strong>24GB VRAM のグラフィックスカード</strong>向けに設計した黄金の階級だ。VRAM が主力エキスパートをほぼ全部収めるだけの容量になれば、ボトルネックはすぐに PCIe 3.0（12 GB/s）と DDR4 から、24GB カード自身の VRAM 帯域（RTX 3090 は <code>936 GB/s</code>、RTX 4090 は <code>1008 GB/s</code>）に移る。</p>
+<p>Strata ローカルの <code>qwen4_fit.py</code> の実測ベースラインと帯域比による推算を組み合わせると：</p>
+<div class="table-wrapper"><table>
+    <thead>
+        <tr><th scope="col" style="text-align: left">モデルプリセット</th><th scope="col" style="text-align: left">24GB VRAM の常駐状況</th><th scope="col" style="text-align: left">メモリと SSD の状態</th><th scope="col" style="text-align: left">RTX 3090 (24GB) Decode</th><th scope="col" style="text-align: left">RTX 4090 (24GB) Decode</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td style="text-align: left" data-label="モデルプリセット"><span><strong><code>Compact 128K</code></strong></span></td>
+            <td style="text-align: left" data-label="24GB VRAM の常駐状況"><span><strong>100% 全量常駐</strong></span></td>
+            <td style="text-align: left" data-label="メモリと SSD の状態"><span>PLE <code>10.7 GiB</code> をロック；読み込み 0</span></td>
+            <td style="text-align: left" data-label="RTX 3090 (24GB) Decode"><span><strong>約 100 ~ 130 tok/s</strong>（公式 128K ベースライン <code>104 tok/s</code>）</span></td>
+            <td style="text-align: left" data-label="RTX 4090 (24GB) Decode"><span><strong>約 140 ~ 180+ tok/s</strong></span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="モデルプリセット"><span><strong><code>Balanced 128K</code></strong> <em>（24G 黄金階級）</em></span></td>
+            <td style="text-align: left" data-label="24GB VRAM の常駐状況"><span><strong>ほぼ 100% 常駐</strong>（<code>vision: cpu</code> の維持を推奨）</span></td>
+            <td style="text-align: left" data-label="メモリと SSD の状態"><span>PLE <code>10.7 GiB</code> ロック + 少量のバッファ；読み込み 0</span></td>
+            <td style="text-align: left" data-label="RTX 3090 (24GB) Decode"><span><strong>約 75 ~ 105 tok/s</strong>（3060 より 3 倍以上速い）</span></td>
+            <td style="text-align: left" data-label="RTX 4090 (24GB) Decode"><span><strong>約 100 ~ 140 tok/s</strong></span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="モデルプリセット"><span><strong><code>UD-Q4_K_XL 128K</code></strong></span></td>
+            <td style="text-align: left" data-label="24GB VRAM の常駐状況"><span><strong>~90% ~ 95%+ が VRAM へ</strong></span></td>
+            <td style="text-align: left" data-label="メモリと SSD の状態"><span>27.92 GiB のエキスパート Arena を入れる 64GB メモリが必要</span></td>
+            <td style="text-align: left" data-label="RTX 3090 (24GB) Decode"><span><strong>約 55 ~ 85 tok/s</strong></span></td>
+            <td style="text-align: left" data-label="RTX 4090 (24GB) Decode"><span><strong>約 80 ~ 115 tok/s</strong></span></td>
+        </tr>
+        <tr>
+            <td style="text-align: left" data-label="モデルプリセット"><span><strong><code>Ultra 128K</code></strong> <em>（最高精度 <code>26.15 GiB</code>）</em></span></td>
+            <td style="text-align: left" data-label="24GB VRAM の常駐状況"><span><strong>~80%+ が VRAM に常駐</strong>、約 5~6 GiB がメモリへ溢れる</span></td>
+            <td style="text-align: left" data-label="メモリと SSD の状態"><span>溢れたエキスパート + PLE を載せる 64GB メモリが必要；読み込み 0</span></td>
+            <td style="text-align: left" data-label="RTX 3090 (24GB) Decode"><span><strong>約 55 ~ 85 tok/s</strong></span></td>
+            <td style="text-align: left" data-label="RTX 4090 (24GB) Decode"><span><strong>公式実測 95 ~ 131 tok/s</strong></span></td>
+        </tr>
+    </tbody>
+</table></div>
+<h3 id="アップグレードの優先順位と旧世代プラットフォームの注意点">アップグレードの優先順位と旧世代プラットフォームの注意点
+</h3><p>二つのルートを比べれば、お金をどこに使うべきかは非常にはっきりしている：<strong>予算は優先的に 24GB VRAM のグラフィックスカードに振る。その見返りは先に 64GB メモリを積むよりはるかに高い。</strong> 24GB カードに替えたあとは、<code>Balanced 128K</code> がほぼ全部 VRAM で動き、システムメモリは <code>10.7 GiB</code> の PLE と少量のバッファ（合わせて約 <code>12 ~ 14 GiB</code>）をロックするだけで済む。<strong>今ある 40GB メモリのままで直接読み込み 0 を実現でき</strong>、生成速度も ~25 tok/s から 80 ~ 130 tok/s まで引き上がる。読み込み 0 で <code>UD-Q4_K_XL</code> や <code>Ultra 128K</code> を動かすことを明確に求める場合、あるいはモデルを動かしながら IDE、Docker、ブラウザを全部開けておく場合にだけ、64GB メモリが必須になる。</p>
+<aside class="rich-callout rich-callout--warning">
+    <strong>i7-10700K &#43; Z490 の旧プラットフォームに 24GB カードを挿す際の三点注意</strong>
+    <ul>
+<li><strong>PCIe 3.0 x16 は主なボトルネックにならない</strong>：<code>Compact</code> / <code>Balanced</code> が全部 VRAM に常駐するとき、PCIe 3.0 が影響するのはモデル読み込みの数秒間と、<code>Ultra</code> のごく少数のコールドエキスパートの再読み込みだけだ。</li>
+<li><strong>Vision 画像認識の VRAM スイッチに注意</strong>：Strata はデフォルトで <code>&gt;= 24 GB</code> のグラフィックスカードでは、約 <code>1.2 ~ 1.4 GiB</code> の画像認識エンコーダーも VRAM に押し込む。テキスト対話とコーディングが主体なら、<code>Balanced 128K</code> や <code>Ultra</code> を動かすときは <code>vision: cpu</code> を維持し、VRAM をできるだけエキスパートスロットに譲ることを勧める。</li>
+<li><strong>電源とケースの制限長を確認する</strong>：RTX 3090 の消費電力は約 350W、RTX 4090 は約 450W。アップグレード前に電源の定格出力（十分な 850W 以上を推奨）と古いケースのグラフィックスカード長制限を確認すること。</li>
+</ul>
+
+</aside>
+
+<h2 id="まとめ">まとめ
+</h2><p>このトラブルシューティングでいちばんの収穫は実は二つだけだ。第一に、Strata で大規模モデルを動かすときは、起動後に<strong>必ずログの <code>drive reads of experts</code> と <code>PLE table</code> の状態を一目見る</strong>こと。プリセットファイルが一つ足りないだけで、SSD をメモリ代わりに黙って叩き続けることがある。第二に、12GB VRAM + 40GB メモリというありふれた民生用マシンでは、<code>UD-Q4_K_XL</code> を無理に使わず、素直に <code>Compact 128K</code> に切り替えれば読み込み 0 で 99%+ の VRAM ヒット率を出せる。本当に品質と速度をもう一段上げたいなら、予算は先にメモリを積むより 24GB の VRAM に回すほうが割に合う。</p>
+<details class="article-notes">
+    <summary>執筆メモ</summary>
+    <div class="article-notes__content">
+        <h3 id="元のプロンプト">元のプロンプト
+</h3><blockquote>
+<p><code>g:\stratat\Strata-配置优化与硬件分析.md</code> ここは新しい内容だ。どう扱うのが適切か、別の記事として書くか、昨日の記事に関連付けるか、それとも昨日の記事に章を追記するか</p>
+<p>よし、新しい記事を書いてもいい</p>
+</blockquote>
+
+    </div>
+</details>
+</section>
+
+
+    <footer class="article-footer">
+    
+    
+    
+    <section class="article-footer-tags" aria-label="タグ">
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/strata/">Strata</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%83%AD%E3%83%BC%E3%82%AB%E3%83%AB%E5%A4%A7%E8%A6%8F%E6%A8%A1%E3%83%A2%E3%83%87%E3%83%AB/">ローカル大規模モデル</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/moe/">MoE</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%83%8F%E3%83%BC%E3%83%89%E3%82%A6%E3%82%A7%E3%82%A2%E6%9C%80%E9%81%A9%E5%8C%96/">ハードウェア最適化</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/rtx-3060/">RTX 3060</a>
+        
+            <a class="article-tag article-tag--category" href="/ja/tags/%E3%83%A1%E3%83%A2%E3%83%AA%E5%B8%AF%E5%9F%9F/">メモリ帯域</a>
+        
+    </section>
+
+
+    
+</footer>
+
+
+    <script src="/ts/article-widgets.45cec886b03c857cb62924989108e7022e2abb7141b57f67394a220c4b48bf0d.js" integrity="sha256-Rc7IhrA8hXy2KSSYkQjnAi4qu3FBtX9nOUoiDEtIvw0=" defer></script>
+</article>
+
+
+<dialog class="article-toc-dialog" id="article-toc-dialog" aria-labelledby="article-toc-dialog-title">
+    <div class="article-toc-dialog__header">
+        <h2 id="article-toc-dialog-title">目次</h2>
+        <button type="button" data-article-toc-close aria-label="目次を閉じる">×</button>
+    </div>
+    <div class="article-toc-dialog__body" data-article-toc-slot></div>
+</dialog>
+<script src="/ts/article-tools.ad8cd5accd4ee8d22d1642bafb25be2d597e853c60c98dd6ee1be1f32089d6ca.js" integrity="sha256-rYzVrM1O6NItFkK6&#43;yW&#43;LVl&#43;hTxgyY3W7hvh8yCJ1so=" defer></script>
+
+    
+    
+
+<section class="related-content--wrapper" aria-label="関連するコンテンツ">
+    <header class="related-content__header">
+        <h2 class="section-title">関連するコンテンツ</h2>
+        <span class="related-content__count">01</span>
+    </header>
+    <ol class="related-content__list">
+            
+                <li class="related-content__item">
+                    <a href="/ja/p/why-strata-requires-adapted-models/" class="related-content__link">
+                        <span class="related-content__index">01</span>
+                        <div class="related-content__body">
+                            <h3 class="related-content__title">なぜ Strata は HF モデルをそのまま放り込んで動かせないのか</h3>
+                            <time class="related-content__date" datetime='2026-12-11T02:10:00&#43;08:00'>2026年12月11日</time>
+                        </div>
+                    </a>
+                </li>
+            
+    </ol>
+</section>
+
+
+    <section class="article-comments" aria-labelledby="article-comments-title">
+    <header class="article-comments__header">
+        <h2 id="article-comments-title" class="article-comments__title">コメント</h2>
+    </header>
+    <div id="waline" class="waline-container" aria-live="polite" aria-busy="true">
+        <p class="waline-container__status">この位置までスクロールするとコメントを読み込みます。</p>
+    </div>
+    <noscript><p>コメント機能を利用するには JavaScript を有効にしてください。</p></noscript>
+</section>
+<style>
+    .waline-container {
+        --waline-font-size: var(--type-comment);
+        --waline-white: var(--color-on-accent);
+        --waline-light-grey: var(--color-text-subtle);
+        --waline-dark-grey: var(--color-text-primary);
+        --waline-theme-color: var(--color-accent);
+        --waline-active-color: var(--color-accent-strong);
+        --waline-badge-color: var(--color-accent);
+        --waline-bg-color: var(--color-bg-surface);
+        --waline-bg-color-light: var(--color-bg-muted);
+        --waline-bg-color-hover: var(--color-bg-muted);
+        --waline-color: var(--color-text-secondary);
+        --waline-border-color: var(--color-border-default);
+        --waline-border: 1px solid var(--color-border-default);
+        --waline-box-shadow: var(--shadow-none);
+        --waline-info-bg-color: var(--color-bg-muted);
+        --waline-info-color: var(--color-text-subtle);
+        --waline-disable-bg-color: var(--color-bg-muted);
+        --waline-disable-color: var(--color-text-subtle);
+        --waline-code-bg-color: var(--color-code-bg);
+        --waline-bq-color: var(--color-quote-bg);
+    }
+</style><script type="module">
+    const container = document.getElementById('waline');
+    const unavailableMessage = "コメントサービスは一時的に利用できません。後でもう一度お試しください。";
+    const loadWaline = async () => {
+        if (!container || container.dataset.loaded) return;
+        container.dataset.loaded = 'true';
+        const stylesheet = document.createElement('link');
+        stylesheet.rel = 'stylesheet';
+        stylesheet.href = 'https://unpkg.com/@waline/client@v3/dist/waline.css';
+        document.head.append(stylesheet);
+        try {
+            const { init } = await import('https://unpkg.com/@waline/client@v3/dist/waline.js');
+            container.replaceChildren();
+            init({"avatar":"","comment":true,"dark":"html[data-scheme=\"dark\"]","el":"#waline","emoji":["https://cdn.jsdelivr.net/gh/walinejs/emojis/weibo","https://cdn.jsdelivr.net/gh/walinejs/emojis@1.0.0/tieba","https://cdn.jsdelivr.net/gh/walinejs/emojis/qq"],"lang":"ja","locale":{"admin":"ttf248"},"pageview":true,"placeholder":"","requiredMeta":["nick","mail"],"serverURL":"https://waline.ttf248.life/"});
+            container.setAttribute('aria-busy', 'false');
+        } catch {
+            container.dataset.loaded = '';
+            container.setAttribute('aria-busy', 'false');
+            container.replaceChildren(unavailableMessage);
+        }
+    };
+    if (container && 'IntersectionObserver' in window) {
+        new IntersectionObserver((entries, observer) => {
+            if (!entries.some((entry) => entry.isIntersecting)) return;
+            observer.disconnect();
+            loadWaline();
+        }, { rootMargin: '320px 0px' }).observe(container);
+    } else {
+        loadWaline();
+    }
+</script>
+    <footer class="site-footer">
+    <section class="copyright">
+        &copy; 
+        
+            2019 - 
+        
+        2026 向叔の手帳
+    </section>
+    
+    <section class="powerby">
+        
+            金融ITプログラマーのいじくり回しと日常のつぶやき <br/>
+        <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> で構築されています。 <br />
+        テーマ <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> は <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a> によって設計されています。
+    </section>
+</footer>
+
+    
+</main><button
+    class="back-to-top"
+    type="button"
+    data-back-to-top
+    aria-label="トップへ戻る"
+    title="トップへ戻る"
+    hidden
+>
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m5 14 7-7 7 7" />
+    </svg>
+</button>
+<script
+                src="https://cdn.jsdelivr.net/npm/node-vibrant@3.1.6/dist/vibrant.min.js"
+                integrity="sha256-awcR2jno4kI5X0zL8ex0vi2z&#43;KMkF24hUW8WePSA9HM="
+                crossorigin="anonymous"
+                
+            ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
+<script>
+    (function () {
+        const customFont = document.createElement('link');
+        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
+
+        customFont.type = "text/css";
+        customFont.rel = "stylesheet";
+
+        document.head.appendChild(customFont);
+    }());
+</script>
+<script src="/ts/site-shell.f3c49db78570490ea6278cf998b635400aa95eab4625e114a0503abae320a750.js" integrity="sha256-88Sdt4VwSQ6mJ4z5mLY1QAqpXqtGJeEUoFA6uuMgp1A=" defer></script>
+</body>
+</html>

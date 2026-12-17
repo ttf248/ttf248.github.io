@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+    <channel>
+        <title>モデル展開 on 向叔の手帳</title>
+        <link>https://ttf248.life/ja/tags/%E3%83%A2%E3%83%87%E3%83%AB%E5%B1%95%E9%96%8B/</link>
+        <description>Recent content in モデル展開 on 向叔の手帳</description>
+        <generator>Hugo -- gohugo.io</generator>
+        <language>ja</language>
+        <lastBuildDate>Thu, 17 Dec 2026 10:23:00 +0800</lastBuildDate><atom:link href="https://ttf248.life/ja/tags/%E3%83%A2%E3%83%87%E3%83%AB%E5%B1%95%E9%96%8B/index.xml" rel="self" type="application/rss+xml" /><item>
+        <title>なぜ Strata は HF モデルをそのまま放り込んで動かせないのか</title>
+        <link>https://ttf248.life/ja/p/why-strata-requires-adapted-models/</link>
+        <pubDate>Fri, 11 Dec 2026 02:10:00 +0800</pubDate>
+        
+        <guid>https://ttf248.life/ja/p/why-strata-requires-adapted-models/</guid>
+        <description>&lt;p&gt;最近のローカル大規模モデル界隈では、&lt;a class=&#34;link&#34; href=&#34;https://github.com/Niko1221/Strata&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+    &gt;&lt;strong&gt;Strata&lt;/strong&gt;&lt;/a&gt;（&lt;code&gt;Niko1221/Strata&lt;/code&gt;）の勢いが急速に伸びている。Ollama や LM Studio に慣れ切った人が最初に触ると、たいてい戸惑う。動かしたいモデルは Hugging Face にちゃんと転がっているし、&lt;code&gt;safetensors&lt;/code&gt; もコミュニティが変換した GGUF もあるのに、なぜ Strata ではそのまま持ってきて動かせないのか。使えるモデルは一つずつ個別に適合させないといけないのか。&lt;/p&gt;
+&lt;p&gt;先に結論を言うと、&lt;strong&gt;モデル構造の面から見れば、はい、エンジンごとに個別に適合させる必要がある。重みファイルの面から見れば、モデルは確かに Hugging Face でホストされているが、ありふれた GGUF や生の重みを適当に放り込んでそのまま起動するわけにはいかない。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;これは Strata の互換性ができていないからではなく、民生用の一般機で百億・千億規模の疎な MoE（Mixture-of-Experts、混合エキスパート）モデルを動かすために、「万能ローダー」という道をあえて捨てたからだ。&lt;/p&gt;
+&lt;h2 id=&#34;一モデル適合なぜ-hugging-face-の生モデルをそのまま使えないのか&#34;&gt;一、モデル適合：なぜ Hugging Face の生モデルをそのまま使えないのか
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;llama.cpp&lt;/code&gt; のエコシステムでは、誰もが一つの直感を身につけている。モデルが &lt;code&gt;.gguf&lt;/code&gt; に変換されていれば、LM Studio や Ollama に渡してだいたい動く、というものだ。だが Strata のリポジトリの議論には、ずばりこう書かれている。&lt;strong&gt;GGUF はただの容器形式であり、万能のアーキテクチャアダプターではない。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;Strata の制約を二つの層に分けて見ると、なぜこんなに「好き嫌いが激しい」のかがすぐに分かる：&lt;/p&gt;
+&lt;h3 id=&#34;1-アーキテクチャ層特定モデル向けに直書きされた実行パス&#34;&gt;1. アーキテクチャ層：特定モデル向けに直書きされた実行パス
+&lt;/h3&gt;&lt;p&gt;Ollama と LM Studio は主に &lt;code&gt;llama.cpp&lt;/code&gt;（Apple プラットフォームでは MLX）に依存し、「汎用推論ベース」の路線を取る。さまざまな Transformer の派生をできるだけ一つの汎用グラフ計算に抽象化するので、新しいモデルが出ても数日のうちに互換対応できる。&lt;/p&gt;
+&lt;p&gt;Strata はその逆を行く。C++ の推論エンジンは、中核の実行パスを特定の MoE アーキテクチャごとに分割して手書きで最適化する（たとえばコードの中で &lt;code&gt;qwen35&lt;/code&gt;、Flash-Next などのネイティブルートを直接区別している）。さらに、それらの特定構造に向けて高度に融合した GPU/CPU 演算子（CUDA、HIP、Intel SYCL/Level Zero、Apple Metal）を書き起こしている。&lt;/p&gt;
+&lt;p&gt;つまりこういうことだ：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;エンジンに対応する実行パスが実装されていないモデル構造は、ファイルの拡張子が &lt;code&gt;.gguf&lt;/code&gt; であっても Strata では動かない。&lt;/li&gt;
+&lt;li&gt;もともとは 125B パラメーターの &lt;code&gt;Qwen3.8-Flash-Next&lt;/code&gt; のためほぼ専用に作られ、その後ようやく対応リストを段階的に広げた（&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;、&lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt;、&lt;code&gt;DeepSeek-V4-Flash&lt;/code&gt;、&lt;code&gt;Tencent Hy4-Flash&lt;/code&gt;、&lt;code&gt;Inkling 2 Mini&lt;/code&gt; など。具体的にはリポジトリの &lt;code&gt;docs/MODELS.md&lt;/code&gt; を参照）。&lt;/li&gt;
+&lt;li&gt;すでに対応しているモデルと&lt;strong&gt;まったく同じ構造、Tokenizer、MTP（Multi-Token Prediction）層&lt;/strong&gt;を共有する派生ファインチューン（たとえば &lt;code&gt;Ornith-1.5-35B-A3B&lt;/code&gt; が &lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt; のパスを再利用する）だけが、既存の適合をそのまま流用できる。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id=&#34;2-ファイルとパッケージ層特定の量子化ファミリーと補助資産に依存する&#34;&gt;2. ファイルとパッケージ層：特定の量子化ファミリーと補助資産に依存する
+&lt;/h3&gt;&lt;p&gt;選んだモデル構造が対応リストにあっても、Hugging Face から普通のオープンソース &lt;code&gt;safetensors&lt;/code&gt; や、そこらでよく見る K-quant GGUF を直接ダウンロードしてきたら、たいていはうまく動かず、エラーで止まる。&lt;/p&gt;
+&lt;p&gt;Strata は実行時にエキスパートの重みを VRAM、システムメモリ、SSD の間でスケジューリングするため、テンソルの並び、量子化形式、付随ファイルに明確な要件がある。現在対応しているモデルは通常、「量子化ファミリー（&lt;code&gt;--family&lt;/code&gt;）」ごとに組織され、Hugging Face の &lt;code&gt;strata-engine&lt;/code&gt;、&lt;code&gt;unsloth&lt;/code&gt; などの専用にパッケージ化されたリポジトリでホストされている：&lt;/p&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;GSQ-RCO / Native&lt;/strong&gt;
+    &lt;p&gt;巨大 MoE を圧縮するための極低ビットパッケージ（&lt;code&gt;IQ2_XS&lt;/code&gt;、&lt;code&gt;IQ3_XXS&lt;/code&gt;、&lt;code&gt;IQ3_S&lt;/code&gt; など）。民生用メモリに百億規模のエキスパートライブラリを収めることを主眼にしている。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;unsloth&lt;/strong&gt;
+    &lt;p&gt;より高い精度を保つ 4-bit から 8-bit の量子化パッケージ（&lt;code&gt;UD-Q4_K_XL&lt;/code&gt;、&lt;code&gt;UD-Q5_K_XL&lt;/code&gt;、&lt;code&gt;UD-Q6_K_XL&lt;/code&gt; など）。出力品質は良いが、システムメモリをより多く食う。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;gyro&lt;/strong&gt;
+    &lt;p&gt;回転基底グリッド符号化を採用し、SSD 上の n-gram ルックアップテーブルを組み合わせる（&lt;code&gt;Gyro-S&lt;/code&gt;、&lt;code&gt;Gyro-M&lt;/code&gt;）。メモリの敷居を下げるために特化している。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;section class=&#34;rich-card&#34;&gt;
+    &lt;strong class=&#34;rich-card__title&#34;&gt;nvfp4&lt;/strong&gt;
+    &lt;p&gt;ハードウェア 4-bit アクセラレーションに対応する NVIDIA グラフィックスカード向けに、NVFP4 形式のまま実行する。&lt;/p&gt;
+
+&lt;/section&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;さらに、一部のモデル設定では JSON でメインの GGUF、ルーティング/補助ファイル（&lt;code&gt;--ple-gguf&lt;/code&gt; など）、投機的デコードテーブルをまとめて結び付け、単一のモデルファイルだけで済ませようとしない。ありがたいことに、自分のファインチューンした挙動を上乗せしたいだけなら、Strata はロード時に標準の &lt;code&gt;llama.cpp&lt;/code&gt; GGUF LoRA アダプター（&lt;code&gt;adapter.type = lora&lt;/code&gt;）をマウントする対応も進めているので、ファインチューンのたびにエンジンの適合をやり直す必要はない。&lt;/p&gt;
+&lt;h2 id=&#34;二汎用性を犠牲にして何を得たのかstrata-の中核機能&#34;&gt;二、汎用性を犠牲にして何を得たのか？Strata の中核機能
+&lt;/h2&gt;&lt;p&gt;これほどモデルを選ぶのになぜ Strata はオープンソースコミュニティで人気が出たのか。Ollama や LM Studio がずっと頭を悩ませてきた場面を解決しているからだ。&lt;strong&gt;12GB〜16GB の VRAM しかない普通のデスクトップやノートパソコンで、100B+ クラスの疎な MoE 大規模モデルを実用的な速度で動かす。&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;1-層単位でアンロードするのではなくエキスパート単位で三層ストレージにする&#34;&gt;1. 「層」単位でアンロードするのではなく、「エキスパート」単位で三層ストレージにする
+&lt;/h3&gt;&lt;p&gt;従来のローカル推論フレームワークは、VRAM に収まらないとき、モデルを層（Layer）ごとに切り分け、一部を GPU に、残りをシステムメモリ（RAM）に置く。これが Ollama / LM Studio によくある経路だ。このやり方は密なモデルにはまだしも、巨大な MoE では非常に不利になる。トークンごとの推論がすべての層を通るため、大量の層がメモリに落ちると、PCIe 帯域とメモリ帯域がすぐに生成速度を引きずり下ろす。&lt;/p&gt;
+&lt;p&gt;MoE モデルの特徴は「総パラメーターは極端に大きいが、1 トークンを生成するときに活性化されるのはごく一部のエキスパートだけ」にある（たとえば 125B の総パラメーターのうち、1 ステップで動くパラメーターは約 6B にすぎない）。Strata はこの特性を軸にメモリ階層を書き直した：&lt;/p&gt;
+&lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;flowchart TB
+  %% layout: compare
+  accTitle: 従来の層単位アンロードと Strata のエキスパート三層構造の比較
+  accDescr: VRAM とメモリの間でデータを運ぶ従来の層単位アンロードのボトルネックと、ホットエキスパート・全エキスパートライブラリ・ルックアップテーブルをそれぞれ VRAM・メモリ・SSD に置く Strata の三層構造を対比する。
+
+  subgraph S2[&amp;#34;Strata のエキスパート三層構造&amp;#34;]
+    direction TB
+    B1[&amp;#34;GPU VRAM（12GB 以上）&amp;lt;br/&amp;gt;アテンション層、ルーター、共有エキスパート&amp;lt;br/&amp;gt;KV キャッシュ、ホットエキスパート動的キャッシュ&amp;#34;]
+    B2[&amp;#34;システムメモリ（32GB〜64GB 以上）&amp;lt;br/&amp;gt;疎なエキスパート重みの完全なライブラリ&amp;lt;br/&amp;gt;ミス時は CPU で並列計算&amp;#34;]
+    B3[&amp;#34;NVMe SSD（約 80GB）&amp;lt;br/&amp;gt;モデルの重み&amp;lt;br/&amp;gt;投機的デコード / n-gram ルックアップテーブル&amp;#34;]
+    B1 &amp;lt;--&amp;gt; B2
+    B2 &amp;lt;--&amp;gt; B3
+  end
+
+  subgraph S1[&amp;#34;従来の層単位アンロード&amp;#34;]
+    direction TB
+    A1[&amp;#34;GPU VRAM&amp;lt;br/&amp;gt;モデルを層で切り分け&amp;lt;br/&amp;gt;先頭 N 層の重み全体を VRAM に保持&amp;#34;]
+    A2[&amp;#34;システムメモリ&amp;lt;br/&amp;gt;残りの層の重み全体を配置&amp;lt;br/&amp;gt;トークンごとにこれらの層を通る&amp;#34;]
+    A3[&amp;#34;帯域のボトルネック&amp;lt;br/&amp;gt;推論ステップごとにバスをまたいで運ぶ&amp;lt;br/&amp;gt;PCIe とメモリ帯域の制約を受ける&amp;#34;]:::note
+    A1 --&amp;gt; A2 --&amp;gt; A3
+  end
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;要するに、GPU VRAM はもう何層分かの死んだ重みを素直に抱え込まない。毎ステップ必ず使うアテンション層、ルーター、共有エキスパート、KV キャッシュを残し、残りの VRAM を&lt;strong&gt;適応的なホットエキスパートキャッシュ&lt;/strong&gt;にする。ルーティングされる頻度が高いエキスパートほど VRAM に残り、マイナーなエキスパートはシステムメモリに常駐して、たまに呼ばれたら CPU で並列に計算する。SSD は重みと高速なルックアップテーブルの保管を担う。&lt;/p&gt;
+&lt;h3 id=&#34;2-自社開発の融合演算子--投機的デコードによる加速&#34;&gt;2. 自社開発の融合演算子 + 投機的デコードによる加速
+&lt;/h3&gt;&lt;p&gt;Strata も初期には &lt;code&gt;llama.cpp&lt;/code&gt; / GGML の一部の解析や Prompt 処理の能力を借りていたが、特定の MoE のスループットを極限まで搾り取るため、中核計算（Prompt 処理を含む）を徐々に独自の融合 GPU カーネルへ移していった。カバー範囲は NVIDIA CUDA、AMD HIP、Intel Arc（SYCL/Level Zero）、Apple Metal に及ぶ。&lt;/p&gt;
+&lt;p&gt;そのうえで、**投機的デコード（Speculative Decoding）**をデフォルトの経路に組み込んでいる。モデル自身が持つ MTP（Multi-Token Prediction）ドラフト層や SSD 上の n-gram ルックアップテーブルを使って「まず数トークンを推測し、その後メインモデルが一度に検証する」ことで、民生用ハードウェアで元々カクついていた巨大 MoE を、日常の会話やコーディングに使える速度まで持ち上げた。&lt;/p&gt;
+&lt;h3 id=&#34;3-ローカル-coding-agent-を前提にしたインターフェース設計&#34;&gt;3. ローカル Coding Agent を前提にしたインターフェース設計
+&lt;/h3&gt;&lt;p&gt;Strata は起動すると単にウェブのチャット画面を出すだけでなく、ローカル（デフォルト &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;）で二つのインターフェースを同時に公開する：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;OpenAI 互換インターフェース&lt;/strong&gt;（&lt;code&gt;/v1/chat/completions&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Anthropic 互換インターフェース&lt;/strong&gt;（&lt;code&gt;/v1/messages&lt;/code&gt;）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;さらにハードウェア負荷の監視パネル（VRAM、RAM、CPU 使用率をリアルタイム表示）と MCP（Model Context Protocol）対応も内蔵している。Claude Code、Codex CLI、OpenCode、Cursor を日常的に使う開発者なら、プロトコル変換プロキシを一枚かませる必要もなく、ローカルのポートをそのまま指定すれば大規模モデルをターミナルのワークフローに組み込める。&lt;/p&gt;
+&lt;h2 id=&#34;三ollamalm-studio-との比較三つをどう選ぶか&#34;&gt;三、Ollama、LM Studio との比較：三つをどう選ぶか
+&lt;/h2&gt;&lt;p&gt;この三つを並べて見ると、実はどれがどれを置き換えるという関係ではなく、&lt;strong&gt;汎用ワークベンチ&lt;/strong&gt;と&lt;strong&gt;専用エンジン&lt;/strong&gt;の役割分担だ。&lt;/p&gt;
+&lt;table&gt;
+	&lt;thead&gt;
+			&lt;tr&gt;
+					&lt;th&gt;観点&lt;/th&gt;
+					&lt;th&gt;Ollama&lt;/th&gt;
+					&lt;th&gt;LM Studio&lt;/th&gt;
+					&lt;th&gt;Strata&lt;/th&gt;
+			&lt;/tr&gt;
+	&lt;/thead&gt;
+	&lt;tbody&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;中核的な位置づけ&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;軽量なローカルモデルサービスと CLI デーモン&lt;/td&gt;
+					&lt;td&gt;デスクトップ向けの汎用モデルワークベンチと可視化管理&lt;/td&gt;
+					&lt;td&gt;民生用ハードウェアで巨大な疎 MoE を動かす専用エンジン&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;基盤の路線&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;&lt;code&gt;llama.cpp&lt;/code&gt; を中心に、汎用エコシステムも重視&lt;/td&gt;
+					&lt;td&gt;&lt;code&gt;llama.cpp&lt;/code&gt; / MLX を中心に、汎用互換性が強い&lt;/td&gt;
+					&lt;td&gt;自社開発の C++ エンジンと融合演算子、構造ごとに特化&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;Hugging Face の汎用モデル&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;汎用 GGUF と標準モデルライブラリの取得に対応&lt;/td&gt;
+					&lt;td&gt;非常に優秀。検索を内蔵し、ほとんどの GGUF を放り込めば動く&lt;/td&gt;
+					&lt;td&gt;任意の生モデルは不可。適合済みの構造とパッケージファミリーが必要&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;巨大 MoE（100B+ など）の性能&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;民生用単一カードでは OOM しやすく、層単位アンロードで激しく減速&lt;/td&gt;
+					&lt;td&gt;上と同じく、汎用アンロード戦略の制約を受ける&lt;/td&gt;
+					&lt;td&gt;中核の得意分野。ホットエキスパートキャッシュ + メモリ/SSD 階層で実用速度を出す&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;ローカル API 互換&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;OpenAI 互換 + 独自 REST API&lt;/td&gt;
+					&lt;td&gt;OpenAI 互換 API&lt;/td&gt;
+					&lt;td&gt;OpenAI + Anthropic 両対応 API、MCP 対応付き&lt;/td&gt;
+			&lt;/tr&gt;
+			&lt;tr&gt;
+					&lt;td&gt;&lt;strong&gt;導入のハードル&lt;/strong&gt;&lt;/td&gt;
+					&lt;td&gt;非常に低い。コマンド一本で動く&lt;/td&gt;
+					&lt;td&gt;最も低い。GUI でクリックするだけ&lt;/td&gt;
+					&lt;td&gt;中〜低。ワンクリックスクリプトとガイド付き TUI があるが、ハードウェア構成には敏感&lt;/td&gt;
+			&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;aside class=&#34;rich-callout rich-callout--tip&#34;&gt;
+    &lt;strong&gt;三つのどれを選ぶか&lt;/strong&gt;
+    &lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;日常的に 7B〜32B の密なモデルを動かし、手軽さとスクリプト連携を求めるなら&lt;/strong&gt;：引き続き &lt;strong&gt;Ollama&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Hugging Face を見て回って各種コミュニティ GGUF を試したい、直感的にパラメーターを調整する画面が欲しいなら&lt;/strong&gt;：&lt;strong&gt;LM Studio&lt;/strong&gt; がいちばん手に馴染む。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;12GB 以上の VRAM と 64GB のメモリ（または大容量ユニファイドメモリの Mac）があり、百億規模の MoE 大規模モデルをローカルで使い倒してコーディング Agent に繋ぎたいなら&lt;/strong&gt;：&lt;strong&gt;Strata&lt;/strong&gt; こそわざわざ入れる価値がある。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;/aside&gt;
+
+&lt;h2 id=&#34;四ローカルでどう導入するか簡潔な手順&#34;&gt;四、ローカルでどう導入するか？簡潔な手順
+&lt;/h2&gt;&lt;p&gt;Strata の導入は思うより簡単だ。作者が環境検出と重みの取得を &lt;code&gt;strata launch&lt;/code&gt; というガイドツールにまとめてくれている。ただし始める前に、数十 GB をダウンロードしてからメモリが爆発したと気付かないよう、ハードウェアの条件を確認しておこう。&lt;/p&gt;
+&lt;h3 id=&#34;1-まずハードウェアの下限を見る&#34;&gt;1. まずハードウェアの下限を見る
+&lt;/h3&gt;&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;推奨グラフィックス VRAM&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;12&amp;#43;&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVIDIA / AMD / Intel Arc、またはユニファイドメモリ&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;メインのシステムメモリ&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;64&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;32GB がぎりぎりの最低ライン、125B のメインパッケージは 64GB 以上を推奨&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;dl class=&#34;rich-metric&#34;&gt;
+    &lt;dt&gt;確保するディスク容量&lt;/dt&gt;
+    &lt;dd&gt;&lt;strong&gt;~80&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
+    &lt;dd class=&#34;rich-caption&#34;&gt;NVMe SSD。重みとルックアップテーブルを置く&lt;/dd&gt;
+&lt;/dl&gt;
+
+&lt;/div&gt;
+
+&lt;p&gt;量子化の階級によって「メモリ + VRAM」の合計使用量の幅はかなり大きい。公式が出す 125B 主力モデルの参考値を例にすると、&lt;code&gt;Q2_0&lt;/code&gt; は約 37.6 GB、ほぼフル品質に近い &lt;code&gt;IQ3_S&lt;/code&gt; は約 54.8 GB が必要になる（基本的に余計なものを置かない 64GB メモリ環境が前提）：&lt;/p&gt;
+&lt;figure class=&#34;rich-chart&#34;&gt;
+    &lt;figcaption id=&#34;chart-676ce2494f0430e930c9d83ca5d0bb27-3-caption&#34;&gt;&lt;strong&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考&lt;/strong&gt; &lt;span&gt;（GB）&lt;/span&gt;&lt;/figcaption&gt;&lt;div class=&#34;rich-chart__bars&#34; role=&#34;group&#34; aria-labelledby=&#34;chart-676ce2494f0430e930c9d83ca5d0bb27-3-caption&#34;&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;Q2_0（最轻）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;68.61313868613139&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;37.6&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ2_XS&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;71.53284671532847&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;39.2&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ3_XXS&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;85.76642335766424&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;47&lt;/span&gt;
+        &lt;/div&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
+            &lt;span class=&#34;rich-chart__label&#34;&gt;IQ3_S（接近全匹配质量）&lt;/span&gt;
+            &lt;svg viewBox=&#34;0 0 100 12&#34; preserveAspectRatio=&#34;none&#34; aria-hidden=&#34;true&#34;&gt;
+                &lt;rect x=&#34;0&#34; width=&#34;100&#34; height=&#34;12&#34; class=&#34;rich-chart__bar&#34;/&gt;
+                &lt;line x1=&#34;0&#34; x2=&#34;0&#34; y1=&#34;0&#34; y2=&#34;12&#34; vector-effect=&#34;non-scaling-stroke&#34; class=&#34;rich-chart__axis&#34;/&gt;
+            &lt;/svg&gt;
+            &lt;span class=&#34;rich-chart__value&#34;&gt;54.8&lt;/span&gt;
+        &lt;/div&gt;&lt;/div&gt;&lt;p class=&#34;rich-caption&#34;&gt;出典と算出方法：Niko1221/Strata 官方文档参考值（RAM &amp;#43; VRAM 合计占用，不含操作系统与其他常驻进程开销）&lt;/p&gt;
+    &lt;details class=&#34;rich-details rich-chart__data&#34;&gt;&lt;summary&gt;全データを表示&lt;/summary&gt;
+        &lt;div class=&#34;table-wrapper&#34;&gt;&lt;table&gt;&lt;caption&gt;Strata 主力 125B MoE 不同量化档位的内存与显存合计占用参考（GB）&lt;/caption&gt;&lt;thead&gt;&lt;tr&gt;&lt;th scope=&#34;col&#34;&gt;項目&lt;/th&gt;&lt;th scope=&#34;col&#34;&gt;数値&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+        &lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;Q2_0（最轻）&lt;/th&gt;&lt;td&gt;37.6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ2_XS&lt;/th&gt;&lt;td&gt;39.2&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_XXS&lt;/th&gt;&lt;td&gt;47&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;th scope=&#34;row&#34;&gt;IQ3_S（接近全匹配质量）&lt;/th&gt;&lt;td&gt;54.8&lt;/td&gt;&lt;/tr&gt;
+        &lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
+    &lt;/details&gt;
+&lt;/figure&gt;
+&lt;h3 id=&#34;2-cli-と実行環境を一括インストール&#34;&gt;2. CLI と実行環境を一括インストール
+&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;Windows（PowerShell）&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;irm &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-TimeoutSec&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;120&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;https&lt;/span&gt;&lt;span class=&#34;err&#34;&gt;:&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;//&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;github&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;com&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Niko1221&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;releases&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;latest&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;download&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;install&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;ps1&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;|&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;iex
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;完了後は&lt;strong&gt;必ず新しいターミナルウィンドウを開き直して&lt;/strong&gt;、環境変数を有効にすること。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Linux / macOS（Terminal）&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;curl -fsSL --connect-timeout &lt;span class=&#34;m&#34;&gt;15&lt;/span&gt; --max-time &lt;span class=&#34;m&#34;&gt;120&lt;/span&gt; https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; sh install.sh
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;3-ダウンロード前にリハーサルdry-run&#34;&gt;3. ダウンロード前にリハーサル（Dry Run）
+&lt;/h3&gt;&lt;p&gt;巨大 MoE の重みは数十 GB になるので、まず &lt;code&gt;--plan&lt;/code&gt; モードで自分の VRAM とメモリで収まるかを見積もっておくのがおすすめだ。このコマンドはモデルファイルをダウンロードしない：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --plan --family qwen --model iq2_xs
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;4-モデルとローカルサービスの起動&#34;&gt;4. モデルとローカルサービスの起動
+&lt;/h3&gt;&lt;p&gt;設定に問題がなければ、対話式のガイド画面を直接起動し、グラフィックスカードとメモリを自動検出させて適切な量子化パッケージを推薦してもらう：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;取得したいファミリーと量子化バージョンがすでに分かっているなら、パラメーターを直接指定してもよいし、&lt;code&gt;--yes --no-tui&lt;/code&gt; を付けてヘッドレスな無音起動にすることもできる：&lt;/p&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# unsloth 量子化ファミリーを指定して起動&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --family unsloth --model UD-Q5_K_XL
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# 設定が固まったら対話画面を飛ばして直接起動&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --yes --no-tui
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;5-チャット画面や開発ツールに接続する&#34;&gt;5. チャット画面や開発ツールに接続する
+&lt;/h3&gt;&lt;p&gt;サービスが起動すると、デフォルトで &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt; を待ち受ける：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;ブラウザでローカルアドレスを直接開けば、内蔵のウェブチャット画面とリアルタイムのハードウェア監視パネルが使える。&lt;/li&gt;
+&lt;li&gt;Claude Code、OpenCode、Codex CLI などのクライアントに繋ぐ場合は、Base URL を &lt;code&gt;http://127.0.0.1:8080/v1&lt;/code&gt;（OpenAI プロトコル）または &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;（Anthropic &lt;code&gt;/v1/messages&lt;/code&gt; プロトコル）に向けるだけだ。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id=&#34;まとめ&#34;&gt;まとめ
+&lt;/h2&gt;&lt;p&gt;最初の問いに戻る。Strata は確かにモデルを選ぶ。Ollama や LM Studio に取って代わって「万能なモデルプレイヤー」になるためのものではない。その考え方は徹底して工学的だ。民生用マシンの VRAM と帯域はそこにある以上、汎用ベースをどう調整しても 100B+ の MoE を快適に動かすのは難しい。ならば価値の高い少数の疎 MoE アーキテクチャだけを選び、ストレージ階層から GPU 演算子まで徹底的に特化する。&lt;/p&gt;
+&lt;p&gt;普段 8B、14B、32B のよくあるモデルを動かすだけなら、わざわざ触る必要はない。だが自分のゲーミング PC や大容量メモリの Mac で、百億規模の MoE をローカルのコードアシスタントに実際に組み込みたいなら、Strata は今もっとも発想が大胆で、試す価値のある新フレームワークだ。&lt;/p&gt;
+&lt;p&gt;関連読み物：RTX 3060 12GB + 40GB 混挿メモリでの実際のトラブルシューティング、ゼロディスクリードのプリセット調整、64GB メモリと 24GB グラフィックスカードのアップグレード試算については、後続の実測記録&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/&#34; &gt;Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った&lt;/a&gt;を参照。&lt;/p&gt;
+&lt;details class=&#34;article-notes&#34;&gt;
+    &lt;summary&gt;執筆メモ&lt;/summary&gt;
+    &lt;div class=&#34;article-notes__content&#34;&gt;
+        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト
+&lt;/h3&gt;&lt;blockquote&gt;
+&lt;p&gt;strata で使えるモデルはすべて個別に適合させないといけないのか。hg から直接ダウンロードしたモデルはそのまま使えないのか。lmstudio、ollama と比べて、この新しいフレームワークの特徴は何か、ローカルでの導入方法を簡単に教えて&lt;/p&gt;
+&lt;/blockquote&gt;
+    &lt;/div&gt;
+&lt;/details&gt;</description>
+        </item>
+        
+    </channel>
+</rss>
