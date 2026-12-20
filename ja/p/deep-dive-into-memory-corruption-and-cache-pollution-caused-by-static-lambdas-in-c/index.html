@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/'>
 
-<link rel="stylesheet" href="/scss/style.min.133816ca37a6dfa245ba3d7d10a66024f73216dfaaea98aa7aec22ba4d7d2aa3.css"><meta property='og:title' content="unordered_map が引けたのに値を取り違える——static lambda によるメモリ事故">
+<link rel="stylesheet" href="/scss/style.min.f43d7199dd1abf668a43e331f65db56d559203fdda8f8f0b06b3a6ac4f6e951f.css"><meta property='og:title' content="unordered_map が引けたのに値を取り違える——static lambda によるメモリ事故">
 <meta property='og:description' content="ある C++ の問題は、とくに人を迷わせます。unordered_map::find は確かにヒットしているし、it-&gt;first も合っているのに、it-&gt;second の中身を見ると、別の key のデータに変わっているように見える――この種の現象は、とかく容器そのものを疑わせてしまうのです。\n第一反応としては、map が壊れた、あるいは hash の衝突でデータが乱れた、という疑いが浮かぶかもしれません。ただし unordered_map ほど魔法の呪文があるわけではありません。検索がヒットしたのに key と value が合わなくなるとき、より多い原因は容器の失霊ではなく、value を更新するときにすでに書き先を間違えていたことです。\nここで記録しておきたいのは、関数内部の static lambda が最初の初期化で [&amp;] によって current_input が参照しているオブジェクトを捕まえた、という点です。クロージャは以後の呼び出しで再利用されますが、キャプチャが結び直されることはありません。以降の入力オブジェクトが別物でも、依然として最初の呼び出しのオブジェクトを読みます。オブジェクトが生きている間は古いデータの書き込みになり、オブジェクトが破棄されたあとに触れたときだけ、ダングリング参照となって未定義動作が発生します。\n">
 <meta property='og:url' content='https://ttf248.life/ja/p/deep-dive-into-memory-corruption-and-cache-pollution-caused-by-static-lambdas-in-c/'>
 <meta property='og:site_name' content='向叔の手帳'>
@@ -64,14 +64,54 @@
         </a>
         
         <span class="site-header__current-title" data-site-header-title></span>
-<nav class="site-header__nav" aria-label="ナビゲーション">
-            <div class="site-header__nav-group" role="group" aria-label="閲覧">
+        <nav class="site-header__nav" aria-label="ナビゲーション"><div class="site-header__nav-group" role="group" aria-label="閲覧">
                 <a href="/ja/">ホーム</a>
-                <a href="/ja/archives/">アーカイブ</a>
-                <a href="/ja/trash/">ごみ箱</a>
-                <a href="/ja/categories/">カテゴリー</a>
-                <a href="/ja/tags/">タグ</a>
-                <a href="/ja/search/">検索</a>
+                <div class="site-header__source-toggle" data-source-toggle>
+                    <button
+                        type="button"
+                        class="site-header__source-toggle-button is-active"
+                        aria-haspopup="true"
+                        aria-expanded="false"
+                        aria-controls="site-header-blog-menu"
+                        aria-label="ブログナビゲーションを開く"
+                        data-source-toggle-button>
+                        ブログ
+                        <span class="site-header__source-toggle-caret" aria-hidden="true">▾</span>
+                    </button>
+                    <ul class="site-header__source-toggle-menu" id="site-header-blog-menu" role="menu" hidden data-source-toggle-menu>
+                        <li role="none">
+                            <a role="menuitem" href="/ja/archives/" class="site-header__source-toggle-option">
+                                アーカイブ
+                                
+                            </a>
+                        </li>
+                        <li role="none">
+                            <a role="menuitem" href="/ja/categories/" class="site-header__source-toggle-option">
+                                カテゴリー
+                                
+                            </a>
+                        </li>
+                        <li role="none">
+                            <a role="menuitem" href="/ja/tags/" class="site-header__source-toggle-option">
+                                タグ
+                                
+                            </a>
+                        </li>
+                        <li class="site-header__source-toggle-divider" role="separator" aria-hidden="true"></li>
+                        <li role="none">
+                            <a role="menuitem" href="/ja/writing/author/" class="site-header__source-toggle-option">
+                                著者執筆
+                                
+                            </a>
+                        </li>
+                        <li role="none">
+                            <a role="menuitem" href="/ja/writing/ai/" class="site-header__source-toggle-option">
+                                AI 執筆
+                                
+                            </a>
+                        </li>
+                    </ul>
+                </div>
             </div><div class="site-header__nav-group site-header__nav-group--areas" role="group" aria-label="エリア">
                 
                 
@@ -83,39 +123,8 @@
                 </a>
                 
                 
-            </div><div class="site-header__source-toggle" data-source-toggle><button
-                    type="button"
-                    class="site-header__source-toggle-button"
-                    aria-haspopup="true"
-                    aria-expanded="false"
-                    aria-controls="site-header-source-menu"
-                    aria-label="執筆ソースを切り替え"
-                    data-source-toggle-button>
-                    著者執筆
-                    <span class="site-header__source-toggle-caret" aria-hidden="true">▾</span>
-                </button>
-                <ul class="site-header__source-toggle-menu" id="site-header-source-menu" role="menu" hidden data-source-toggle-menu>
-                    <li role="none">
-                        <a
-                            role="menuitem"
-                            href="/ja/writing/author/"
-                            class="site-header__source-toggle-option">
-                            著者執筆
-                            
-                        </a>
-                    </li>
-                    <li role="none">
-                        <a
-                            role="menuitem"
-                            href="/ja/writing/ai/"
-                            class="site-header__source-toggle-option">
-                            AI 執筆
-                            
-                        </a>
-                    </li>
-                </ul>
-            </div>
-        </nav>
+                
+            </div></nav>
         <div class="site-header__tools">
             
             <a class="site-header__search" href="/ja/search/" aria-label="検索" title="検索">
@@ -142,7 +151,6 @@
             </button>
         </div>
     </div>
-
 </header>
 
 <div class="mobile-navigation" id="mobile-navigation" hidden>
@@ -223,6 +231,7 @@
                         <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
 
                     </a>
+                    
                     
                     
                 </div>
@@ -897,6 +906,7 @@
         <a href="/ja/search/">検索</a>
         
         <a href="/ja/projects/">プロジェクト</a>
+        
         
     </nav>
 
