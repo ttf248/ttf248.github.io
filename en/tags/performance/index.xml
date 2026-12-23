@@ -14,14 +14,14 @@
         <guid>https://ttf248.life/en/p/wrk-vs-jmeter-deep-benchmarking/</guid>
         <description>&lt;p&gt;When you load test an HTTP service, the two tools engineering teams run into most often are &lt;strong&gt;wrk&lt;/strong&gt; and &lt;strong&gt;JMeter&lt;/strong&gt;.&lt;/p&gt;
 &lt;p&gt;Most people&amp;rsquo;s impression of them is fairly intuitive: &lt;code&gt;wrk&lt;/code&gt; tends to hammer an interface with one thread driving many connections, while &lt;code&gt;JMeter&lt;/code&gt; more often shows up in short-connection testing — though it can be configured to use long connections too. That intuition catches the surface, but once you get to architecture choices and to tracking down where the load generator is bottlenecking, what actually decides the behavioral differences between the two is the &lt;strong&gt;underlying concurrency model&lt;/strong&gt; and the &lt;strong&gt;design goals&lt;/strong&gt;.&lt;/p&gt;
-&lt;h2 id=&#34;underlying-architecture-event-driven-multiplexing-vs-one-thread-per-user&#34;&gt;Underlying Architecture: Event-Driven Multiplexing vs One Thread Per User
-&lt;/h2&gt;&lt;p&gt;Why can &lt;code&gt;wrk&lt;/code&gt; saturate the NIC of the server under test with just 4 threads, while &lt;code&gt;JMeter&lt;/code&gt; with a few thousand concurrent users often drives the load generator&amp;rsquo;s own CPU into the red or even into an out-of-memory? The root cause lies in the different concurrency models.&lt;/p&gt;
+&lt;h2 id=&#34;underlying-architecture-event-driven-multiplexing-vs-one-thread-per-user&#34;&gt;Underlying Architecture: Event-Driven Multiplexing vs One Thread Per User&lt;/h2&gt;
+&lt;p&gt;Why can &lt;code&gt;wrk&lt;/code&gt; saturate the NIC of the server under test with just 4 threads, while &lt;code&gt;JMeter&lt;/code&gt; with a few thousand concurrent users often drives the load generator&amp;rsquo;s own CPU into the red or even into an out-of-memory? The root cause lies in the different concurrency models.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;wrk (C + LuaJIT + event-driven)&lt;/strong&gt;: it uses non-blocking I/O multiplexing similar to Nginx (&lt;code&gt;epoll&lt;/code&gt; on Linux, &lt;code&gt;kqueue&lt;/code&gt; on macOS/BSD). It only needs a small number of threads, roughly matching the number of CPU cores, and each thread manages hundreds or thousands of TCP sockets simultaneously through an event loop. There is almost no thread context-switching overhead, so the load generator&amp;rsquo;s computing power goes almost entirely into sending and receiving packets.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;JMeter (Java + the traditional multi-threaded model)&lt;/strong&gt;: it uses a blocking model where &amp;ldquo;one virtual user corresponds to one JVM thread.&amp;rdquo; Simulating 2000 concurrent users means creating 2000 operating system threads. Thread stacks eat up a lot of memory, and high-frequency context switching stacked on JVM GC pauses pushes the throughput ceiling of a single load generator far below &lt;code&gt;wrk&lt;/code&gt;&amp;rsquo;s.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;long-connections-or-short-connections-first-break-down-a-common-misunderstanding&#34;&gt;Long Connections or Short Connections? First, Break Down a Common Misunderstanding
-&lt;/h2&gt;&lt;p&gt;Strictly speaking, &lt;strong&gt;JMeter is not forced onto short connections by default&lt;/strong&gt;.&lt;/p&gt;
+&lt;h2 id=&#34;long-connections-or-short-connections-first-break-down-a-common-misunderstanding&#34;&gt;Long Connections or Short Connections? First, Break Down a Common Misunderstanding&lt;/h2&gt;
+&lt;p&gt;Strictly speaking, &lt;strong&gt;JMeter is not forced onto short connections by default&lt;/strong&gt;.&lt;/p&gt;
 &lt;p&gt;In JMeter&amp;rsquo;s &lt;code&gt;HTTP Request&lt;/code&gt; sampler, &lt;strong&gt;&lt;code&gt;Use KeepAlive&lt;/code&gt; is checked by default&lt;/strong&gt;. As long as the server doesn&amp;rsquo;t disconnect on its own, the same thread will reuse the connection by default when it loops through requests.&lt;/p&gt;
 &lt;p&gt;The reason many people feel in practice that &amp;ldquo;JMeter runs like short connections&amp;rdquo; usually comes down to three situations:&lt;/p&gt;
 &lt;ol&gt;
@@ -30,8 +30,8 @@
 &lt;li&gt;&lt;strong&gt;The load generator runs out of ports&lt;/strong&gt;: once you move into high-frequency short-connection testing, the Linux client&amp;rsquo;s ephemeral ports are quickly filled up by a large number of &lt;code&gt;TIME_WAIT&lt;/code&gt; connections, and before the server even buckles, the load generator starts throwing errors itself.&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;&lt;code&gt;wrk&lt;/code&gt;, by contrast, was born to be &lt;strong&gt;a machine for extreme HTTP/1.1 Keep-Alive connection reuse&lt;/strong&gt;: it opens &lt;code&gt;-c&lt;/code&gt; connections at startup and reuses them rigidly for the whole run, which measures the pure processing ceiling of the interface under test in an ideal connection state.&lt;/p&gt;
-&lt;h2 id=&#34;the-core-dimension-comparison&#34;&gt;The Core Dimension Comparison
-&lt;/h2&gt;&lt;table&gt;
+&lt;h2 id=&#34;the-core-dimension-comparison&#34;&gt;The Core Dimension Comparison&lt;/h2&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;Dimension&lt;/th&gt;
@@ -72,8 +72,8 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id=&#34;how-to-make-the-choice-each-tool-has-its-own-job&#34;&gt;How to Make the Choice: Each Tool Has Its Own Job
-&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;h2 id=&#34;how-to-make-the-choice-each-tool-has-its-own-job&#34;&gt;How to Make the Choice: Each Tool Has Its Own Job&lt;/h2&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
     &lt;strong class=&#34;rich-card__title&#34;&gt;Scenarios where you should reach for wrk&lt;/strong&gt;
     &lt;ul&gt;
@@ -96,8 +96,8 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;the-two-pitfalls-you-are-most-likely-to-fall-into-when-load-testing&#34;&gt;The Two Pitfalls You Are Most Likely to Fall Into When Load Testing
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;the-two-pitfalls-you-are-most-likely-to-fall-into-when-load-testing&#34;&gt;The Two Pitfalls You Are Most Likely to Fall Into When Load Testing&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Mistaking the load generator&amp;rsquo;s bottleneck for the server&amp;rsquo;s ceiling&lt;/strong&gt;: when QPS won&amp;rsquo;t go up, first check the load generator&amp;rsquo;s own CPU, memory, NIC and &lt;code&gt;TIME_WAIT&lt;/code&gt; state. When generating load formally with JMeter, always switch to &lt;strong&gt;non-GUI command-line mode (&lt;code&gt;-n -t ... -l ...&lt;/code&gt;)&lt;/strong&gt; — running a load test with the GUI open burns a lot of the machine&amp;rsquo;s own resources.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Ignoring &amp;ldquo;coordinated omission&amp;rdquo;&lt;/strong&gt;: when the server suddenly stalls (a Full GC or lock wait, for example), the original &lt;code&gt;wrk&lt;/code&gt; thread waits for the previous request to return before sending the next one, so the P99 latency in the report is far more optimistic than what real users feel. If you are highly sensitive to long-tail latency, use &lt;code&gt;wrk2&lt;/code&gt; or &lt;code&gt;k6&lt;/code&gt;, which generate load at a constant throughput rate.&lt;/li&gt;
 &lt;/ul&gt;
@@ -105,8 +105,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt-and-rewriting-notes&#34;&gt;Original Prompt and Rewriting Notes
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;original-prompt-and-rewriting-notes&#34;&gt;Original Prompt and Rewriting Notes&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;Original prompt:
 &lt;blockquote&gt;
 &lt;p&gt;Organize the core ideas and write an explainer article: http stress-testing tools, what&amp;rsquo;s the difference between wrk and Jmeter? From what I know, wrk tends to use one thread with multiple connects for testing, while Jmeter relies more on short-connection mode, and can be adjusted to long connections through configuration.&lt;/p&gt;
@@ -137,8 +137,8 @@
 &lt;p&gt;According to the design philosophy of C++, &lt;strong&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; (along with most Ranges library Views) should perform at roughly the same level as traditional indexed loops or iterator loops in terms of performance&lt;/strong&gt;, and may even have a slight advantage in some compiler optimizations because it provides more advanced semantic information. Compilers are typically able to optimize &lt;code&gt;std::views::enumerate&lt;/code&gt;&amp;rsquo;s high-level structure using the principle of &lt;strong&gt;Zero-Overhead Abstraction&lt;/strong&gt; by translating it into machine code that is equivalent to hand-written loops.&lt;/p&gt;
 &lt;p&gt;Below, we will detail the enumerate pattern and provide a complete C++ test demo to compare its performance with traditional patterns.&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;stdviewsenumerate-pattern-explained&#34;&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; Pattern Explained
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; is a &lt;strong&gt;view adaptor&lt;/strong&gt;, it takes a Range (e.g., &lt;code&gt;std::vector&lt;/code&gt;) and generates a new Range.&lt;/p&gt;
+&lt;h2 id=&#34;stdviewsenumerate-pattern-explained&#34;&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; Pattern Explained&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; is a &lt;strong&gt;view adaptor&lt;/strong&gt;, it takes a Range (e.g., &lt;code&gt;std::vector&lt;/code&gt;) and generates a new Range.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;New Range&amp;rsquo;s Element Type:&lt;/strong&gt; Each element in the new Range is a &lt;strong&gt;structured binding&lt;/strong&gt; that can be unpacked as a &lt;strong&gt;tuple-like&lt;/strong&gt; object, containing two parts:&lt;/p&gt;
@@ -165,8 +165,8 @@
 &lt;/li&gt;
 &lt;/ul&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;complete-runnable-test-demo-c23&#34;&gt;Complete Runnable Test Demo (C++23)
-&lt;/h2&gt;&lt;p&gt;To ensure a fair performance comparison, we use &lt;strong&gt;high-precision timing&lt;/strong&gt; to measure the time taken by both modes when processing large datasets.&lt;/p&gt;
+&lt;h2 id=&#34;complete-runnable-test-demo-c23&#34;&gt;Complete Runnable Test Demo (C++23)&lt;/h2&gt;
+&lt;p&gt;To ensure a fair performance comparison, we use &lt;strong&gt;high-precision timing&lt;/strong&gt; to measure the time taken by both modes when processing large datasets.&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;Note:&lt;/strong&gt; Running this code requires a compiler that supports &lt;strong&gt;C++23&lt;/strong&gt; (&lt;code&gt;std::views::enumerate&lt;/code&gt; is part of the C++23 standard).&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;vector&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
@@ -308,9 +308,9 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;return&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;hr&gt;
-&lt;h2 id=&#34;performance-analysis-and-conclusion&#34;&gt;Performance Analysis and Conclusion
-&lt;/h2&gt;&lt;h3 id=&#34;theoretical-analysis&#34;&gt;Theoretical Analysis
-&lt;/h3&gt;&lt;p&gt;In C++, the &lt;strong&gt;fundamental reason for performance differences lies in whether the compiler can perform zero-overhead abstractions (Zero-Overhead Abstraction)&lt;/strong&gt;.&lt;/p&gt;
+&lt;h2 id=&#34;performance-analysis-and-conclusion&#34;&gt;Performance Analysis and Conclusion&lt;/h2&gt;
+&lt;h3 id=&#34;theoretical-analysis&#34;&gt;Theoretical Analysis&lt;/h3&gt;
+&lt;p&gt;In C++, the &lt;strong&gt;fundamental reason for performance differences lies in whether the compiler can perform zero-overhead abstractions (Zero-Overhead Abstraction)&lt;/strong&gt;.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Traditional Loops:&lt;/strong&gt; Directly manipulating memory addresses and indices is the most fundamental and efficient approach.
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;for&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;size_t&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;data&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;size&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;();&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;++&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt; &lt;span class=&#34;cm&#34;&gt;/* ... data[idx] ... */&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
@@ -320,8 +320,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;For modern, highly optimized compilers (such as GCC/Clang with O2/O3 optimizations), they will &lt;strong&gt;inline&lt;/strong&gt; &lt;code&gt;enumerate_view&lt;/code&gt; and its iterator operations, and perform techniques like &lt;strong&gt;loop unrolling&lt;/strong&gt;. Ultimately, the assembly code generated by &lt;code&gt;std::views::enumerate&lt;/code&gt; loop is &lt;strong&gt;almost always identical to the assembly code generated by traditional indexed loops.&lt;/strong&gt;&lt;/p&gt;
-&lt;h3 id=&#34;actual-test-conclusions&#34;&gt;Actual Test Conclusions
-&lt;/h3&gt;&lt;p&gt;Based on the results of actual running test demos (using O2/O3 optimization):&lt;/p&gt;
+&lt;h3 id=&#34;actual-test-conclusions&#34;&gt;Actual Test Conclusions&lt;/h3&gt;
+&lt;p&gt;Based on the results of actual running test demos (using O2/O3 optimization):&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -358,15 +358,15 @@
         <guid>https://ttf248.life/en/p/prometheus-monitoring-system-histogram-and-summary/</guid>
         <description>&lt;p&gt;The business system was designed with a monitoring metric of the Summary type, which computes the average duration: &lt;code&gt;request_duration_milliseconds_sum / request_duration_milliseconds_count&lt;/code&gt;.&lt;/p&gt;
 &lt;p&gt;Looking at the data, I found that a certain interface had a very high average duration. Going back to the time series chart, the average duration had jumped abruptly — in other words, one particular request took a very long time and pulled the average up with it. I wanted to find out exactly when that request had happened, but since there were so few requests within the period, whatever I queried kept coming back empty.&lt;/p&gt;
-&lt;h2 id=&#34;qa&#34;&gt;Q&amp;amp;A
-&lt;/h2&gt;&lt;h3 id=&#34;-why-_sum-and-_count-do-have-data&#34;&gt;✅ Why &lt;code&gt;_sum&lt;/code&gt; and &lt;code&gt;_count&lt;/code&gt; Do Have Data
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h2 id=&#34;qa&#34;&gt;Q&amp;amp;A&lt;/h2&gt;
+&lt;h3 id=&#34;-why-_sum-and-_count-do-have-data&#34;&gt;✅ Why &lt;code&gt;_sum&lt;/code&gt; and &lt;code&gt;_count&lt;/code&gt; Do Have Data&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;code&gt;_sum&lt;/code&gt; and &lt;code&gt;_count&lt;/code&gt; are the &lt;strong&gt;core metrics&lt;/strong&gt; of the Summary type, and Prometheus always collects and records these two values;&lt;/li&gt;
 &lt;li&gt;They are &lt;strong&gt;cumulative counters&lt;/strong&gt;, and are suitable for use with &lt;code&gt;rate()&lt;/code&gt; or &lt;code&gt;increase()&lt;/code&gt;;&lt;/li&gt;
 &lt;li&gt;No matter how the request latency changes, as long as there are requests there will always be &lt;code&gt;_sum&lt;/code&gt; and &lt;code&gt;_count&lt;/code&gt; data;&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;-why-quantile099-may-not-show-up-in-the-time-series-chart&#34;&gt;❌ Why &lt;code&gt;{quantile=&amp;quot;0.99&amp;quot;}&lt;/code&gt; May &lt;strong&gt;Not Show Up in the Time Series Chart&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;Even if Summary is configured with quantile=&amp;ldquo;0.99&amp;rdquo;, this time series may not exist, or may be missing&lt;/strong&gt;:&lt;/p&gt;
+&lt;h3 id=&#34;-why-quantile099-may-not-show-up-in-the-time-series-chart&#34;&gt;❌ Why &lt;code&gt;{quantile=&amp;quot;0.99&amp;quot;}&lt;/code&gt; May &lt;strong&gt;Not Show Up in the Time Series Chart&lt;/strong&gt;&lt;/h3&gt;
+&lt;p&gt;&lt;strong&gt;Even if Summary is configured with quantile=&amp;ldquo;0.99&amp;rdquo;, this time series may not exist, or may be missing&lt;/strong&gt;:&lt;/p&gt;
 &lt;p&gt;The metric is definitely configured, and the data hasn&amp;rsquo;t expired. 📉 The request volume is simply too small for the quantile to be computed; with the sliding window mechanism, once that stretch of time has passed it no longer counts toward the statistics.&lt;/p&gt;
 &lt;p&gt;Quantiles (such as p99) are computed from sampled statistics:&lt;/p&gt;
 &lt;ul&gt;
@@ -374,9 +374,9 @@
 &lt;li&gt;The Prometheus &lt;strong&gt;client SDK will choose not to expose that quantile time series&lt;/strong&gt;, to avoid misleading people;&lt;/li&gt;
 &lt;li&gt;So you will see &lt;code&gt;_sum&lt;/code&gt; and &lt;code&gt;_count&lt;/code&gt; accumulating normally, while &lt;code&gt;quantile=&amp;quot;0.99&amp;quot;&lt;/code&gt; has no data.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;the-difference-between-histogram-and-summary&#34;&gt;The Difference Between Histogram and Summary
-&lt;/h2&gt;&lt;h3 id=&#34;histogram&#34;&gt;&lt;strong&gt;Histogram&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h2 id=&#34;the-difference-between-histogram-and-summary&#34;&gt;The Difference Between Histogram and Summary&lt;/h2&gt;
+&lt;h3 id=&#34;histogram&#34;&gt;&lt;strong&gt;Histogram&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;How it works:&lt;/strong&gt;&lt;br&gt;
 A Histogram buckets the data (buckets) and records the number of samples that fall into each bucket.&lt;br&gt;
@@ -405,8 +405,8 @@ For example, if the buckets are defined as &lt;code&gt;[10ms, 50ms, 100ms, 500ms
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;summary&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;summary&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;How it works:&lt;/strong&gt;&lt;br&gt;
 A Summary computes the quantiles (such as P50, P95, P99) directly on the client and reports the results to Prometheus.&lt;br&gt;
@@ -434,8 +434,8 @@ It also records the total count and the sum of the samples, which are used to co
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;key-differences-side-by-side&#34;&gt;&lt;strong&gt;Key Differences Side by Side&lt;/strong&gt;
-&lt;/h3&gt;&lt;table&gt;
+&lt;h3 id=&#34;key-differences-side-by-side&#34;&gt;&lt;strong&gt;Key Differences Side by Side&lt;/strong&gt;&lt;/h3&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;Feature&lt;/th&gt;
@@ -471,24 +471,24 @@ It also records the total count and the sum of the samples, which are used to co
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h3 id=&#34;summary-1&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;summary-1&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;If you need to aggregate the data of multiple instances, or need to adjust the quantiles flexibly, choose &lt;strong&gt;Histogram&lt;/strong&gt;.&lt;/li&gt;
 &lt;li&gt;If you only need precise quantiles for a single instance and the quantiles are fixed, choose &lt;strong&gt;Summary&lt;/strong&gt;.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;In your case, since the service is distributed, I&amp;rsquo;d suggest giving &lt;strong&gt;Histogram&lt;/strong&gt; priority: that way all the instances&amp;rsquo; data can be aggregated in Prometheus, and the quantiles and the duration distribution can be computed dynamically.&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;the-sliding-window-concept-and-how-it-relates-to-histogram-and-summary&#34;&gt;The Sliding Window Concept and How It Relates to Histogram and Summary
-&lt;/h2&gt;&lt;h3 id=&#34;the-sliding-window-concept&#34;&gt;&lt;strong&gt;The Sliding Window Concept&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;A sliding window is a time-window mechanism used to tally how the data changes over a stretch of time. Through a range that keeps moving, it reflects the system&amp;rsquo;s real-time state dynamically. Its characteristics are:&lt;/p&gt;
+&lt;h2 id=&#34;the-sliding-window-concept-and-how-it-relates-to-histogram-and-summary&#34;&gt;The Sliding Window Concept and How It Relates to Histogram and Summary&lt;/h2&gt;
+&lt;h3 id=&#34;the-sliding-window-concept&#34;&gt;&lt;strong&gt;The Sliding Window Concept&lt;/strong&gt;&lt;/h3&gt;
+&lt;p&gt;A sliding window is a time-window mechanism used to tally how the data changes over a stretch of time. Through a range that keeps moving, it reflects the system&amp;rsquo;s real-time state dynamically. Its characteristics are:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Fixed time range:&lt;/strong&gt; the length of the window is fixed, for example the last 1 minute or 5 minutes.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Real-time updates:&lt;/strong&gt; as time goes on the window slides, old data is pushed out of the window and new data is added to it.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Common uses:&lt;/strong&gt; computing real-time metrics (such as request rate, average, quantiles, etc.).&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;In Prometheus, sliding windows are usually implemented with query functions (such as &lt;code&gt;rate()&lt;/code&gt; and &lt;code&gt;avg_over_time()&lt;/code&gt;).&lt;/p&gt;
-&lt;h3 id=&#34;how-the-sliding-window-relates-to-histogram&#34;&gt;&lt;strong&gt;How the Sliding Window Relates to Histogram&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;how-the-sliding-window-relates-to-histogram&#34;&gt;&lt;strong&gt;How the Sliding Window Relates to Histogram&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;Histogram&amp;rsquo;s data structure:&lt;/strong&gt;&lt;br&gt;
 A Histogram buckets the sample data and records the count for each bucket. Prometheus scrapes these counts periodically.&lt;/p&gt;
@@ -509,8 +509,8 @@ In Prometheus you can apply a sliding window to Histogram data with a query. For
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;how-the-sliding-window-relates-to-summary&#34;&gt;&lt;strong&gt;How the Sliding Window Relates to Summary&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;how-the-sliding-window-relates-to-summary&#34;&gt;&lt;strong&gt;How the Sliding Window Relates to Summary&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;Summary&amp;rsquo;s data structure:&lt;/strong&gt;&lt;br&gt;
 A Summary computes the quantiles directly on the client and reports them to Prometheus. It also records the total sample count and sum.&lt;/p&gt;
@@ -530,14 +530,14 @@ In Prometheus you can apply a sliding window to Summary data with a query. For e
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;where-the-sliding-window-fits&#34;&gt;&lt;strong&gt;Where the Sliding Window Fits&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;where-the-sliding-window-fits&#34;&gt;&lt;strong&gt;Where the Sliding Window Fits&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Real-time monitoring:&lt;/strong&gt; a sliding window suits monitoring the real-time state of the system, such as the request rate and the duration distribution over the last minute.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Anomaly detection:&lt;/strong&gt; with a sliding window you can quickly spot short-lived anomalies (such as a sudden jump in request duration).&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Dynamic analysis:&lt;/strong&gt; a sliding window reflects how the system is trending, rather than a static global statistic.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;summary-2&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;summary-2&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Histogram&lt;/strong&gt; combined with a sliding window can dynamically compute quantiles (such as P95 and P99) and the request duration distribution, which suits monitoring distributed systems.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Summary&lt;/strong&gt; combined with a sliding window can compute simple metrics such as the average, but it is much less flexible on quantiles and does not support multi-instance aggregation.&lt;/li&gt;
 &lt;/ul&gt;

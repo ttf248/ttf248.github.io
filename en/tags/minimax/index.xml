@@ -16,8 +16,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Goal paused · the request was rate limited · send a message to retry
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;According to the reset time of the account I was on at that moment, the next attempt would be possible at midnight Beijing time. If the terminal were still open, I wanted it to pick the work back up by itself after midnight, and to tell me in the window whether it had actually made the schedule. So this time I added a user-level hook to Claude Code 2.1.337 on Windows. When the native retries run out and the current turn finally reports MiniMax&amp;rsquo;s &lt;code&gt;2056&lt;/code&gt;, the hook takes over the waiting. Only one process per session is responsible for timing and for waking it up.&lt;/p&gt;
-&lt;h2 id=&#34;after-the-ten-retries-run-out&#34;&gt;After the Ten Retries Run Out
-&lt;/h2&gt;&lt;p&gt;The first thing I thought of was turning the retry count up. But ordinary rate limiting and exhausted plan quota run on two different time scales. When the server is merely busy for a moment, waiting a little and trying again makes sense. When the plan has hit its cap, I already know roughly when the next attempt can be made. Adding more attempts would only repeat requests between the two windows. Claude Code&amp;rsquo;s native retries still have to handle the other errors as usual, so I attached the fixed-time wait to &lt;code&gt;StopFailure&lt;/code&gt;. This event fires after a turn has finally ended with an API error. The script checks MiniMax&amp;rsquo;s service address, &lt;code&gt;rate_limit&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; at the end of the error body; only when all three match does it schedule the wait. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;after-the-ten-retries-run-out&#34;&gt;After the Ten Retries Run Out&lt;/h2&gt;
+&lt;p&gt;The first thing I thought of was turning the retry count up. But ordinary rate limiting and exhausted plan quota run on two different time scales. When the server is merely busy for a moment, waiting a little and trying again makes sense. When the plan has hit its cap, I already know roughly when the next attempt can be made. Adding more attempts would only repeat requests between the two windows. Claude Code&amp;rsquo;s native retries still have to handle the other errors as usual, so I attached the fixed-time wait to &lt;code&gt;StopFailure&lt;/code&gt;. This event fires after a turn has finally ended with an API error. The script checks MiniMax&amp;rsquo;s service address, &lt;code&gt;rate_limit&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; at the end of the error body; only when all three match does it schedule the wait. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code automatic retry notes&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;StopFailure hook&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;My schedule is Beijing time &lt;strong&gt;00:00, 05:00, 10:00, 15:00, 20:00&lt;/strong&gt;, with an extra ten seconds at each point. A failure at 19:59 waits until 20:00:10. A failure at 21:30 waits until 00:00:10 the next day. The script picks the next reset time of the day directly; eight in the evening to midnight is only four hours apart.&lt;/p&gt;
@@ -30,14 +30,14 @@
 
 &lt;p&gt;Once the time comes, the timer process exits with code 2 and writes a prompt to resume the task to standard error output. Claude Code&amp;rsquo;s &lt;code&gt;asyncRewake&lt;/code&gt; hands that prompt back to the same, still-open interactive session and starts a new round of requests. That round can make use of the existing conversation and tool results, while the actual execution still goes through the session&amp;rsquo;s permission flow. Closing the window ends the wait. In practice &lt;code&gt;claude -p&lt;/code&gt; exits right after the error, so the applicable scenario is the ordinary interactive terminal. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code async hooks&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;what-the-wait-is-bound-to&#34;&gt;What the Wait Is Bound To
-&lt;/h2&gt;&lt;p&gt;The hook is registered only once, in &lt;code&gt;~/.claude/settings.json&lt;/code&gt;. Every time Claude Code enters a final failure, it can call the script once. The script uses two identifiers. &lt;code&gt;session_id&lt;/code&gt; decides which session this wait belongs to, and it is also the scope of the timing lock. &lt;code&gt;prompt_id&lt;/code&gt; records which turn of that session is to be resumed. Each timing plan records the process id, the request identifier, the retry time, and the wake-up flag.&lt;/p&gt;
+&lt;h2 id=&#34;what-the-wait-is-bound-to&#34;&gt;What the Wait Is Bound To&lt;/h2&gt;
+&lt;p&gt;The hook is registered only once, in &lt;code&gt;~/.claude/settings.json&lt;/code&gt;. Every time Claude Code enters a final failure, it can call the script once. The script uses two identifiers. &lt;code&gt;session_id&lt;/code&gt; decides which session this wait belongs to, and it is also the scope of the timing lock. &lt;code&gt;prompt_id&lt;/code&gt; records which turn of that session is to be resumed. Each timing plan records the process id, the request identifier, the retry time, and the wake-up flag.&lt;/p&gt;
 &lt;p&gt;The first version wrote its state per process, evicting stale jobs by comparing the newest prompt. If I retried manually once and hit &lt;code&gt;2056&lt;/code&gt; again, a new timer could pop up before the old one had exited. Now a short lock serializes the plan updates, and a timing lock is held by the single waiting process. Repeat events for the same request return immediately. If I sent a new request myself and it also ended with the quota exhausted while the original plan was still waiting, the new failure updates the request id to be resumed and keeps the already scheduled wake-up time. When the original timer has already exited, the new event takes over. A request that was really woken up leaves a flag behind, so a late repeat event won&amp;rsquo;t start another round. Different sessions each take their own lock.&lt;/p&gt;
 &lt;p&gt;When upgrading, I kept the old process that was already waiting for midnight. When the new version recognizes that leftover record, it lets the old process finish the wait it has already scheduled. After the change, I can still read the time of that wait from the status line.&lt;/p&gt;
-&lt;h2 id=&#34;seeing-in-the-window-that-it-really-is-waiting&#34;&gt;Seeing in the Window That It Really Is Waiting
-&lt;/h2&gt;&lt;p&gt;The first hands-on verification is the easiest one to misjudge. The terminal shows &lt;code&gt;Goal paused&lt;/code&gt; and the cursor returns to the input box, which looks like both retry mechanisms have stopped. Only after checking the processes did I see that &lt;code&gt;StopFailure&lt;/code&gt; had already started a Python timer. Now the scheduled time and a countdown show below the input box, refreshing every five seconds.&lt;/p&gt;
-&lt;h3 id=&#34;terminal-status-line-preview&#34;&gt;Terminal Status Line Preview
-&lt;/h3&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
+&lt;h2 id=&#34;seeing-in-the-window-that-it-really-is-waiting&#34;&gt;Seeing in the Window That It Really Is Waiting&lt;/h2&gt;
+&lt;p&gt;The first hands-on verification is the easiest one to misjudge. The terminal shows &lt;code&gt;Goal paused&lt;/code&gt; and the cursor returns to the input box, which looks like both retry mechanisms have stopped. Only after checking the processes did I see that &lt;code&gt;StopFailure&lt;/code&gt; had already started a Python timer. Now the scheduled time and a countdown show below the input box, refreshing every five seconds.&lt;/p&gt;
+&lt;h3 id=&#34;terminal-status-line-preview&#34;&gt;Terminal Status Line Preview&lt;/h3&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
 	width=&#34;1280&#34;
 	height=&#34;646&#34;
 	
@@ -57,8 +57,8 @@
     &gt;Claude Code status line&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;At first I thought I had to reopen Claude Code. Later I took an already-open session specifically for the verification: first let it report an error, then replaced the user settings from outside. The log shows the session loaded the new configuration. The original window sent the next round of requests and, after receiving &lt;code&gt;2056&lt;/code&gt; once more, the hook picked up the same session on time. The failure rounds that had already ended before the install were not triggered retroactively. So once the configuration has loaded, you can simply type &amp;ldquo;keep going with the task from before&amp;rdquo; in the original window and let the new request enter this flow. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/settings#when-edits-take-effect&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code settings hot reload&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;how-i-verified-it&#34;&gt;How I Verified It
-&lt;/h2&gt;&lt;p&gt;I stood up an Anthropic-compatible mock interface listening only on &lt;code&gt;127.0.0.1&lt;/code&gt;, and started a real Claude Code with a separate &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;, a placeholder token, and a test working directory. The mock interface returns &lt;code&gt;429&lt;/code&gt;, &lt;code&gt;rate_limit_error&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; error verbatim. During the test stage I used &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; and the mock response&amp;rsquo;s &lt;code&gt;X-Should-Retry: false&lt;/code&gt; to reach the final failure early. The production configuration keeps the native retries.&lt;/p&gt;
+&lt;h2 id=&#34;how-i-verified-it&#34;&gt;How I Verified It&lt;/h2&gt;
+&lt;p&gt;I stood up an Anthropic-compatible mock interface listening only on &lt;code&gt;127.0.0.1&lt;/code&gt;, and started a real Claude Code with a separate &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;, a placeholder token, and a test working directory. The mock interface returns &lt;code&gt;429&lt;/code&gt;, &lt;code&gt;rate_limit_error&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; error verbatim. During the test stage I used &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; and the mock response&amp;rsquo;s &lt;code&gt;X-Should-Retry: false&lt;/code&gt; to reach the final failure early. The production configuration keeps the native retries.&lt;/p&gt;
 &lt;p&gt;The test launcher only shortens the script&amp;rsquo;s retry time, while all of the CLI&amp;rsquo;s model requests go through the local mock interface. The first integration test used 3 seconds to verify the wake-up; the final version stretched it to 13 seconds, so the terminal has time to display and refresh the countdown. The mock service only returns a success stream for requests that contain the &lt;code&gt;[MiniMax 2056]&lt;/code&gt; resume marker, and that stream contains a fixed &lt;code&gt;MOCK-RECOVERY-OK&lt;/code&gt;. I watched the terminal, the Claude Code debug log, and the server-side HTTP status at the same time.&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -113,8 +113,8 @@
 &lt;/details&gt;
 
 &lt;p&gt;What this test verifies is that the client does send the request again when the time comes. Whether the real plan has recovered still depends on the quota status MiniMax returns.&lt;/p&gt;
-&lt;h2 id=&#34;configuration-and-script-attachments&#34;&gt;Configuration and Script Attachments
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;configuration-and-script-attachments&#34;&gt;Configuration and Script Attachments&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a href=&#34;settings.json&#34; download=&#34;settings.json&#34;&gt;Download settings.json&lt;/a&gt;. Contains the MiniMax integration, the model mapping, the status line, and the hook; the keys have been replaced with placeholders.&lt;/li&gt;
 &lt;li&gt;&lt;a href=&#34;minimax-retry.py&#34; download=&#34;minimax-retry.py&#34;&gt;Download minimax-retry.py&lt;/a&gt;. Contains the fixed-time wait, the per-session ownership, the context ratios, and the retry receipt.&lt;/li&gt;
 &lt;/ul&gt;
@@ -123,8 +123,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;How do I change the retry logic of local claude code? Right now I use the Minimax plan, which resets the quota automatically every five hours — midnight, 5 a.m., 10 a.m., 3 p.m. and 8 p.m. every day all reset the quota. I want to add fixed-time retry logic on top of the original claude code retry mechanism: when I hit the error that says the quota is gone, the next time slot should automatically start the retry logic again: &lt;code&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/code&gt;&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;blockquote&gt;
@@ -169,16 +169,16 @@
         <description>&lt;p&gt;In the first half of 2026, the two most watched AI names in Hong Kong&amp;rsquo;s secondary market were &lt;strong&gt;Zhipu (2513.HK)&lt;/strong&gt; and &lt;strong&gt;MiniMax-W (0100.HK)&lt;/strong&gt;.&lt;/p&gt;
 &lt;p&gt;From the argument triggered by their inclusion in the Hang Seng TECH Index in late May — &amp;ldquo;are index funds just taking over from the old shareholders?&amp;rdquo; — to high valuations running into the first lock-up expiry window in July, and then to July 10, when the lock-up expiry and a record-size refinancing landed in the same week and both stocks slumped: in barely two months they ran through the most classic Hong Kong new-economy playbook — &amp;ldquo;scarcity premium → index catalyst → unlock-driven expansion of supply → discounted refinancing&amp;rdquo; — from start to finish.&lt;/p&gt;
 &lt;p&gt;I tracked these three nodes in three separate posts on this site before; this time I&amp;rsquo;ve merged them into one complete review, so that the &lt;strong&gt;index rules, lock-up supply, and refinancing terms&lt;/strong&gt; can all be settled in one pass.&lt;/p&gt;
-&lt;h2 id=&#34;act-one-inclusion-in-the-hang-seng-tech-index-is-a-rules-confirmation-not-taking-over-from-the-old-shareholders&#34;&gt;Act One: Inclusion in the Hang Seng TECH Index Is a Rules Confirmation, Not &amp;ldquo;Taking Over From the Old Shareholders&amp;rdquo;
-&lt;/h2&gt;&lt;p&gt;On May 22, 2026, the Hang Seng Indexes Company announced the results of its quarterly review (effective June 8): Zhipu (2513.HK) and MiniMax-W (0100.HK) were included, while Kingdee International (0268.HK) and Kingsoft (3888.HK) were removed.&lt;/p&gt;
+&lt;h2 id=&#34;act-one-inclusion-in-the-hang-seng-tech-index-is-a-rules-confirmation-not-taking-over-from-the-old-shareholders&#34;&gt;Act One: Inclusion in the Hang Seng TECH Index Is a Rules Confirmation, Not &amp;ldquo;Taking Over From the Old Shareholders&amp;rdquo;&lt;/h2&gt;
+&lt;p&gt;On May 22, 2026, the Hang Seng Indexes Company announced the results of its quarterly review (effective June 8): Zhipu (2513.HK) and MiniMax-W (0100.HK) were included, while Kingdee International (0268.HK) and Kingsoft (3888.HK) were removed.&lt;/p&gt;
 &lt;p&gt;The most common question at the time was this: neither company had even got through its first lock-up period, so did inclusion in the Hang Seng TECH Index force index funds to buy at the high? Take the methodology apart and the accusation doesn&amp;rsquo;t hold up:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;There is no &amp;ldquo;must have passed the lock-up period&amp;rdquo; clause in the Hang Seng TECH rules&lt;/strong&gt;: as long as a company meets the Main Board listing criteria, the technology theme screening (R&amp;amp;D expense ratio ≥5% or revenue growth ≥10%) and the market-cap ranking requirements, it qualifies for inclusion.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;The initial weights are extremely low&lt;/strong&gt;: on the simulated basis of May 20, 2026, Zhipu&amp;rsquo;s free-float factor was 8% and its adjusted weight only &lt;strong&gt;0.53%&lt;/strong&gt;; MiniMax&amp;rsquo;s free-float factor was 6% and its weight only &lt;strong&gt;0.36%&lt;/strong&gt; — the two together are under 1%. The passive buying is certain, but it is a long way from &amp;ldquo;a huge handover&amp;rdquo;, let alone anything that could turn locked-up shares into sellable inventory.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;What really pushed them up to high valuations was &lt;strong&gt;an extremely thin free float plus the scarcity of a pure-play large-model listing in Hong Kong&lt;/strong&gt;. Taking a rough calculation at the June 18, 2026 close, Zhipu (HK$2,094) briefly pushed its total market cap to around &lt;strong&gt;HK$922 billion&lt;/strong&gt; (2025 revenue RMB 724.3 million, a price-to-sales ratio in the thousands); MiniMax (HK$497.6) was worth roughly &lt;strong&gt;HK$154 billion&lt;/strong&gt; (2025 revenue US$79.038 million, likewise hundreds of times sales). This stopped being pricing on the earnings of the day a long time ago; the market was pricing today against a &amp;ldquo;2030 Chinese AI infrastructure platform&amp;rdquo;.&lt;/p&gt;
-&lt;h2 id=&#34;act-two-the-july-lock-up-expiry--the-first-real-test-of-the-thin-float-scarcity-premium&#34;&gt;Act Two: The July Lock-Up Expiry — The First Real Test of the Thin-Float Scarcity Premium
-&lt;/h2&gt;&lt;p&gt;When the float is this thin, a small amount of buying can push the price to the clouds; once the lock-up expiry puts potential supply on the market, liquidity has to be repriced. The scale of the unlock the two faced in July 2026 was entirely different:&lt;/p&gt;
+&lt;h2 id=&#34;act-two-the-july-lock-up-expiry--the-first-real-test-of-the-thin-float-scarcity-premium&#34;&gt;Act Two: The July Lock-Up Expiry — The First Real Test of the Thin-Float Scarcity Premium&lt;/h2&gt;
+&lt;p&gt;When the float is this thin, a small amount of buying can push the price to the clouds; once the lock-up expiry puts potential supply on the market, liquidity has to be repriced. The scale of the unlock the two faced in July 2026 was entirely different:&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -204,8 +204,8 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;The sheer gap in unlock scale showed up directly in the price divergence of July 8–9: Zhipu rose sharply on both July 8 and 9 (&lt;code&gt;+13.35%&lt;/code&gt;, &lt;code&gt;+11.34%&lt;/code&gt;), while MiniMax, facing a theoretical unlock cap of nearly half its share capital, slumped &lt;strong&gt;&lt;code&gt;-17.98%&lt;/code&gt;&lt;/strong&gt; in a single day on July 9.&lt;/p&gt;
-&lt;h2 id=&#34;act-three-the-unlock-collides-with-a-record-size-refinancing-and-the-market-starts-doing-the-per-share-dilution-math&#34;&gt;Act Three: The Unlock Collides With a Record-Size Refinancing, and the Market Starts Doing the Per-Share Dilution Math
-&lt;/h2&gt;&lt;p&gt;Immediately afterwards, on July 9–10, the two companies both threw out Hong Kong refinancing plans far beyond their IPO scale in virtually the same week. At the close on July 10, Zhipu crashed &lt;strong&gt;&lt;code&gt;-19.29%&lt;/code&gt;&lt;/strong&gt; (closing at HK$1,640, on turnover of about HK$13.260 billion), while MiniMax fell &lt;strong&gt;&lt;code&gt;-9.68%&lt;/code&gt;&lt;/strong&gt; (closing at HK$268.6, on turnover of about HK$3.594 billion).&lt;/p&gt;
+&lt;h2 id=&#34;act-three-the-unlock-collides-with-a-record-size-refinancing-and-the-market-starts-doing-the-per-share-dilution-math&#34;&gt;Act Three: The Unlock Collides With a Record-Size Refinancing, and the Market Starts Doing the Per-Share Dilution Math&lt;/h2&gt;
+&lt;p&gt;Immediately afterwards, on July 9–10, the two companies both threw out Hong Kong refinancing plans far beyond their IPO scale in virtually the same week. At the close on July 10, Zhipu crashed &lt;strong&gt;&lt;code&gt;-19.29%&lt;/code&gt;&lt;/strong&gt; (closing at HK$1,640, on turnover of about HK$13.260 billion), while MiniMax fell &lt;strong&gt;&lt;code&gt;-9.68%&lt;/code&gt;&lt;/strong&gt; (closing at HK$268.6, on turnover of about HK$3.594 billion).&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -249,13 +249,13 @@
 &lt;li&gt;&lt;strong&gt;Three prices that cannot be conflated&lt;/strong&gt;: the thin-float transaction price in the secondary market, the discounted placement price to institutions, and the convertible bond conversion price (which embeds a bond floor and an option) correspond to completely different risk-return structures; a high marginal transaction price cannot simply be read as the company&amp;rsquo;s fair value.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Where the burn ends&lt;/strong&gt;: this round of the AI bull market is essentially a &amp;ldquo;spending bull&amp;rdquo; — the compute supply chain selling shovels at the front end of the big players&amp;rsquo; capital expenditure pocketed real cash first (see &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/en/p/ai-semiconductor-supply-chain-and-memory-cycle/&#34; &gt;AI Compute and the Semiconductor Supply Chain: Who Is Collecting Rent and Who Is Carrying the Cycle&lt;/a&gt;); on the application side, so far only &lt;strong&gt;coding agents&lt;/strong&gt; (such as Claude Code and Codex) have proven a closed loop of high-ticket enterprise payment. If standalone large-model companies cannot show that a fresh hundred-billion raise buys sustainable gross margin and cash flow, every high-priced refinancing will pull the valuation back toward reality.&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;final-thoughts&#34;&gt;Final Thoughts
-&lt;/h2&gt;&lt;p&gt;Looking back at the violent repricing of Zhipu and MiniMax over these two months, it holds up a clear mirror for every new Hong Kong AI listing: &lt;strong&gt;inclusion in an index is about the rules, a short-term spike is about thin-float scarcity, lock-ups and placements are about real supply, and how much market cap you can actually hold depends on when cash flow can catch up with the compute bill.&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;final-thoughts&#34;&gt;Final Thoughts&lt;/h2&gt;
+&lt;p&gt;Looking back at the violent repricing of Zhipu and MiniMax over these two months, it holds up a clear mirror for every new Hong Kong AI listing: &lt;strong&gt;inclusion in an index is about the rules, a short-term spike is about thin-float scarcity, lock-ups and placements are about real supply, and how much market cap you can actually hold depends on when cash flow can catch up with the compute bill.&lt;/strong&gt;&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;This article is only my own compilation and observations based on publicly disclosed documents, and does not constitute investment advice.&lt;/p&gt;
 &lt;/blockquote&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/methodologies/IM_hsteche.pdf&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Hang Seng TECH Index Methodology&lt;/a&gt; and &lt;a class=&#34;link&#34; href=&#34;https://www.hsi.com.hk/static/uploads/contents/zh_cn/news/pressRelease/20260522T174500.pdf&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Quarterly Review Announcement of May 22, 2026&lt;/a&gt;&lt;/li&gt;
@@ -277,8 +277,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;integration-note-and-original-prompt&#34;&gt;Integration Note and Original Prompt
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;integration-note-and-original-prompt&#34;&gt;Integration Note and Original Prompt&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;This article merges and rewrites three earlier Hong Kong posts on this site that tracked Zhipu and MiniMax (the &lt;code&gt;2026/05/22&lt;/code&gt; post on Zhipu and MiniMax entering the Hang Seng TECH Index, where the rules and the passive buying are two different things; the &lt;code&gt;2026/06/21&lt;/code&gt; post on the AI spending bull running into the lock-up window; and the original draft of this piece); the first two older posts have since been cleaned up and deleted.&lt;/li&gt;
 &lt;li&gt;The original prompts are summarized as follows:
 &lt;blockquote&gt;
@@ -309,8 +309,8 @@
 &lt;p&gt;One is performance optimization. It naturally comes with metrics, and it&amp;rsquo;s best if it can also automatically retest. You tell the agent: the interface P95 needs to be reduced to a certain value, the first-screen rendering needs to be controlled within a certain number of milliseconds, the bundle size needs to be reduced to a certain number of KB, and regression tests must not fail. After each round of changes, it runs a benchmark, profile, or stress test; if the target isn&amp;rsquo;t met, it continues to look for bottlenecks. Here, the human&amp;rsquo;s value is not to check which line was changed each time, but to first provide verifiable acceptance metrics, and then judge at key checkpoints whether &amp;ldquo;this optimization has changed the business semantics.&amp;rdquo;&lt;/p&gt;
 &lt;p&gt;Another one is UI refactoring. The premise is having clear design specs, ideally achieving a 1:1 restoration. Without design specs, people keep getting pulled back into trivial judgments like &amp;ldquo;this margin is off,&amp;rdquo; &amp;ldquo;this color feels wrong,&amp;rdquo; &amp;ldquo;this interaction doesn&amp;rsquo;t feel right.&amp;rdquo; With design specs, AI&amp;rsquo;s loop can converge around screenshots, DOM, styles, and visual differences. People don&amp;rsquo;t need to chase every CSS adjustment, but they are responsible for the final interface.&lt;/p&gt;
 &lt;p&gt;The common ground between these two scenarios is that the deliverable is not just a vague &amp;ldquo;do it better.&amp;rdquo; Performance optimization has numbers, UI redesigns have design mockups. The loop works not because the AI is more obedient, but because the task itself has comparable goals.&lt;/p&gt;
-&lt;h2 id=&#34;multica-is-like-a-collaboration-board&#34;&gt;Multica Is Like a Collaboration Board
-&lt;/h2&gt;&lt;p&gt;At the conference venue, I also ran into people from the open-source community introducing their projects, among which Multica was quite interesting. When I looked it up afterward, I found that it isn&amp;rsquo;t a brand-new monolithic coding agent, but rather a layer that connects tools such as Claude Code, Codex, GitHub Copilot CLI, OpenCode, Gemini, Kimi, and Cursor Agent into a unified task collaboration layer.&lt;/p&gt;
+&lt;h2 id=&#34;multica-is-like-a-collaboration-board&#34;&gt;Multica Is Like a Collaboration Board&lt;/h2&gt;
+&lt;p&gt;At the conference venue, I also ran into people from the open-source community introducing their projects, among which Multica was quite interesting. When I looked it up afterward, I found that it isn&amp;rsquo;t a brand-new monolithic coding agent, but rather a layer that connects tools such as Claude Code, Codex, GitHub Copilot CLI, OpenCode, Gemini, Kimi, and Cursor Agent into a unified task collaboration layer.&lt;/p&gt;
 &lt;p&gt;In its README, agent is described as a teammate: it can be assigned issues, report blockers, update status, and also appear on the kanban board, in comments, and across the task lifecycle. More specifically in the docs: agent is a first-class member of the workspace, can be assigned issues, speak in comments, and be mentioned with &lt;code&gt;@&lt;/code&gt;; when creating an agent, you can choose the underlying AI coding tool behind it, and configure instructions, model, environment variables, CLI arguments, visibility, and concurrency limits.&lt;/p&gt;
 &lt;p&gt;This turns &amp;ldquo;which model to use&amp;rdquo; from a temporary choice in a single prompt into a role configuration in team collaboration.&lt;/p&gt;
 &lt;p&gt;The most interesting aspect of it is not the phrase &amp;ldquo;multi-agent&amp;rdquo; itself, but rather the ability to assign different roles to different agents. For example, one agent can use a cheap model to handle repetitive fixes, another can use a more powerful model to make architectural judgments, and a third can focus solely on code review without making any changes; combined with mechanisms like Squad, a leader agent can route tasks to the appropriate members based on the content of the issue.&lt;/p&gt;
@@ -318,8 +318,8 @@
 &lt;p&gt;If a company is really going to implement AI to write code, this difference matters.&lt;/p&gt;
 &lt;p&gt;Now model prices vary, and so do their capability boundaries. Using the most expensive closed-source model for every task doesn&amp;rsquo;t necessarily keep costs under control; using cheap models for every task may push costs to the back end through rework and missed reviews. A more realistic approach is layering: low-risk, repetitive, clearly bounded work goes to cheap models first; critical changes, architectural trade-offs, and final review are reserved for stronger models or humans.&lt;/p&gt;
 &lt;p&gt;Using closed-source strong models for review is, I think, a good position. Review is not just &amp;ldquo;picking out grammatical errors&amp;rdquo; — it requires examining whether requirements have been corrupted, whether boundaries have been crossed, whether tests only cover the surface, and whether commit messages conceal risks. This type of task demands more judgment, but the call frequency may not be as high as during the implementation phase, making the cost accounting easier to accept.&lt;/p&gt;
-&lt;h2 id=&#34;less-human-involvement-does-not-mean-less-human-accountability&#34;&gt;Less Human Involvement Does Not Mean Less Human Accountability
-&lt;/h2&gt;&lt;p&gt;There&amp;rsquo;s a point from the roundtable discussion that I really agree with: the code is written by AI, but the code is submitted by humans.&lt;/p&gt;
+&lt;h2 id=&#34;less-human-involvement-does-not-mean-less-human-accountability&#34;&gt;Less Human Involvement Does Not Mean Less Human Accountability&lt;/h2&gt;
+&lt;p&gt;There&amp;rsquo;s a point from the roundtable discussion that I really agree with: the code is written by AI, but the code is submitted by humans.&lt;/p&gt;
 &lt;p&gt;This sentence sounds like a reminder of responsibility, but it is also a principle of process design. AI can write code, modify code, run tests, generate PR descriptions, and even have another model review it first. But the person who ultimately merges the code into the main branch cannot say, &amp;ldquo;This was written by AI, it has nothing to do with me.&amp;rdquo;&lt;/p&gt;
 &lt;p&gt;What a company needs is not who is typing characters on a keyboard, but who takes responsibility for the result. Once you submit, it means you are willing to take responsibility for the business semantics, risk boundaries, test evidence, and rollback plan of this change. The deeper AI&amp;rsquo;s involvement, the less ambiguous this matter can be.&lt;/p&gt;
 &lt;p&gt;So loop engineering is not about completely removing people from the process. It&amp;rsquo;s more about rearranging where people fit in:&lt;/p&gt;
@@ -332,8 +332,8 @@
 &lt;p&gt;This is also why I connect seemingly scattered elements such as goals, performance metrics, design specs, and Multica together. They all advance, externalize, and structure human judgment. Humans participate a little less, but in more critical positions.&lt;/p&gt;
 &lt;p&gt;If this isn&amp;rsquo;t done well, it turns into another kind of inefficiency: AI produces a lot, humans can&amp;rsquo;t review it all, and the team ends up merging code based on &amp;ldquo;it feels about right.&amp;rdquo; When something goes wrong, the blame gets pushed onto AI. That&amp;rsquo;s not engineering—that&amp;rsquo;s just chaos with a different producer.&lt;/p&gt;
 &lt;p&gt;The loop that&amp;rsquo;s really worth pursuing is not about letting AI keep writing, but about making sure that every round of writing, modification, testing, and review can come back to the same acceptance checklist. Human work shifts from &amp;ldquo;watching it write&amp;rdquo; to &amp;ldquo;defining what counts as good, checking whether the evidence is sufficient, and taking responsibility for submissions.&amp;rdquo; That might be exactly where the term loop engineering has kept me thinking.&lt;/p&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://github.com/multica-ai/multica&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Multica GitHub README&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://multica.ai/docs/agents&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -348,8 +348,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;$blog-writer attended the Minimax offline developer conference yesterday. There&amp;rsquo;s something that has been on my mind—loop engineering. Recently I&amp;rsquo;ve been developing with codex and also enjoy using goals. I&amp;rsquo;ve written articles about goals before and discovered two scenarios where they fit best: performance optimization, where you directly provide the required performance metrics, and UI refactoring, where you provide design drafts and require 1:1 restoration. Going back to loop engineering mentioned at the beginning—programming in the AI era. Since AI productivity far exceeds that of humans, the speed of human review simply cannot keep up with the speed of AI output. However, with current vibe coding, many decisions still require human involvement. Once human participation increases, the entire process becomes difficult to fully automate. The concept of loop engineering is more about reducing the degree of human involvement. I also met people from the open-source community who came to present their projects. One project was quite interesting—Multica. Check out the relevant materials and briefly introduce it. Apart from its design philosophy, the most interesting aspect is that different models are given different identities, which can effectively leverage various large models. After all, model prices vary nowadays, and using closed-source models for review is a good idea. Regarding the implementation of AI code in companies, during the roundtable discussion, there was a consensus on one point: the code is written by AI, but the code is submitted by humans. You need to be responsible for the code you submit, which reflects your sense of responsibility and your attitude toward doing things. You can&amp;rsquo;t just say it was written by AI and has nothing to do with you.&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;
@@ -364,8 +364,8 @@
         <description>&lt;p&gt;Lately I have been migrating some peripheral work over to &lt;code&gt;MiniMax&lt;/code&gt; and local models, and the picture has actually become clearer than it was at the start: a lot of tasks do not require the strongest model to get done — what they require is not putting every model behind the same desk and comparing them.&lt;/p&gt;
 &lt;p&gt;I used to be the sort to ask &amp;ldquo;how strong is this model?&amp;rdquo; Now I would rather ask two things first: how expensive is it when this piece of work goes wrong, and how much does it cost to run it a hundred times over. Once those answers change, the positions of low-cost models, local models and flagship models change with them.&lt;/p&gt;
 &lt;p&gt;Complex coding, long-chain reasoning and breaking down fuzzy requirements should still go to the stronger models; data cleaning, rewriting documents, first-pass screening of material and fixed-format conversion are actually better suited to cheap models and local models. They are not necessarily clever enough to take on an entire project, but they are well suited to catching the kind of work that is not worth a human doing by hand, over and over.&lt;/p&gt;
-&lt;h2 id=&#34;split-the-risk-first-then-split-the-models&#34;&gt;Split the Risk First, Then Split the Models
-&lt;/h2&gt;&lt;p&gt;When people talk about large models, the tasks they have in mind by default are the hardest tier of all.&lt;/p&gt;
+&lt;h2 id=&#34;split-the-risk-first-then-split-the-models&#34;&gt;Split the Risk First, Then Split the Models&lt;/h2&gt;
+&lt;p&gt;When people talk about large models, the tasks they have in mind by default are the hardest tier of all.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;Writing complex engineering code on their own&lt;/li&gt;
 &lt;li&gt;Tearing apart an entire system in one go&lt;/li&gt;
@@ -388,12 +388,12 @@
 &lt;li&gt;Cost low enough that you are willing to use it again and again&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;That is why I am not that keen on simply calling them &amp;ldquo;weak models&amp;rdquo; any more. The more accurate way to put it is: they suit low-risk, highly repetitive, clearly bounded desks; they do not suit high-risk, long-chain desks where the requirements have not yet taken shape.&lt;/p&gt;
-&lt;h2 id=&#34;minimax-is-a-good-fit-for-the-peripheral-work-first&#34;&gt;MiniMax Is a Good Fit for the Peripheral Work First
-&lt;/h2&gt;&lt;p&gt;Let&amp;rsquo;s start with &lt;code&gt;MiniMax&lt;/code&gt;.&lt;/p&gt;
+&lt;h2 id=&#34;minimax-is-a-good-fit-for-the-peripheral-work-first&#34;&gt;MiniMax Is a Good Fit for the Peripheral Work First&lt;/h2&gt;
+&lt;p&gt;Let&amp;rsquo;s start with &lt;code&gt;MiniMax&lt;/code&gt;.&lt;/p&gt;
 &lt;p&gt;The official positioning of &lt;code&gt;MiniMax-M2.5&lt;/code&gt; is actually very high — the press release and the open platform documentation both push it towards programming, tool calling, search and office productivity, and even stress advantages in speed and price. I don&amp;rsquo;t disbelieve these claims completely, but I would rather take them apart and look at them.&lt;/p&gt;
 &lt;p&gt;For me, what &lt;code&gt;MiniMax&lt;/code&gt; is genuinely smooth at is not &amp;ldquo;the most complex development tasks&amp;rdquo;, but the following:&lt;/p&gt;
-&lt;h3 id=&#34;data-cleaning&#34;&gt;Data Cleaning
-&lt;/h3&gt;&lt;p&gt;A lot of data cleaning, stripped down, is just manual labour on semi-structured text.&lt;/p&gt;
+&lt;h3 id=&#34;data-cleaning&#34;&gt;Data Cleaning&lt;/h3&gt;
+&lt;p&gt;A lot of data cleaning, stripped down, is just manual labour on semi-structured text.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;Normalising names&lt;/li&gt;
 &lt;li&gt;Field mapping&lt;/li&gt;
@@ -402,29 +402,29 @@
 &lt;li&gt;Filling in missing table fields&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;What this kind of work fears most is not the model being &amp;ldquo;dumb&amp;rdquo;, but the format being unstable and the output diverging. As long as the model can behave itself and spit out results in &lt;code&gt;JSON&lt;/code&gt;, as a table, or in a fixed template, that is actually enough. Strong models can of course do it too, but taking the most expensive tier of model to wash fields is often not worth it.&lt;/p&gt;
-&lt;h3 id=&#34;documentation-writing&#34;&gt;Documentation Writing
-&lt;/h3&gt;&lt;p&gt;Documentation work is annoying — not hard, annoying.&lt;/p&gt;
+&lt;h3 id=&#34;documentation-writing&#34;&gt;Documentation Writing&lt;/h3&gt;
+&lt;p&gt;Documentation work is annoying — not hard, annoying.&lt;/p&gt;
 &lt;p&gt;When the interface changes, the process changes or a field is modified, the docs have to change with it. This process does not really need the model to be creatively strong; what it needs even more is for the model not to improvise, not to turn something that was already precise into something that is only half true.&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;MiniMax&lt;/code&gt; often handles this kind of work more reliably than you might expect. Especially once you have the context prepared, it behaves more like a documentation assistant who can get things done than like a real engineer.&lt;/p&gt;
-&lt;h3 id=&#34;searching-for-proposal-materials&#34;&gt;Searching for Proposal Materials
-&lt;/h3&gt;&lt;p&gt;The official team is pushing search and tool calling too, and the direction is fine.&lt;/p&gt;
+&lt;h3 id=&#34;searching-for-proposal-materials&#34;&gt;Searching for Proposal Materials&lt;/h3&gt;
+&lt;p&gt;The official team is pushing search and tool calling too, and the direction is fine.&lt;/p&gt;
 &lt;p&gt;Most of the time we are not asking the model to &amp;ldquo;invent an answer out of thin air&amp;rdquo;; we are asking it to fetch web pages, documents, announcements and material first, and then tidy them up on the way. In this scenario, the value of cheap models like &lt;code&gt;MiniMax&lt;/code&gt; is obvious, because searching, summarising and integrating have always been high-frequency odd jobs.&lt;/p&gt;
 &lt;p&gt;So my actual view is: &lt;code&gt;MiniMax&lt;/code&gt; is not &amp;ldquo;not good enough&amp;rdquo; — it is simply better suited to picking up the dirty, tiring and repetitive work in a production pipeline first. Let it do the odds and ends and it is often competent; ask it to take on an entire engineering project and the odds of disappointment go up.&lt;/p&gt;
-&lt;h2 id=&#34;the-value-of-local-models-is-bringing-batch-work-back&#34;&gt;The Value of Local Models Is Bringing Batch Work Back
-&lt;/h2&gt;&lt;p&gt;Looking one level further down, local deployment follows the same logic.&lt;/p&gt;
+&lt;h2 id=&#34;the-value-of-local-models-is-bringing-batch-work-back&#34;&gt;The Value of Local Models Is Bringing Batch Work Back&lt;/h2&gt;
+&lt;p&gt;Looking one level further down, local deployment follows the same logic.&lt;/p&gt;
 &lt;p&gt;The moment people mention local models, they cannot help asking one question: can it replace the flagship cloud models?&lt;/p&gt;
 &lt;p&gt;I think the question is off from the very start.&lt;/p&gt;
 &lt;p&gt;The practical value of a local model around &lt;code&gt;12B&lt;/code&gt; is not proving that you can also do flagship-level tasks; it is bringing the stable, repetitive, sensitive, low-margin but high-frequency work back home.&lt;/p&gt;
-&lt;h3 id=&#34;translation&#34;&gt;Translation
-&lt;/h3&gt;&lt;p&gt;This is one of the scenarios local models are smoothest at.&lt;/p&gt;
+&lt;h3 id=&#34;translation&#34;&gt;Translation&lt;/h3&gt;
+&lt;p&gt;This is one of the scenarios local models are smoothest at.&lt;/p&gt;
 &lt;p&gt;The official &lt;code&gt;Qwen2.5&lt;/code&gt; blog explicitly mentions enhancements to long-text generation, structured data understanding and &lt;code&gt;JSON&lt;/code&gt; output, and support for more than &lt;code&gt;29&lt;/code&gt; languages. That combination is naturally suited to work like translation, bilingual rewriting, format unification and terminology normalisation.&lt;/p&gt;
 &lt;p&gt;Technical documentation, field descriptions, product introductions, interface comments — these things usually have a stable structure and fixed terminology. Local models may not produce the most elegant translation, but they are usually good enough.&lt;/p&gt;
-&lt;h3 id=&#34;data-cleaning-1&#34;&gt;Data Cleaning
-&lt;/h3&gt;&lt;p&gt;This is also where local models feel especially practical.&lt;/p&gt;
+&lt;h3 id=&#34;data-cleaning-1&#34;&gt;Data Cleaning&lt;/h3&gt;
+&lt;p&gt;This is also where local models feel especially practical.&lt;/p&gt;
 &lt;p&gt;There are plenty of spreadsheets, documents and business materials you would rather not throw at the cloud. Internal data, customer records, meeting minutes, half-finished proposals — once privacy and permissions are involved, running them locally puts a lot of people&amp;rsquo;s minds at ease.&lt;/p&gt;
 &lt;p&gt;At that point, what a local model around &lt;code&gt;12B&lt;/code&gt; means is not &amp;ldquo;how smart it is&amp;rdquo;, but &amp;ldquo;it is on my machine, and it can reliably finish this kind of dirty work&amp;rdquo;.&lt;/p&gt;
-&lt;h3 id=&#34;fixed-format-rewriting&#34;&gt;Fixed-Format Rewriting
-&lt;/h3&gt;&lt;p&gt;For example:&lt;/p&gt;
+&lt;h3 id=&#34;fixed-format-rewriting&#34;&gt;Fixed-Format Rewriting&lt;/h3&gt;
+&lt;p&gt;For example:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;Cleaning meeting minutes up into a fixed template&lt;/li&gt;
 &lt;li&gt;Cleaning product titles into a unified naming convention&lt;/li&gt;
@@ -433,8 +433,8 @@
 &lt;/ul&gt;
 &lt;p&gt;The characteristics of this kind of task are all consistent: clear rules, large batches, high repetition, little value per instance — but a nagging total volume.&lt;/p&gt;
 &lt;p&gt;This is exactly the work local models are best meant to do.&lt;/p&gt;
-&lt;h2 id=&#34;can-a-3060-12gb-really-run-a-model-around-12b&#34;&gt;Can a 3060 12GB Really Run a Model Around 12B?
-&lt;/h2&gt;&lt;p&gt;I would rather write about this one realistically: &lt;code&gt;it can run it, but don&#39;t get too carried away.&lt;/code&gt;&lt;/p&gt;
+&lt;h2 id=&#34;can-a-3060-12gb-really-run-a-model-around-12b&#34;&gt;Can a 3060 12GB Really Run a Model Around 12B?&lt;/h2&gt;
+&lt;p&gt;I would rather write about this one realistically: &lt;code&gt;it can run it, but don&#39;t get too carried away.&lt;/code&gt;&lt;/p&gt;
 &lt;p&gt;Google has given a very useful VRAM table in the official &lt;code&gt;Gemma 3&lt;/code&gt; documentation. &lt;code&gt;Gemma 3 12B&lt;/code&gt; roughly needs:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;About &lt;code&gt;20 GB&lt;/code&gt; of VRAM to load the full-precision version&lt;/li&gt;
@@ -455,8 +455,8 @@
 &lt;p&gt;Besides, the official &lt;code&gt;Qwen2.5-14B-Instruct-GGUF&lt;/code&gt; repository itself ships several quantisation formats, which actually makes the thinking very clear: models at this tier were built to be adapted to the local inference ecosystem in the first place.&lt;/p&gt;
 &lt;p&gt;So my conclusion has never been &amp;ldquo;a 3060 12GB can easily handle a 12B model&amp;rdquo;, but rather:&lt;/p&gt;
 &lt;p&gt;It can get a model of this kind up and running, but it is more suited to work with low expectations, high repetition and heavy privacy requirements. Spelling out that boundary is more useful than simply asking &amp;ldquo;can a 3060 handle 12B&amp;rdquo;.&lt;/p&gt;
-&lt;h2 id=&#34;cheap-models-and-local-models-save-more-than-just-api-money&#34;&gt;Cheap Models and Local Models Save More Than Just API Money
-&lt;/h2&gt;&lt;p&gt;When people discuss this, the first reaction is always about saving money.&lt;/p&gt;
+&lt;h2 id=&#34;cheap-models-and-local-models-save-more-than-just-api-money&#34;&gt;Cheap Models and Local Models Save More Than Just API Money&lt;/h2&gt;
+&lt;p&gt;When people discuss this, the first reaction is always about saving money.&lt;/p&gt;
 &lt;p&gt;Saving money is of course important. But I think the bigger value is that you start daring to hand over all those peripheral jobs you used to be too lazy to do.&lt;/p&gt;
 &lt;p&gt;In the past you might not have written a dedicated script just to clean a few hundred rows of data. You would not have manually adjusted dozens of pages of mixed Chinese and English material, bit by bit, just to unify the formatting. And you certainly would not have read through every web page one by one and then organised it, just to gather material for an ad-hoc proposal.&lt;/p&gt;
 &lt;p&gt;That is different now.&lt;/p&gt;
@@ -464,14 +464,14 @@
 &lt;p&gt;That is the most realistic change in my eyes.&lt;/p&gt;
 &lt;p&gt;Strong models take on the hard battles, low-cost models do the odd jobs, local models provide the fallback and the batch processing.&lt;/p&gt;
 &lt;p&gt;Split up that way, the whole workflow finally runs smoothly.&lt;/p&gt;
-&lt;h2 id=&#34;conclusion&#34;&gt;Conclusion
-&lt;/h2&gt;&lt;p&gt;So the conclusion is not &amp;ldquo;don&amp;rsquo;t use weak models&amp;rdquo;, but don&amp;rsquo;t let one model take on the entire world.&lt;/p&gt;
+&lt;h2 id=&#34;conclusion&#34;&gt;Conclusion&lt;/h2&gt;
+&lt;p&gt;So the conclusion is not &amp;ldquo;don&amp;rsquo;t use weak models&amp;rdquo;, but don&amp;rsquo;t let one model take on the entire world.&lt;/p&gt;
 &lt;p&gt;Models like &lt;code&gt;MiniMax&lt;/code&gt; are not suited to being thrown head-first at complex engineering, fuzzy requirements and multi-turn reasoning; but hand them data cleaning, documentation writing and searching for proposal materials, and they are often quite comfortable.&lt;/p&gt;
 &lt;p&gt;The same goes for local models around &lt;code&gt;12B&lt;/code&gt;. They exist not to prove &amp;ldquo;I no longer need the cloud flagship&amp;rdquo;, but to honestly move some stable, repetitive, sensitive, high-volume work back onto your own machine.&lt;/p&gt;
 &lt;p&gt;Plainly put, the most valuable thing about a low-cost model is not that it proves to you that it can also do the strong model&amp;rsquo;s work, but that a pile of peripheral jobs — the ones you were too lazy to do, too stingy to pay for, and kept doing over and over — finally have someone to take them on.&lt;/p&gt;
 &lt;p&gt;Put them at the right desk and they have real-world value.&lt;/p&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.minimax.io/news/minimax-m25&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;MiniMax M2.5: Built for Real-World Productivity&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://platform.minimaxi.com/docs/guides/text-generation&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -486,8 +486,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;minimax&amp;rsquo;s large model is weak in capability, to be sure, but doing some data cleaning work, documentation writing and searching for proposal materials is still fine; by the same logic, deploying a large model locally to do some translation work and data cleaning work is also good — the model&amp;rsquo;s parameter count is around 12b, and a local 3060 12GB graphics card can handle it too&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;

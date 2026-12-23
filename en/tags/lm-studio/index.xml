@@ -16,11 +16,11 @@
     &gt;&lt;strong&gt;Strata&lt;/strong&gt;&lt;/a&gt; (&lt;code&gt;Niko1221/Strata&lt;/code&gt;) has been picking up heat fast. Many people used to Ollama and LM Studio are confused at first: the model I want to run is sitting right there on Hugging Face, with &lt;code&gt;safetensors&lt;/code&gt; and community-converted GGUF files, so why can&amp;rsquo;t Strata just pull it down and run it? Does every model it can use have to be adapted separately?&lt;/p&gt;
 &lt;p&gt;Let me give the conclusion first: &lt;strong&gt;from the model architecture side, yes, the engine has to adapt each one; from the weight-file side, the model is still hosted on Hugging Face, but you can&amp;rsquo;t just drag any generic GGUF or bare weights in and start it directly.&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;This is not Strata failing at compatibility. It is a deliberate choice: to run 10-billion- to 100-billion-parameter sparse MoE (Mixture-of-Experts) models on consumer hardware, Strata gave up the &amp;ldquo;universal loader&amp;rdquo; path.&lt;/p&gt;
-&lt;h2 id=&#34;1-model-adaptation-why-cant-it-use-a-bare-hugging-face-model-directly&#34;&gt;1. Model Adaptation: Why Can&amp;rsquo;t It Use a Bare Hugging Face Model Directly?
-&lt;/h2&gt;&lt;p&gt;In the &lt;code&gt;llama.cpp&lt;/code&gt; ecosystem, everyone has developed an intuition: once a model has been converted to &lt;code&gt;.gguf&lt;/code&gt;, hand it to LM Studio or Ollama and it will basically run. But one blunt line from the Strata repository discussions says it plainly: &lt;strong&gt;GGUF is just a container format, not a universal architecture adapter.&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;1-model-adaptation-why-cant-it-use-a-bare-hugging-face-model-directly&#34;&gt;1. Model Adaptation: Why Can&amp;rsquo;t It Use a Bare Hugging Face Model Directly?&lt;/h2&gt;
+&lt;p&gt;In the &lt;code&gt;llama.cpp&lt;/code&gt; ecosystem, everyone has developed an intuition: once a model has been converted to &lt;code&gt;.gguf&lt;/code&gt;, hand it to LM Studio or Ollama and it will basically run. But one blunt line from the Strata repository discussions says it plainly: &lt;strong&gt;GGUF is just a container format, not a universal architecture adapter.&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;Split Strata&amp;rsquo;s constraints into two layers, and it becomes easy to see why it is so picky:&lt;/p&gt;
-&lt;h3 id=&#34;1-architecture-layer-execution-paths-hard-written-for-specific-models&#34;&gt;1. Architecture Layer: Execution Paths Hard-Written for Specific Models
-&lt;/h3&gt;&lt;p&gt;Ollama and LM Studio mainly rely on &lt;code&gt;llama.cpp&lt;/code&gt; (or MLX on Apple platforms) underneath, taking the &amp;ldquo;universal inference base&amp;rdquo; route: abstract as many Transformer variants as possible into one generic graph computation, so that a new model can be supported within days of release.&lt;/p&gt;
+&lt;h3 id=&#34;1-architecture-layer-execution-paths-hard-written-for-specific-models&#34;&gt;1. Architecture Layer: Execution Paths Hard-Written for Specific Models&lt;/h3&gt;
+&lt;p&gt;Ollama and LM Studio mainly rely on &lt;code&gt;llama.cpp&lt;/code&gt; (or MLX on Apple platforms) underneath, taking the &amp;ldquo;universal inference base&amp;rdquo; route: abstract as many Transformer variants as possible into one generic graph computation, so that a new model can be supported within days of release.&lt;/p&gt;
 &lt;p&gt;Strata goes the opposite way. Its C++ inference engine splits the core execution paths by specific MoE architecture and optimizes them by hand (for example, the code distinguishes native routes such as &lt;code&gt;qwen35&lt;/code&gt; and Flash-Next directly), while writing highly fused GPU/CPU operators for those specific structures (CUDA, HIP, Intel SYCL/Level Zero, Apple Metal).&lt;/p&gt;
 &lt;p&gt;That means:&lt;/p&gt;
 &lt;ul&gt;
@@ -28,8 +28,8 @@
 &lt;li&gt;It was originally almost purpose-built for the 125B-parameter &lt;code&gt;Qwen3.8-Flash-Next&lt;/code&gt;, and only later gradually expanded its support list (such as &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;, &lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt;, &lt;code&gt;DeepSeek-V4-Flash&lt;/code&gt;, &lt;code&gt;Tencent Hy4-Flash&lt;/code&gt;, &lt;code&gt;Inkling 2 Mini&lt;/code&gt;, and so on; see the repository&amp;rsquo;s &lt;code&gt;docs/MODELS.md&lt;/code&gt; for the exact list).&lt;/li&gt;
 &lt;li&gt;Only derivative fine-tunes that share the &lt;strong&gt;exact same architecture, tokenizer, and MTP (Multi-Token Prediction) layers&lt;/strong&gt; as a supported model (for example, &lt;code&gt;Ornith-1.5-35B-A3B&lt;/code&gt; reusing the &lt;code&gt;Qwen3.6-35B-A3B&lt;/code&gt; path) can reuse the existing adaptation directly.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;2-file-and-packaging-layer-it-depends-on-specific-quantization-families-and-auxiliary-assets&#34;&gt;2. File and Packaging Layer: It Depends on Specific Quantization Families and Auxiliary Assets
-&lt;/h3&gt;&lt;p&gt;Even if the architecture you chose is on the supported list, downloading an ordinary open-source &lt;code&gt;safetensors&lt;/code&gt; file or a random K-quant GGUF from Hugging Face will most likely stutter or error out directly.&lt;/p&gt;
+&lt;h3 id=&#34;2-file-and-packaging-layer-it-depends-on-specific-quantization-families-and-auxiliary-assets&#34;&gt;2. File and Packaging Layer: It Depends on Specific Quantization Families and Auxiliary Assets&lt;/h3&gt;
+&lt;p&gt;Even if the architecture you chose is on the supported list, downloading an ordinary open-source &lt;code&gt;safetensors&lt;/code&gt; file or a random K-quant GGUF from Hugging Face will most likely stutter or error out directly.&lt;/p&gt;
 &lt;p&gt;That&amp;rsquo;s because Strata has to schedule expert weights across VRAM, system RAM, and SSD at runtime, and it has clear requirements for tensor layout, quantization format, and companion files. The models it currently supports are usually organized by &amp;ldquo;quantization family (&lt;code&gt;--family&lt;/code&gt;)&amp;rdquo;, hosted in specially packaged Hugging Face repositories such as &lt;code&gt;strata-engine&lt;/code&gt; and &lt;code&gt;unsloth&lt;/code&gt;:&lt;/p&gt;
 &lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
@@ -59,10 +59,10 @@
 &lt;/div&gt;
 
 &lt;p&gt;In addition, some model configurations use JSON to bind the main GGUF, routing/auxiliary files (such as &lt;code&gt;--ple-gguf&lt;/code&gt;), or speculative decoding tables together, instead of relying on a single model file to do everything. Fortunately, if all you want is to layer on your own fine-tuned behavior, Strata is also working on support for mounting standard &lt;code&gt;llama.cpp&lt;/code&gt; GGUF LoRA adapters (&lt;code&gt;adapter.type = lora&lt;/code&gt;) at load time, so you don&amp;rsquo;t need to redo engine adaptation for every fine-tuned version.&lt;/p&gt;
-&lt;h2 id=&#34;2-what-does-giving-up-generality-buy-stratas-core-features&#34;&gt;2. What Does Giving Up Generality Buy? Strata&amp;rsquo;s Core Features
-&lt;/h2&gt;&lt;p&gt;Why does Strata get popular in the open-source community despite being so picky about models? Because it solves a scenario that Ollama and LM Studio have always struggled with: &lt;strong&gt;how to run a 100B+ sparse MoE model at usable speed on an ordinary desktop or laptop with only a 12GB–16GB VRAM GPU.&lt;/strong&gt;&lt;/p&gt;
-&lt;h3 id=&#34;1-not-offloading-by-layer-but-three-tier-storage-by-expert&#34;&gt;1. Not Offloading by &amp;ldquo;Layer&amp;rdquo;, but Three-Tier Storage by &amp;ldquo;Expert&amp;rdquo;
-&lt;/h3&gt;&lt;p&gt;When a traditional local inference framework can&amp;rsquo;t fit the model in VRAM, its approach is to split the model by layer, putting some on the GPU and the rest in system RAM. This is the common path for Ollama / LM Studio. It works okay for dense models, but it&amp;rsquo;s very costly for huge MoE models — every token inference has to pass through all layers, and as soon as a large number of layers land in RAM, PCIe bandwidth and memory bandwidth immediately drag generation speed down.&lt;/p&gt;
+&lt;h2 id=&#34;2-what-does-giving-up-generality-buy-stratas-core-features&#34;&gt;2. What Does Giving Up Generality Buy? Strata&amp;rsquo;s Core Features&lt;/h2&gt;
+&lt;p&gt;Why does Strata get popular in the open-source community despite being so picky about models? Because it solves a scenario that Ollama and LM Studio have always struggled with: &lt;strong&gt;how to run a 100B+ sparse MoE model at usable speed on an ordinary desktop or laptop with only a 12GB–16GB VRAM GPU.&lt;/strong&gt;&lt;/p&gt;
+&lt;h3 id=&#34;1-not-offloading-by-layer-but-three-tier-storage-by-expert&#34;&gt;1. Not Offloading by &amp;ldquo;Layer&amp;rdquo;, but Three-Tier Storage by &amp;ldquo;Expert&amp;rdquo;&lt;/h3&gt;
+&lt;p&gt;When a traditional local inference framework can&amp;rsquo;t fit the model in VRAM, its approach is to split the model by layer, putting some on the GPU and the rest in system RAM. This is the common path for Ollama / LM Studio. It works okay for dense models, but it&amp;rsquo;s very costly for huge MoE models — every token inference has to pass through all layers, and as soon as a large number of layers land in RAM, PCIe bandwidth and memory bandwidth immediately drag generation speed down.&lt;/p&gt;
 &lt;p&gt;MoE models are characterized by &amp;ldquo;a huge total parameter count, but only a tiny slice of experts activated when generating a single token&amp;rdquo; (for example, in a 125B-total model, only about 6B active parameters per step). Strata rewrote its memory hierarchy around this property:&lt;/p&gt;
 &lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;flowchart TB
   %% layout: compare
@@ -86,18 +86,18 @@
     A1 --&amp;gt; A2 --&amp;gt; A3
   end
 &lt;/code&gt;&lt;/pre&gt;&lt;p&gt;In plain terms, GPU VRAM no longer foolishly holds a few layers of dead weights. Instead it keeps the attention layers, router, shared experts, and KV cache used every step, and uses the rest of VRAM as an &lt;strong&gt;adaptive hot-expert cache&lt;/strong&gt; — whichever experts get routed to more often stay in VRAM; cold experts stay in system RAM and are computed in parallel on the CPU when occasionally hit; the SSD is responsible for storing the weights and the fast lookup tables.&lt;/p&gt;
-&lt;h3 id=&#34;2-in-house-fused-operators--speculative-decoding-acceleration&#34;&gt;2. In-House Fused Operators + Speculative Decoding Acceleration
-&lt;/h3&gt;&lt;p&gt;Strata also borrowed parts of &lt;code&gt;llama.cpp&lt;/code&gt; / GGML for parsing and prompt processing early on, but to squeeze the throughput of specific MoE models to the limit, it gradually moved core computation (including prompt processing) onto its own fused GPU kernels, covering NVIDIA CUDA, AMD HIP, Intel Arc (SYCL/Level Zero), and Apple Metal.&lt;/p&gt;
+&lt;h3 id=&#34;2-in-house-fused-operators--speculative-decoding-acceleration&#34;&gt;2. In-House Fused Operators + Speculative Decoding Acceleration&lt;/h3&gt;
+&lt;p&gt;Strata also borrowed parts of &lt;code&gt;llama.cpp&lt;/code&gt; / GGML for parsing and prompt processing early on, but to squeeze the throughput of specific MoE models to the limit, it gradually moved core computation (including prompt processing) onto its own fused GPU kernels, covering NVIDIA CUDA, AMD HIP, Intel Arc (SYCL/Level Zero), and Apple Metal.&lt;/p&gt;
 &lt;p&gt;On top of that, it builds &lt;strong&gt;speculative decoding&lt;/strong&gt; into the default path — using the model&amp;rsquo;s own MTP (Multi-Token Prediction) draft layer or n-gram lookup tables on the SSD to &amp;ldquo;guess a few tokens first, then let the main model verify them in one pass&amp;rdquo;, pushing huge MoE models that used to stutter on consumer hardware up to speeds suitable for everyday conversation and coding.&lt;/p&gt;
-&lt;h3 id=&#34;3-interfaces-natively-designed-for-local-coding-agents&#34;&gt;3. Interfaces Natively Designed for Local Coding Agents
-&lt;/h3&gt;&lt;p&gt;When Strata starts, it doesn&amp;rsquo;t just give you a web chat box. It exposes two API sets locally at once (default &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;):&lt;/p&gt;
+&lt;h3 id=&#34;3-interfaces-natively-designed-for-local-coding-agents&#34;&gt;3. Interfaces Natively Designed for Local Coding Agents&lt;/h3&gt;
+&lt;p&gt;When Strata starts, it doesn&amp;rsquo;t just give you a web chat box. It exposes two API sets locally at once (default &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt;):&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;OpenAI-compatible API&lt;/strong&gt; (&lt;code&gt;/v1/chat/completions&lt;/code&gt;)&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Anthropic-compatible API&lt;/strong&gt; (&lt;code&gt;/v1/messages&lt;/code&gt;)&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;It also includes a built-in hardware load dashboard (real-time VRAM, RAM, and CPU usage) and MCP (Model Context Protocol) support. For developers who use Claude Code, Codex CLI, OpenCode, or Cursor day to day, there is no need to put another protocol-conversion proxy in between — just point the client at the local port and plug the model into your terminal workflow.&lt;/p&gt;
-&lt;h2 id=&#34;3-compared-with-ollama-and-lm-studio-how-to-choose-among-the-three&#34;&gt;3. Compared with Ollama and LM Studio: How to Choose Among the Three?
-&lt;/h2&gt;&lt;p&gt;Look at these three tools together, and they aren&amp;rsquo;t replacements for one another. It&amp;rsquo;s a division of labor between &lt;strong&gt;general-purpose workbenches&lt;/strong&gt; and &lt;strong&gt;special-purpose engines&lt;/strong&gt;.&lt;/p&gt;
+&lt;h2 id=&#34;3-compared-with-ollama-and-lm-studio-how-to-choose-among-the-three&#34;&gt;3. Compared with Ollama and LM Studio: How to Choose Among the Three?&lt;/h2&gt;
+&lt;p&gt;Look at these three tools together, and they aren&amp;rsquo;t replacements for one another. It&amp;rsquo;s a division of labor between &lt;strong&gt;general-purpose workbenches&lt;/strong&gt; and &lt;strong&gt;special-purpose engines&lt;/strong&gt;.&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -156,10 +156,10 @@
 
 &lt;/aside&gt;
 
-&lt;h2 id=&#34;4-how-to-deploy-locally-a-concise-walkthrough&#34;&gt;4. How to Deploy Locally? A Concise Walkthrough
-&lt;/h2&gt;&lt;p&gt;Deploying Strata is simpler than you might think; the author packed environment detection and weight pulling into the &lt;code&gt;strata launch&lt;/code&gt; guide tool. Before you start, though, check the hardware requirements so you don&amp;rsquo;t download tens of GB only to find memory blown up.&lt;/p&gt;
-&lt;h3 id=&#34;1-check-the-hardware-baseline-first&#34;&gt;1. Check the Hardware Baseline First
-&lt;/h3&gt;&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
+&lt;h2 id=&#34;4-how-to-deploy-locally-a-concise-walkthrough&#34;&gt;4. How to Deploy Locally? A Concise Walkthrough&lt;/h2&gt;
+&lt;p&gt;Deploying Strata is simpler than you might think; the author packed environment detection and weight pulling into the &lt;code&gt;strata launch&lt;/code&gt; guide tool. Before you start, though, check the hardware requirements so you don&amp;rsquo;t download tens of GB only to find memory blown up.&lt;/p&gt;
+&lt;h3 id=&#34;1-check-the-hardware-baseline-first&#34;&gt;1. Check the Hardware Baseline First&lt;/h3&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
 &lt;dl class=&#34;rich-metric&#34;&gt;
     &lt;dt&gt;Recommended GPU VRAM&lt;/dt&gt;
     &lt;dd&gt;&lt;strong&gt;12&amp;#43;&lt;/strong&gt; &lt;span&gt;GB&lt;/span&gt;&lt;/dd&gt;
@@ -217,17 +217,17 @@
         &lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
     &lt;/details&gt;
 &lt;/figure&gt;
-&lt;h3 id=&#34;2-one-click-install-of-the-cli-and-runtime&#34;&gt;2. One-Click Install of the CLI and Runtime
-&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;Windows (PowerShell)&lt;/strong&gt;:&lt;/p&gt;
+&lt;h3 id=&#34;2-one-click-install-of-the-cli-and-runtime&#34;&gt;2. One-Click Install of the CLI and Runtime&lt;/h3&gt;
+&lt;p&gt;&lt;strong&gt;Windows (PowerShell)&lt;/strong&gt;:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;irm &lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-TimeoutSec&lt;/span&gt; &lt;span class=&#34;mf&#34;&gt;120&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;https&lt;/span&gt;&lt;span class=&#34;err&#34;&gt;:&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;//&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;github&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;com&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Niko1221&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;Strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;releases&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;latest&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;download&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;/&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;install&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;ps1&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;|&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;iex
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;After it finishes, &lt;strong&gt;be sure to open a new terminal window&lt;/strong&gt; so the environment variables take effect.&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;Linux / macOS (Terminal)&lt;/strong&gt;:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;curl -fsSL --connect-timeout &lt;span class=&#34;m&#34;&gt;15&lt;/span&gt; --max-time &lt;span class=&#34;m&#34;&gt;120&lt;/span&gt; https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; sh install.sh
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;3-rehearse-before-downloading-dry-run&#34;&gt;3. Rehearse Before Downloading (Dry Run)
-&lt;/h3&gt;&lt;p&gt;Because the weights of a huge MoE model run to tens of GB, it&amp;rsquo;s a good idea to use the &lt;code&gt;--plan&lt;/code&gt; mode first to estimate whether your VRAM and RAM are enough; this command doesn&amp;rsquo;t download model files:&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;3-rehearse-before-downloading-dry-run&#34;&gt;3. Rehearse Before Downloading (Dry Run)&lt;/h3&gt;
+&lt;p&gt;Because the weights of a huge MoE model run to tens of GB, it&amp;rsquo;s a good idea to use the &lt;code&gt;--plan&lt;/code&gt; mode first to estimate whether your VRAM and RAM are enough; this command doesn&amp;rsquo;t download model files:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --plan --family qwen --model iq2_xs
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;4-start-the-model-and-local-service&#34;&gt;4. Start the Model and Local Service
-&lt;/h3&gt;&lt;p&gt;Once you confirm the configuration is fine, you can start the interactive guide directly and let it detect your GPU and RAM and recommend a suitable quantization package:&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;4-start-the-model-and-local-service&#34;&gt;4. Start the Model and Local Service&lt;/h3&gt;
+&lt;p&gt;Once you confirm the configuration is fine, you can start the interactive guide directly and let it detect your GPU and RAM and recommend a suitable quantization package:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;If you already know exactly which family and quantization version you want to pull, you can also pass parameters directly, or add &lt;code&gt;--yes --no-tui&lt;/code&gt; for a headless silent start:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Start with the unsloth quantization family&lt;/span&gt;
@@ -235,21 +235,21 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Skip the interactive UI and start directly once the configuration is fixed&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;strata launch --yes --no-tui
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;5-connect-a-chat-ui-or-coding-tool&#34;&gt;5. Connect a Chat UI or Coding Tool
-&lt;/h3&gt;&lt;p&gt;Once the service is up, it listens on &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt; by default:&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;5-connect-a-chat-ui-or-coding-tool&#34;&gt;5. Connect a Chat UI or Coding Tool&lt;/h3&gt;
+&lt;p&gt;Once the service is up, it listens on &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt; by default:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;Open the local address directly in a browser to use the built-in web chat UI and the real-time hardware monitor.&lt;/li&gt;
 &lt;li&gt;To connect Claude Code, OpenCode, Codex CLI, or another client, just point the Base URL at &lt;code&gt;http://127.0.0.1:8080/v1&lt;/code&gt; (OpenAI protocol) or &lt;code&gt;http://127.0.0.1:8080&lt;/code&gt; (Anthropic &lt;code&gt;/v1/messages&lt;/code&gt; protocol).&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;summary&#34;&gt;Summary
-&lt;/h2&gt;&lt;p&gt;Back to the original question: Strata is indeed picky about models. It is not meant to replace Ollama or LM Studio as a &amp;ldquo;universal model player&amp;rdquo;. Its approach is thoroughly engineering-minded: given that a consumer machine&amp;rsquo;s VRAM and bandwidth are what they are, and a universal base can hardly run a 100B+ MoE smoothly no matter how you tune it, it&amp;rsquo;s better to pick a handful of the most valuable sparse MoE architectures and specialize everything from storage tiering to GPU operators.&lt;/p&gt;
+&lt;h2 id=&#34;summary&#34;&gt;Summary&lt;/h2&gt;
+&lt;p&gt;Back to the original question: Strata is indeed picky about models. It is not meant to replace Ollama or LM Studio as a &amp;ldquo;universal model player&amp;rdquo;. Its approach is thoroughly engineering-minded: given that a consumer machine&amp;rsquo;s VRAM and bandwidth are what they are, and a universal base can hardly run a 100B+ MoE smoothly no matter how you tune it, it&amp;rsquo;s better to pick a handful of the most valuable sparse MoE architectures and specialize everything from storage tiering to GPU operators.&lt;/p&gt;
 &lt;p&gt;If you normally just run common 8B, 14B, or 32B models, there&amp;rsquo;s no need to mess with it; but if you want to put a 10-billion-parameter-plus MoE model to real use in a local coding assistant on your gaming PC or big-memory Mac, Strata is the most radical approach and the new framework most worth trying right now.&lt;/p&gt;
 &lt;p&gt;Further reading: for the real-world troubleshooting on an RTX 3060 12GB + 40GB mixed memory setup, zero-disk-read preset tuning, and upgrade estimates for 64GB RAM vs. a 24GB GPU, see the follow-up hands-on record &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/&#34; &gt;After One Strata Run Read 3.35 TB from the Disk, I Went to Check the Memory Sticks First&lt;/a&gt;.&lt;/p&gt;
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;Does every model Strata can use have to be adapted separately? Can&amp;rsquo;t it use models downloaded directly from Hugging Face? Compare it with LM Studio and Ollama: what are the features of this new framework, and briefly explain how to deploy it locally.&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;

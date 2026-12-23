@@ -15,8 +15,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Goal paused · the request was rate limited · send a message to retry
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;按我当时这个账户的重置时刻，下一次能试的是北京时间零点。要是终端还开着，我希望它零点后自己接着做，顺便在窗口里告诉我到底有没有排上。这次我在 Windows 的 Claude Code 2.1.337 上加了一条用户级钩子。原生重试耗尽、当前轮次最终报出 MiniMax 的 &lt;code&gt;2056&lt;/code&gt; 时，钩子接手等待。每个会话只有一个进程负责计时和唤醒。&lt;/p&gt;
-&lt;h2 id=&#34;十次重试走完之后&#34;&gt;十次重试走完之后
-&lt;/h2&gt;&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;十次重试走完之后&#34;&gt;十次重试走完之后&lt;/h2&gt;
+&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 自动重试说明&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;StopFailure 钩子&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;我的时刻表是北京时间 &lt;strong&gt;00:00、05:00、10:00、15:00、20:00&lt;/strong&gt;，每个点额外等 10 秒。比如 19:59 失败，会等到 20:00:10。21:30 失败，会等到次日 00:00:10。脚本直接找下一个当日重置时刻，晚上八点到零点也只隔四小时。&lt;/p&gt;
@@ -29,14 +29,14 @@
 
 &lt;p&gt;到点后，计时进程用退出码 2 结束，把一条继续任务的提示写到标准错误流。Claude Code 的 &lt;code&gt;asyncRewake&lt;/code&gt; 会把提示交回同一个仍然打开的交互会话，发起新一轮请求。这一轮能用上既有对话与工具结果，实际执行仍走会话的权限流程。关闭窗口会结束等待。实测 &lt;code&gt;claude -p&lt;/code&gt; 在报错后就退出，适用场景是普通交互终端。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 异步钩子&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿
-&lt;/h2&gt;&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;
+&lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿&lt;/h2&gt;
+&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;
 &lt;p&gt;第一版按进程写状态，靠比对最新提示来淘汰旧任务。要是我手动重试了一次，又撞上 &lt;code&gt;2056&lt;/code&gt;，老计时器退出之前就可能再冒出一个计时器。现在一把短锁串行更新计划，一把计时锁由唯一的等待进程持有。相同请求的重复事件会马上返回。假如我自己发了新请求，它也以额度耗尽结束，并且原计划还在等，新失败会更新要续跑的请求 ID，沿用已排定的唤醒时间。原计时已经退出时，由新事件接管。真正唤醒过的请求会留下标记，迟到的重复事件也就不会再启动一轮。不同会话各自拿自己的锁。&lt;/p&gt;
 &lt;p&gt;升级时我保留了已在等零点的旧进程。新版识别到这条遗留记录时，会让旧进程先完成它已经排定的等待。改完之后，我仍能从状态栏读到那一次等待的时间。&lt;/p&gt;
-&lt;h2 id=&#34;在窗口里看到它确实在等&#34;&gt;在窗口里看到它确实在等
-&lt;/h2&gt;&lt;p&gt;第一次实机验证最容易误判。终端显示 &lt;code&gt;Goal paused&lt;/code&gt;，光标回到输入框，看起来像两套重试都停了。查进程才看到，&lt;code&gt;StopFailure&lt;/code&gt; 已经启动了 Python 计时器。现在输入框下方会显示预定时间和倒计时，每五秒刷新。&lt;/p&gt;
-&lt;h3 id=&#34;终端状态栏预览&#34;&gt;终端状态栏预览
-&lt;/h3&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
+&lt;h2 id=&#34;在窗口里看到它确实在等&#34;&gt;在窗口里看到它确实在等&lt;/h2&gt;
+&lt;p&gt;第一次实机验证最容易误判。终端显示 &lt;code&gt;Goal paused&lt;/code&gt;，光标回到输入框，看起来像两套重试都停了。查进程才看到，&lt;code&gt;StopFailure&lt;/code&gt; 已经启动了 Python 计时器。现在输入框下方会显示预定时间和倒计时，每五秒刷新。&lt;/p&gt;
+&lt;h3 id=&#34;终端状态栏预览&#34;&gt;终端状态栏预览&lt;/h3&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
 	width=&#34;1280&#34;
 	height=&#34;646&#34;
 	
@@ -56,8 +56,8 @@
     &gt;Claude Code 状态栏&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;我一开始还以为需要重新打开 Claude Code。后来专门拿一个已开着的会话做验证，先让它报错，再从外部替换用户设置。日志显示会话加载了新配置。原窗口发出下一轮请求，再次收到 &lt;code&gt;2056&lt;/code&gt; 后，钩子按时接上了同一个会话。安装前已经结束的失败轮次没有补触发。所以配置加载后，可以直接在原窗口发一句「继续刚才的任务」，让新的请求进入这套流程。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/settings#when-edits-take-effect&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 设置热加载&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;怎么验收&#34;&gt;怎么验收
-&lt;/h2&gt;&lt;p&gt;我起了一个只监听 &lt;code&gt;127.0.0.1&lt;/code&gt; 的 Anthropic 兼容模拟接口，用单独的 &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt; 和原样的 &lt;code&gt;(2056)&lt;/code&gt; 错误。测试阶段用 &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; 和模拟响应的 &lt;code&gt;X-Should-Retry: false&lt;/code&gt; 提前走到最终失败。正式配置沿用原生重试。&lt;/p&gt;
+&lt;h2 id=&#34;怎么验收&#34;&gt;怎么验收&lt;/h2&gt;
+&lt;p&gt;我起了一个只监听 &lt;code&gt;127.0.0.1&lt;/code&gt; 的 Anthropic 兼容模拟接口，用单独的 &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt; 和原样的 &lt;code&gt;(2056)&lt;/code&gt; 错误。测试阶段用 &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; 和模拟响应的 &lt;code&gt;X-Should-Retry: false&lt;/code&gt; 提前走到最终失败。正式配置沿用原生重试。&lt;/p&gt;
 &lt;p&gt;测试启动器只把脚本的重试时间缩短，CLI 的所有模型请求走本机模拟接口。第一版集成测试用 3 秒验证唤醒，最终版拉到 13 秒，让终端有时间显示并刷新倒计时。模拟服务只对包含 &lt;code&gt;[MiniMax 2056]&lt;/code&gt; 续跑标记的请求返回成功流，流里有固定的 &lt;code&gt;MOCK-RECOVERY-OK&lt;/code&gt;。我同时看终端、Claude Code 调试日志和服务端 HTTP 状态。&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -112,8 +112,8 @@
 &lt;/details&gt;
 
 &lt;p&gt;这个测试验证的是客户端到点会重新发请求。真实套餐是否恢复，用的仍是 MiniMax 返回的额度状态。&lt;/p&gt;
-&lt;h2 id=&#34;配置与脚本附件&#34;&gt;配置与脚本附件
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;配置与脚本附件&#34;&gt;配置与脚本附件&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a href=&#34;settings.json&#34; download=&#34;settings.json&#34;&gt;下载 settings.json&lt;/a&gt;。包含 MiniMax 接入、模型映射、状态栏和钩子，密钥已用占位符代替。&lt;/li&gt;
 &lt;li&gt;&lt;a href=&#34;minimax-retry.py&#34; download=&#34;minimax-retry.py&#34;&gt;下载 minimax-retry.py&lt;/a&gt;。包含定点等待、会话独占、上下文比例和重试回执。&lt;/li&gt;
 &lt;/ul&gt;
@@ -122,8 +122,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;怎么修改本地 claude code 重试逻辑，现在用的是 Minimax 套餐，每五小时自动重置额度，每天的零点、凌晨五点、上午十点、下午三点、晚上八点，都会重置额度，我想要在原来 claude code 重试机制上面，追加定点重试逻辑，遇到额度没有的报错，到了下个时间段，自动开启重试逻辑：API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;blockquote&gt;
@@ -168,16 +168,16 @@
         <description>&lt;p&gt;2026 年上半年，港股二级市场最受瞩目的两张 AI 牌，就是 &lt;strong&gt;智谱（2513.HK）&lt;/strong&gt; 和 &lt;strong&gt;MiniMax-W（0100.HK）&lt;/strong&gt;。&lt;/p&gt;
 &lt;p&gt;从 5 月底被纳入恒生科技指数引发“基金是不是替老股东接盘”的争论，到 6 月高估值撞上 7 月首个解禁窗口，再到 7 月 10 日解禁与天量再融资撞在同一周、双双大跌——短短两个月，它们把港股新经济股最经典的“稀缺溢价 → 指数催化 → 解禁扩容 → 折价再融资”剧本完整演了一遍。&lt;/p&gt;
 &lt;p&gt;此前站里分三篇追踪过这三个节点，现在合并成一篇完整复盘，把&lt;strong&gt;指数规则、解禁供给、再融资条款&lt;/strong&gt;三本账一次算清。&lt;/p&gt;
-&lt;h2 id=&#34;第一幕入恒科是规则确认不是替老股东接盘&#34;&gt;第一幕：入恒科是规则确认，不是“替老股东接盘”
-&lt;/h2&gt;&lt;p&gt;2026 年 5 月 22 日，恒生指数公司公布季度检讨结果（6 月 8 日生效）：纳入智谱（2513.HK）与 MiniMax-W（0100.HK），剔除金蝶国际（0268.HK）与金山软件（3888.HK）。&lt;/p&gt;
+&lt;h2 id=&#34;第一幕入恒科是规则确认不是替老股东接盘&#34;&gt;第一幕：&lt;wbr&gt;入恒科是规则确认，&lt;wbr&gt;不是“替老股东接盘”&lt;/h2&gt;
+&lt;p&gt;2026 年 5 月 22 日，恒生指数公司公布季度检讨结果（6 月 8 日生效）：纳入智谱（2513.HK）与 MiniMax-W（0100.HK），剔除金蝶国际（0268.HK）与金山软件（3888.HK）。&lt;/p&gt;
 &lt;p&gt;当时最常见的质疑是：两家公司连首个解禁期都没过，进恒科是不是逼着指数基金高位接盘？拆开方法论看，这个指控站不住脚：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;恒科规则里没有“必须过解禁期”这一条&lt;/strong&gt;：只要满足港交所主板、科技主题、创新筛选（研发费用率 ≥5% 或营收增速 ≥10%）及市值排名，就符合纳入条件。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;初始权重极低&lt;/strong&gt;：按 2026 年 5 月 20 日模拟口径，智谱流通系数 8%、调整后权重仅 &lt;strong&gt;0.53%&lt;/strong&gt;；MiniMax 流通系数 6%、权重仅 &lt;strong&gt;0.36%&lt;/strong&gt;，两家合计不到 1%。被动买盘是确定的，但远谈不上“巨额接盘”，更无法把锁定股变成可卖筹码。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;真正把它们推上高估值的，是&lt;strong&gt;极薄的自由流通盘 + 港股纯正大模型标的的稀缺性&lt;/strong&gt;。按 2026 年 6 月 18 日收盘价粗算，智谱（2094 港元）总市值一度冲上约 &lt;strong&gt;9,220 亿港元&lt;/strong&gt;（2025 年收入 7.243 亿元人民币，千倍级别市销率）；MiniMax（497.6 港元）总市值约 &lt;strong&gt;1,540 亿港元&lt;/strong&gt;（2025 年收入 7,903.8 万美元，同样数百倍市销率）。这早就不是按当期财报定价，而是在用“2030 年中国 AI 基础设施平台”给今天开价。&lt;/p&gt;
-&lt;h2 id=&#34;第二幕七月解禁薄盘稀缺溢价的第一次现实检验&#34;&gt;第二幕：七月解禁——薄盘稀缺溢价的第一次现实检验
-&lt;/h2&gt;&lt;p&gt;流通盘极薄时，少量买盘就能把股价推上云端；一旦解禁把潜在供给放出来，市场就要重新给流动性定价。两家在 2026 年 7 月面临的解禁量级截然不同：&lt;/p&gt;
+&lt;h2 id=&#34;第二幕七月解禁薄盘稀缺溢价的第一次现实检验&#34;&gt;第二幕：&lt;wbr&gt;七月解禁——薄盘稀缺溢价的第一次现实检验&lt;/h2&gt;
+&lt;p&gt;流通盘极薄时，少量买盘就能把股价推上云端；一旦解禁把潜在供给放出来，市场就要重新给流动性定价。两家在 2026 年 7 月面临的解禁量级截然不同：&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -203,8 +203,8 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;解禁规模的悬殊，直接写进了 7 月 8—9 日的盘面分化里：智谱 7 月 8 日、9 日连续大涨（&lt;code&gt;+13.35%&lt;/code&gt;、&lt;code&gt;+11.34%&lt;/code&gt;），而面对近半股本理论解禁上限的 MiniMax，7 月 9 日单日重挫 &lt;strong&gt;&lt;code&gt;-17.98%&lt;/code&gt;&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id=&#34;第三幕解禁撞上天量再融资市场开始算每股稀释账&#34;&gt;第三幕：解禁撞上天量再融资，市场开始算每股稀释账
-&lt;/h2&gt;&lt;p&gt;紧接着在 7 月 9—10 日，两家几乎同周抛出远超 IPO 规模的港股再融资方案。7 月 10 日收盘，智谱暴跌 &lt;strong&gt;&lt;code&gt;-19.29%&lt;/code&gt;&lt;/strong&gt;（收 1,640 港元，成交约 132.60 亿港元），MiniMax 下跌 &lt;strong&gt;&lt;code&gt;-9.68%&lt;/code&gt;&lt;/strong&gt;（收 268.6 港元，成交约 35.94 亿港元）。&lt;/p&gt;
+&lt;h2 id=&#34;第三幕解禁撞上天量再融资市场开始算每股稀释账&#34;&gt;第三幕：&lt;wbr&gt;解禁撞上天量再融资，&lt;wbr&gt;市场开始算每股稀释账&lt;/h2&gt;
+&lt;p&gt;紧接着在 7 月 9—10 日，两家几乎同周抛出远超 IPO 规模的港股再融资方案。7 月 10 日收盘，智谱暴跌 &lt;strong&gt;&lt;code&gt;-19.29%&lt;/code&gt;&lt;/strong&gt;（收 1,640 港元，成交约 132.60 亿港元），MiniMax 下跌 &lt;strong&gt;&lt;code&gt;-9.68%&lt;/code&gt;&lt;/strong&gt;（收 268.6 港元，成交约 35.94 亿港元）。&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -248,13 +248,13 @@
 &lt;li&gt;&lt;strong&gt;三个价格不能混为一谈&lt;/strong&gt;：二级市场薄盘成交价、机构折价配售价、可转债转股价（含债底与期权）对应完全不同的风险收益结构，不能把高位边际成交价直接等同于公司公允价值。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;烧钱终点在哪里&lt;/strong&gt;：这轮 AI 牛市本质是“开支牛”——站在大厂资本开支前端卖铲子的算力链先赚到真金白银（见&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/ai-semiconductor-supply-chain-and-memory-cycle/&#34; &gt;AI 算力与半导体产业链&lt;/a&gt;），应用端目前只有&lt;strong&gt;编程 Agent&lt;/strong&gt;（如 Claude Code、Codex）跑出了高客单价企业付费闭环。独立大模型公司如果无法证明新增百亿融资能换来可持续毛利和现金流，每一次高位再融资都会把估值往现实拉回一截。&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;写在最后&#34;&gt;写在最后
-&lt;/h2&gt;&lt;p&gt;回看智谱和 MiniMax 这两个月的剧烈重定价，它给所有港股 AI 新股立了一面清晰的镜子：&lt;strong&gt;入指数看规则，短期暴涨看薄盘稀缺性，解禁和配售看真实供给，而最终能守住多少市值，只看现金流什么时候能接住算力账单。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;写在最后&#34;&gt;写在最后&lt;/h2&gt;
+&lt;p&gt;回看智谱和 MiniMax 这两个月的剧烈重定价，它给所有港股 AI 新股立了一面清晰的镜子：&lt;strong&gt;入指数看规则，短期暴涨看薄盘稀缺性，解禁和配售看真实供给，而最终能守住多少市值，只看现金流什么时候能接住算力账单。&lt;/strong&gt;&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;本文仅为基于公开披露文件的个人整理与观察，不构成投资建议。&lt;/p&gt;
 &lt;/blockquote&gt;
-&lt;h2 id=&#34;参考资料&#34;&gt;参考资料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考资料&#34;&gt;参考资料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/methodologies/IM_hsteche.pdf&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;恒生科技指数方法论&lt;/a&gt; 与 &lt;a class=&#34;link&#34; href=&#34;https://www.hsi.com.hk/static/uploads/contents/zh_cn/news/pressRelease/20260522T174500.pdf&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;2026 年 5 月 22 日季度检讨公告&lt;/a&gt;&lt;/li&gt;
@@ -276,8 +276,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;整合说明与原始提示词&#34;&gt;整合说明与原始提示词
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;整合说明与原始提示词&#34;&gt;整合说明与原始提示词&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;本文合并重写了此前三篇追踪智谱与 MiniMax 的港股旧稿（原 &lt;code&gt;2026/05/22-智谱和-MiniMax-入恒科-规则和买盘是两回事&lt;/code&gt;、&lt;code&gt;2026/06/21-AI-开支牛走到解禁口&lt;/code&gt; 及本篇原稿），前两篇旧稿已清理删除。&lt;/li&gt;
 &lt;li&gt;原始提示词汇总：
 &lt;blockquote&gt;
@@ -308,8 +308,8 @@
 &lt;p&gt;一个是性能优化。它天然有指标，最好还能自动复测。你告诉 agent：接口 P95 要降到多少，首屏要控制在多少毫秒，包体要降到多少 KB，回归测试不能挂。它每改一轮就跑一次 benchmark、profile 或压测，没达标就继续找瓶颈。这里人的价值不是每次看它改了哪一行，而是先给出可验收的指标，再在关键节点判断“这个优化有没有改变业务语义”。&lt;/p&gt;
 &lt;p&gt;另一个是 UI 重构。前提是要有明确设计稿，最好能做到 1:1 还原。没有设计稿时，人会不断被拉回“这个边距不对”“这个颜色不舒服”“这个交互不像”的琐碎判断里；有了设计稿，AI 的循环就可以围着截图、DOM、样式和视觉差异来收敛。人不必跟着每一次 CSS 调整跑，但要对最终界面负责。&lt;/p&gt;
 &lt;p&gt;这两个场景的共同点是，验收物不是一句“做得好一点”。性能优化有数字，UI 重构有设计稿。循环能跑起来，不是因为 AI 更听话，而是因为任务本身有可比较的目标。&lt;/p&gt;
-&lt;h2 id=&#34;multica-像一块协作板&#34;&gt;Multica 像一块协作板
-&lt;/h2&gt;&lt;p&gt;大会现场还碰到开源圈的人介绍项目，其中 Multica 挺有意思。我回来查了一下，它不是一个新的单体 coding agent，而是把 Claude Code、Codex、GitHub Copilot CLI、OpenCode、Gemini、Kimi、Cursor Agent 等工具接进同一个任务协作层。&lt;/p&gt;
+&lt;h2 id=&#34;multica-像一块协作板&#34;&gt;Multica 像一块协作板&lt;/h2&gt;
+&lt;p&gt;大会现场还碰到开源圈的人介绍项目，其中 Multica 挺有意思。我回来查了一下，它不是一个新的单体 coding agent，而是把 Claude Code、Codex、GitHub Copilot CLI、OpenCode、Gemini、Kimi、Cursor Agent 等工具接进同一个任务协作层。&lt;/p&gt;
 &lt;p&gt;它的 README 里把 agent 写成 teammate：可以被分配 issue，会汇报 blocker，会更新状态，也会出现在看板、评论和任务生命周期里。文档里更具体一点：agent 是 workspace 的一等成员，可以被 assign issue、在评论里发言、被 &lt;code&gt;@&lt;/code&gt; 提及；创建 agent 时可以选择背后的 AI coding tool，并配置 instructions、model、环境变量、CLI 参数、可见性和并发限制。&lt;/p&gt;
 &lt;p&gt;这就把“用哪个模型”从一次 prompt 里的临时选择，变成了团队协作里的角色配置。&lt;/p&gt;
 &lt;p&gt;它最有意思的地方，不是“多代理”这个词，而是可以给不同 agent 配不同身份。比如一个 agent 用便宜模型做重复修复，一个 agent 用更强模型做架构判断，一个 agent 只做 review，不改代码；再配合 Squad 这种机制，由 leader agent 根据 issue 内容把任务路由给合适成员。&lt;/p&gt;
@@ -317,8 +317,8 @@
 &lt;p&gt;如果公司真要落地 AI 写代码，这个差别很重要。&lt;/p&gt;
 &lt;p&gt;现在模型价格不一样，能力边界也不一样。所有任务都用最贵的闭源模型，成本不一定扛得住；所有任务都用便宜模型，返工和漏审又可能把成本搬到后面。更现实的做法是分层：低风险、重复、边界清楚的活交给便宜模型先跑；关键变更、架构取舍和最终审核，留给更强的模型或人。&lt;/p&gt;
 &lt;p&gt;闭源强模型用来做审核，我觉得是一个不错的位置。审核不只是“挑语法错误”，它要看需求有没有被改坏，边界有没有被越过，测试是不是只覆盖了表面，提交说明是不是掩盖了风险。这类任务对判断力要求更高，但调用频次未必像实现阶段那么大，成本账更容易接受。&lt;/p&gt;
-&lt;h2 id=&#34;人少参与不等于人不负责&#34;&gt;人少参与，不等于人不负责
-&lt;/h2&gt;&lt;p&gt;圆桌讨论里有个观点我很认同：代码是 AI 写的，但代码是人类提交的。&lt;/p&gt;
+&lt;h2 id=&#34;人少参与不等于人不负责&#34;&gt;人少参与，&lt;wbr&gt;不等于人不负责&lt;/h2&gt;
+&lt;p&gt;圆桌讨论里有个观点我很认同：代码是 AI 写的，但代码是人类提交的。&lt;/p&gt;
 &lt;p&gt;这句话听起来像责任提醒，其实也是流程设计原则。AI 可以写代码、改代码、跑测试、生成 PR 说明，甚至可以让另一个模型先审一轮。但最后把代码合进主干的人，不能说“这是 AI 写的，和我没关系”。&lt;/p&gt;
 &lt;p&gt;公司里要的不是谁在键盘上敲字符，而是谁对结果负责。你提交了，就表示你愿意为这次变更的业务语义、风险边界、测试证据和回滚预案负责。AI 参与得越深，这件事越不能含糊。&lt;/p&gt;
 &lt;p&gt;所以 loop engineering 不是把人彻底从流程里删掉。它更像是重新安排人的位置：&lt;/p&gt;
@@ -331,8 +331,8 @@
 &lt;p&gt;这也是我为什么会把 goal、性能指标、设计稿、Multica 这几个看似分散的东西连在一起。它们都在把人的判断提前、外显、结构化。人参与得少一点，但参与的位置更关键。&lt;/p&gt;
 &lt;p&gt;这件事如果做不好，就会变成另一种低效：AI 产出很多，人审不过来，最后团队靠“感觉上差不多”合代码；出了问题以后，又把锅甩给 AI。那不是工程化，只是把混乱换了个生产者。&lt;/p&gt;
 &lt;p&gt;真正值得追的循环，不是让 AI 一直写，而是让每一轮写作、修改、测试和审核都能回到同一张验收单上。人的工作从“盯着它写”变成“定义什么算好、检查证据够不够、为提交负责”。这可能才是 loop engineering 这个词让我一直想的地方。&lt;/p&gt;
-&lt;h2 id=&#34;参考资料&#34;&gt;参考资料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考资料&#34;&gt;参考资料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://github.com/multica-ai/multica&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Multica GitHub README&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://multica.ai/docs/agents&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -347,8 +347,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;$blog-writer 昨天参加 Minimax 线下开发者大会，有个东西一直没绕过去，loop engineering，近期在用 codex 代码开发，也喜欢用 goal，也写过关于 goal 的文章，发现两个场景，最契合，性能优化，直接给出我要求的性能指标、UI 重构，提供设计稿，要求 1:1 还原。回到开始说的 loop engineering，AI 时代的编程，由于 AI 的生产力远超人类，人类审核的速度，完全无法追平，AI 产出的速度，但是现在的 vibe coding，很多决策还是需要人类参与的，人的参与变多了以后，整个流程就不容易完全自动化。loop engineering 的理念，更多就是降低人类的参与程度。还碰到了开源圈的人来宣讲他们的项目，有一个项目比较有意思，Multica，你查下相关资料，简单的介绍下，除开他的设计理念，最有意思的地方在，不同给的模型，给不同的身份，能有效的利用各家的大模型，毕竟现在模型价格不一样，闭源模型来做审核是个不错的思路。关于 AI 代码在公司落地，圆桌讨论的时候，有个观点也是一致的，代码是 AI 写的，但是代码是人类提交的，你需要对你提交的代码负责，这表现的是你的责任心、你做事情的态度。你不能说这是AI写的，和你没关系。&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;
@@ -363,8 +363,8 @@
         <description>&lt;p&gt;最近把一些边角活往 &lt;code&gt;MiniMax&lt;/code&gt; 和本地模型上迁，感受反而比一开始更清晰：很多任务不是非要最强模型才能做，而是不能把所有模型都放到同一个工位上比。&lt;/p&gt;
 &lt;p&gt;以前我容易问“这个模型强不强”。现在更愿意先问两件事：这件活错了以后代价有多大，重复跑一百次以后成本有多高。答案一变，低成本模型、本地模型和旗舰模型的位置也就变了。&lt;/p&gt;
 &lt;p&gt;复杂编码、长链路推理、模糊需求拆解，还是该给更强的模型；数据清洗、文档改写、资料初筛、固定格式转换，反而更适合交给便宜模型和本地模型。它们不一定聪明到能总包项目，但很适合把那些不值得人反复动手的活接住。&lt;/p&gt;
-&lt;h2 id=&#34;先分风险再分模型&#34;&gt;先分风险，再分模型
-&lt;/h2&gt;&lt;p&gt;很多人聊大模型，默认脑子里想的都是最难那档任务。&lt;/p&gt;
+&lt;h2 id=&#34;先分风险再分模型&#34;&gt;先分风险，&lt;wbr&gt;再分模型&lt;/h2&gt;
+&lt;p&gt;很多人聊大模型，默认脑子里想的都是最难那档任务。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;独立写复杂工程&lt;/li&gt;
 &lt;li&gt;一口气拆完整个系统&lt;/li&gt;
@@ -387,12 +387,12 @@
 &lt;li&gt;成本足够低，低到你愿意反复用&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;这就是为什么我不太愿意再把它们简单叫“弱模型”。更准确的说法是：它们适合低风险、高重复、边界清楚的工位，不适合高风险、长链路、需求还没成形的工位。&lt;/p&gt;
-&lt;h2 id=&#34;minimax-适合先接边角工序&#34;&gt;MiniMax 适合先接边角工序
-&lt;/h2&gt;&lt;p&gt;先说 &lt;code&gt;MiniMax&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id=&#34;minimax-适合先接边角工序&#34;&gt;MiniMax 适合先接边角工序&lt;/h2&gt;
+&lt;p&gt;先说 &lt;code&gt;MiniMax&lt;/code&gt;。&lt;/p&gt;
 &lt;p&gt;官方对 &lt;code&gt;MiniMax-M2.5&lt;/code&gt; 的定位其实很高，新闻稿和开放平台文档里都把它往编程、工具调用、搜索、办公生产力这些场景上推，甚至强调速度和价格优势。这些说法我不是完全不信，但我更愿意把它拆开看。&lt;/p&gt;
 &lt;p&gt;在我这里，&lt;code&gt;MiniMax&lt;/code&gt; 真正顺手的，不是“最复杂的开发任务”，而是下面这些：&lt;/p&gt;
-&lt;h3 id=&#34;数据清洗&#34;&gt;数据清洗
-&lt;/h3&gt;&lt;p&gt;很多数据清洗，说穿了就是半结构化文本体力活。&lt;/p&gt;
+&lt;h3 id=&#34;数据清洗&#34;&gt;数据清洗&lt;/h3&gt;
+&lt;p&gt;很多数据清洗，说穿了就是半结构化文本体力活。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;名称归一&lt;/li&gt;
 &lt;li&gt;字段映射&lt;/li&gt;
@@ -401,29 +401,29 @@
 &lt;li&gt;表格字段补全&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;这类工作最怕的不是模型“笨”，而是格式不稳、输出发散。只要模型能比较老实地按 &lt;code&gt;JSON&lt;/code&gt;、表格、固定模版吐结果，其实就够用了。强模型当然也能做，但拿最贵那档模型去洗字段，很多时候不划算。&lt;/p&gt;
-&lt;h3 id=&#34;文档编写&#34;&gt;文档编写
-&lt;/h3&gt;&lt;p&gt;文档这活很烦，不是难，是烦。&lt;/p&gt;
+&lt;h3 id=&#34;文档编写&#34;&gt;文档编写&lt;/h3&gt;
+&lt;p&gt;文档这活很烦，不是难，是烦。&lt;/p&gt;
 &lt;p&gt;接口变了，流程变了，字段改了，说明文档就得跟着改。这个过程其实不太需要模型有多强的创造力，反而更需要它别乱发挥，别把原本明确的东西改得似是而非。&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;MiniMax&lt;/code&gt; 做这类事，经常比想象中靠谱。尤其是当你已经把上下文准备好了，它更像一个能干活的文档助理，而不是一个真正的工程师。&lt;/p&gt;
-&lt;h3 id=&#34;方案资料搜索&#34;&gt;方案资料搜索
-&lt;/h3&gt;&lt;p&gt;官方自己也在推搜索和工具调用，这方向没问题。&lt;/p&gt;
+&lt;h3 id=&#34;方案资料搜索&#34;&gt;方案资料搜索&lt;/h3&gt;
+&lt;p&gt;官方自己也在推搜索和工具调用，这方向没问题。&lt;/p&gt;
 &lt;p&gt;很多时候我们不是要模型“凭空想出答案”，而是要它把网页、文档、公告、资料先找回来，再顺手理一遍。这个场景里，&lt;code&gt;MiniMax&lt;/code&gt; 这类便宜模型的价值就很明显了，因为搜索、摘要、整合，本来就是高频杂活。&lt;/p&gt;
 &lt;p&gt;所以我的实际看法是：&lt;code&gt;MiniMax&lt;/code&gt; 不是“不行”，而是更适合先接生产链路里的脏活、累活、重复活。你让它打杂，它常常是合格的；你让它总包整个工程，失望概率就会上来。&lt;/p&gt;
-&lt;h2 id=&#34;本地模型的价值是把批处理搬回来&#34;&gt;本地模型的价值，是把批处理搬回来
-&lt;/h2&gt;&lt;p&gt;再往下看，本地部署其实是同一个逻辑。&lt;/p&gt;
+&lt;h2 id=&#34;本地模型的价值是把批处理搬回来&#34;&gt;本地模型的价值，&lt;wbr&gt;是把批处理搬回来&lt;/h2&gt;
+&lt;p&gt;再往下看，本地部署其实是同一个逻辑。&lt;/p&gt;
 &lt;p&gt;很多人一说本地模型，就会忍不住想一个问题：能不能替代云端旗舰？&lt;/p&gt;
 &lt;p&gt;我觉得这个问题一开始就问偏了。&lt;/p&gt;
 &lt;p&gt;本地 &lt;code&gt;12B&lt;/code&gt; 左右模型的现实价值，不是证明自己也能做旗舰模型那档任务，而是把稳定、重复、敏感、低利润但高频的活搬回来。&lt;/p&gt;
-&lt;h3 id=&#34;翻译&#34;&gt;翻译
-&lt;/h3&gt;&lt;p&gt;这是本地模型最顺手的场景之一。&lt;/p&gt;
+&lt;h3 id=&#34;翻译&#34;&gt;翻译&lt;/h3&gt;
+&lt;p&gt;这是本地模型最顺手的场景之一。&lt;/p&gt;
 &lt;p&gt;像 &lt;code&gt;Qwen2.5&lt;/code&gt; 官方博客里就明确提到，它对长文本生成、结构化数据理解、&lt;code&gt;JSON&lt;/code&gt; 输出都有增强，而且支持超过 &lt;code&gt;29&lt;/code&gt; 种语言。这个组合天生就适合翻译、双语改写、格式统一、术语规范化这类工作。&lt;/p&gt;
 &lt;p&gt;技术文档、字段说明、产品介绍、接口注释，这些东西往往结构稳定、术语固定，本地模型不一定翻得最优雅，但通常够用。&lt;/p&gt;
-&lt;h3 id=&#34;数据清洗-1&#34;&gt;数据清洗
-&lt;/h3&gt;&lt;p&gt;这也是本地模型特别有现实感的地方。&lt;/p&gt;
+&lt;h3 id=&#34;数据清洗-1&#34;&gt;数据清洗&lt;/h3&gt;
+&lt;p&gt;这也是本地模型特别有现实感的地方。&lt;/p&gt;
 &lt;p&gt;很多表格、文档、业务资料，你未必想扔到云端。尤其是内部数据、客户资料、会议纪要、半成品方案，这些东西一旦涉及隐私和权限，本地跑就会让人安心很多。&lt;/p&gt;
 &lt;p&gt;这时候本地 &lt;code&gt;12B&lt;/code&gt; 左右模型的意义，不是“它有多聪明”，而是“它就在我机器上，而且能稳定干完这类脏活”。&lt;/p&gt;
-&lt;h3 id=&#34;固定格式改写&#34;&gt;固定格式改写
-&lt;/h3&gt;&lt;p&gt;比如：&lt;/p&gt;
+&lt;h3 id=&#34;固定格式改写&#34;&gt;固定格式改写&lt;/h3&gt;
+&lt;p&gt;比如：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;会议纪要整理成固定模版&lt;/li&gt;
 &lt;li&gt;商品标题清洗成统一命名规范&lt;/li&gt;
@@ -432,8 +432,8 @@
 &lt;/ul&gt;
 &lt;p&gt;这类任务的特点都很一致：规则清晰，批量大，重复高，单次价值不高，但总量很烦。&lt;/p&gt;
 &lt;p&gt;这正是本地模型最该干的活。&lt;/p&gt;
-&lt;h2 id=&#34;3060-12gb-到底能不能带-12b-左右的模型&#34;&gt;3060 12GB 到底能不能带 12B 左右的模型
-&lt;/h2&gt;&lt;p&gt;这件事我更愿意写得现实一点：&lt;code&gt;能带，但别想得太美。&lt;/code&gt;&lt;/p&gt;
+&lt;h2 id=&#34;3060-12gb-到底能不能带-12b-左右的模型&#34;&gt;3060 12GB 到底能不能带 12B 左右的模型&lt;/h2&gt;
+&lt;p&gt;这件事我更愿意写得现实一点：&lt;code&gt;能带，但别想得太美。&lt;/code&gt;&lt;/p&gt;
 &lt;p&gt;Google 在 &lt;code&gt;Gemma 3&lt;/code&gt; 官方文档里给过一张很有参考价值的显存表。&lt;code&gt;Gemma 3 12B&lt;/code&gt; 大致需要：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;code&gt;20 GB&lt;/code&gt; 左右显存加载全精度版本&lt;/li&gt;
@@ -454,8 +454,8 @@
 &lt;p&gt;另外，&lt;code&gt;Qwen2.5-14B-Instruct-GGUF&lt;/code&gt; 的官方仓库本身也提供了多种量化格式，这其实已经把思路说得很清楚了：这一档模型，本来就是面向本地推理生态在做适配。&lt;/p&gt;
 &lt;p&gt;所以我的结论一直都不是“3060 12GB 能轻松驾驭 12B 模型”，而是：&lt;/p&gt;
 &lt;p&gt;它能把这类模型带起来，但更适合跑低预期、高重复、重隐私的工作。这个边界讲清楚，比单纯说“3060 能不能带 12B”更有用。&lt;/p&gt;
-&lt;h2 id=&#34;便宜模型和本地模型省下来的不只是-api-钱&#34;&gt;便宜模型和本地模型，省下来的不只是 API 钱
-&lt;/h2&gt;&lt;p&gt;很多人聊这件事，第一反应总是省钱。&lt;/p&gt;
+&lt;h2 id=&#34;便宜模型和本地模型省下来的不只是-api-钱&#34;&gt;便宜模型和本地模型，&lt;wbr&gt;省下来的不只是 API 钱&lt;/h2&gt;
+&lt;p&gt;很多人聊这件事，第一反应总是省钱。&lt;/p&gt;
 &lt;p&gt;当然，省钱很重要。但我觉得更大的价值，其实是你开始敢把以前懒得做的一堆边角活交出去。&lt;/p&gt;
 &lt;p&gt;以前你可能不会为了几百条数据清洗，专门写一轮脚本。也不会为了几十页中英文资料统一格式，手工一点点改。更不会为了临时出一份方案搜集材料，把网页挨个读完再整理。&lt;/p&gt;
 &lt;p&gt;现在不一样了。&lt;/p&gt;
@@ -463,14 +463,14 @@
 &lt;p&gt;这才是我眼里最现实的变化。&lt;/p&gt;
 &lt;p&gt;强模型负责攻坚，低成本模型负责打杂，本地模型负责兜底和批处理。&lt;/p&gt;
 &lt;p&gt;这么分工，整个工作流才顺。&lt;/p&gt;
-&lt;h2 id=&#34;结尾&#34;&gt;结尾
-&lt;/h2&gt;&lt;p&gt;所以最后不是“弱模型别用”，而是别让一个模型包打天下。&lt;/p&gt;
+&lt;h2 id=&#34;结尾&#34;&gt;结尾&lt;/h2&gt;
+&lt;p&gt;所以最后不是“弱模型别用”，而是别让一个模型包打天下。&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;MiniMax&lt;/code&gt; 这类模型，不适合被拿去硬刚复杂工程、模糊需求和多轮推理；但你拿它去做数据清洗、文档编写、方案资料搜索，反而常常挺顺手。&lt;/p&gt;
 &lt;p&gt;本地 &lt;code&gt;12B&lt;/code&gt; 左右的模型也一样。它们不是为了证明“我已经不需要云端旗舰了”，而是为了把一些稳定、重复、敏感、批量大的活，老老实实搬回自己机器上。&lt;/p&gt;
 &lt;p&gt;说白了，低成本模型最值钱的地方，不是替你证明它也能做强模型的活，而是让一堆原本懒得做、舍不得做、反复做的边角任务终于有人接。&lt;/p&gt;
 &lt;p&gt;工位放对，它们就有现实价值。&lt;/p&gt;
-&lt;h2 id=&#34;参考资料&#34;&gt;参考资料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考资料&#34;&gt;参考资料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.minimax.io/news/minimax-m25&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;MiniMax M2.5: Built for Real-World Productivity&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://platform.minimaxi.com/docs/guides/text-generation&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -485,8 +485,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;minimax 的大模型，能力弱是弱，做一些数据清洗的工作、文档编写、方案资料搜索还是没问题的; 同样的逻辑，本地部署大模型，做一些翻译类的工作，数据清洗的工作也是不错的，模型的参数量在 12b 左右，本地 3060 12GB 的显卡也能带得动&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;

@@ -15,8 +15,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Goal paused · the request was rate limited · send a message to retry
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;按我当时这个账户的重置时刻，下一次能试的是北京时间零点。要是终端还开着，我希望它零点后自己接着做，顺便在窗口里告诉我到底有没有排上。这次我在 Windows 的 Claude Code 2.1.337 上加了一条用户级钩子。原生重试耗尽、当前轮次最终报出 MiniMax 的 &lt;code&gt;2056&lt;/code&gt; 时，钩子接手等待。每个会话只有一个进程负责计时和唤醒。&lt;/p&gt;
-&lt;h2 id=&#34;十次重试走完之后&#34;&gt;十次重试走完之后
-&lt;/h2&gt;&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;十次重试走完之后&#34;&gt;十次重试走完之后&lt;/h2&gt;
+&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 自动重试说明&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;StopFailure 钩子&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;我的时刻表是北京时间 &lt;strong&gt;00:00、05:00、10:00、15:00、20:00&lt;/strong&gt;，每个点额外等 10 秒。比如 19:59 失败，会等到 20:00:10。21:30 失败，会等到次日 00:00:10。脚本直接找下一个当日重置时刻，晚上八点到零点也只隔四小时。&lt;/p&gt;
@@ -29,14 +29,14 @@
 
 &lt;p&gt;到点后，计时进程用退出码 2 结束，把一条继续任务的提示写到标准错误流。Claude Code 的 &lt;code&gt;asyncRewake&lt;/code&gt; 会把提示交回同一个仍然打开的交互会话，发起新一轮请求。这一轮能用上既有对话与工具结果，实际执行仍走会话的权限流程。关闭窗口会结束等待。实测 &lt;code&gt;claude -p&lt;/code&gt; 在报错后就退出，适用场景是普通交互终端。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 异步钩子&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿
-&lt;/h2&gt;&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;
+&lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿&lt;/h2&gt;
+&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;
 &lt;p&gt;第一版按进程写状态，靠比对最新提示来淘汰旧任务。要是我手动重试了一次，又撞上 &lt;code&gt;2056&lt;/code&gt;，老计时器退出之前就可能再冒出一个计时器。现在一把短锁串行更新计划，一把计时锁由唯一的等待进程持有。相同请求的重复事件会马上返回。假如我自己发了新请求，它也以额度耗尽结束，并且原计划还在等，新失败会更新要续跑的请求 ID，沿用已排定的唤醒时间。原计时已经退出时，由新事件接管。真正唤醒过的请求会留下标记，迟到的重复事件也就不会再启动一轮。不同会话各自拿自己的锁。&lt;/p&gt;
 &lt;p&gt;升级时我保留了已在等零点的旧进程。新版识别到这条遗留记录时，会让旧进程先完成它已经排定的等待。改完之后，我仍能从状态栏读到那一次等待的时间。&lt;/p&gt;
-&lt;h2 id=&#34;在窗口里看到它确实在等&#34;&gt;在窗口里看到它确实在等
-&lt;/h2&gt;&lt;p&gt;第一次实机验证最容易误判。终端显示 &lt;code&gt;Goal paused&lt;/code&gt;，光标回到输入框，看起来像两套重试都停了。查进程才看到，&lt;code&gt;StopFailure&lt;/code&gt; 已经启动了 Python 计时器。现在输入框下方会显示预定时间和倒计时，每五秒刷新。&lt;/p&gt;
-&lt;h3 id=&#34;终端状态栏预览&#34;&gt;终端状态栏预览
-&lt;/h3&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
+&lt;h2 id=&#34;在窗口里看到它确实在等&#34;&gt;在窗口里看到它确实在等&lt;/h2&gt;
+&lt;p&gt;第一次实机验证最容易误判。终端显示 &lt;code&gt;Goal paused&lt;/code&gt;，光标回到输入框，看起来像两套重试都停了。查进程才看到，&lt;code&gt;StopFailure&lt;/code&gt; 已经启动了 Python 计时器。现在输入框下方会显示预定时间和倒计时，每五秒刷新。&lt;/p&gt;
+&lt;h3 id=&#34;终端状态栏预览&#34;&gt;终端状态栏预览&lt;/h3&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
 	width=&#34;1280&#34;
 	height=&#34;646&#34;
 	
@@ -56,8 +56,8 @@
     &gt;Claude Code 状态栏&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;我一开始还以为需要重新打开 Claude Code。后来专门拿一个已开着的会话做验证，先让它报错，再从外部替换用户设置。日志显示会话加载了新配置。原窗口发出下一轮请求，再次收到 &lt;code&gt;2056&lt;/code&gt; 后，钩子按时接上了同一个会话。安装前已经结束的失败轮次没有补触发。所以配置加载后，可以直接在原窗口发一句「继续刚才的任务」，让新的请求进入这套流程。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/settings#when-edits-take-effect&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 设置热加载&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;怎么验收&#34;&gt;怎么验收
-&lt;/h2&gt;&lt;p&gt;我起了一个只监听 &lt;code&gt;127.0.0.1&lt;/code&gt; 的 Anthropic 兼容模拟接口，用单独的 &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt; 和原样的 &lt;code&gt;(2056)&lt;/code&gt; 错误。测试阶段用 &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; 和模拟响应的 &lt;code&gt;X-Should-Retry: false&lt;/code&gt; 提前走到最终失败。正式配置沿用原生重试。&lt;/p&gt;
+&lt;h2 id=&#34;怎么验收&#34;&gt;怎么验收&lt;/h2&gt;
+&lt;p&gt;我起了一个只监听 &lt;code&gt;127.0.0.1&lt;/code&gt; 的 Anthropic 兼容模拟接口，用单独的 &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt; 和原样的 &lt;code&gt;(2056)&lt;/code&gt; 错误。测试阶段用 &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; 和模拟响应的 &lt;code&gt;X-Should-Retry: false&lt;/code&gt; 提前走到最终失败。正式配置沿用原生重试。&lt;/p&gt;
 &lt;p&gt;测试启动器只把脚本的重试时间缩短，CLI 的所有模型请求走本机模拟接口。第一版集成测试用 3 秒验证唤醒，最终版拉到 13 秒，让终端有时间显示并刷新倒计时。模拟服务只对包含 &lt;code&gt;[MiniMax 2056]&lt;/code&gt; 续跑标记的请求返回成功流，流里有固定的 &lt;code&gt;MOCK-RECOVERY-OK&lt;/code&gt;。我同时看终端、Claude Code 调试日志和服务端 HTTP 状态。&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -112,8 +112,8 @@
 &lt;/details&gt;
 
 &lt;p&gt;这个测试验证的是客户端到点会重新发请求。真实套餐是否恢复，用的仍是 MiniMax 返回的额度状态。&lt;/p&gt;
-&lt;h2 id=&#34;配置与脚本附件&#34;&gt;配置与脚本附件
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;配置与脚本附件&#34;&gt;配置与脚本附件&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a href=&#34;settings.json&#34; download=&#34;settings.json&#34;&gt;下载 settings.json&lt;/a&gt;。包含 MiniMax 接入、模型映射、状态栏和钩子，密钥已用占位符代替。&lt;/li&gt;
 &lt;li&gt;&lt;a href=&#34;minimax-retry.py&#34; download=&#34;minimax-retry.py&#34;&gt;下载 minimax-retry.py&lt;/a&gt;。包含定点等待、会话独占、上下文比例和重试回执。&lt;/li&gt;
 &lt;/ul&gt;
@@ -122,8 +122,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;怎么修改本地 claude code 重试逻辑，现在用的是 Minimax 套餐，每五小时自动重置额度，每天的零点、凌晨五点、上午十点、下午三点、晚上八点，都会重置额度，我想要在原来 claude code 重试机制上面，追加定点重试逻辑，遇到额度没有的报错，到了下个时间段，自动开启重试逻辑：API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;blockquote&gt;
@@ -168,8 +168,8 @@
         <description>&lt;p&gt;&lt;code&gt;/goal&lt;/code&gt; 最容易被误解成一条“让 agent 多干一会儿”的命令。&lt;/p&gt;
 &lt;p&gt;这当然是它的表象。你给 Codex 一个目标，它可以围着这个目标持续推进，不是一轮回答完就停。但真正值得注意的不是“跑得久”，而是它把“做到什么算完”从一句临时提醒，变成了任务本身的一部分。&lt;/p&gt;
 &lt;p&gt;普通 prompt 说的是下一步要做什么。&lt;code&gt;goal&lt;/code&gt; 更像给 agent 挂了一张验收单：目标是什么，边界在哪里，哪些验证必须通过，满足什么条件才可以收工。&lt;/p&gt;
-&lt;h2 id=&#34;goal-不是继续按钮&#34;&gt;goal 不是继续按钮
-&lt;/h2&gt;&lt;p&gt;如果只看命令形态，&lt;code&gt;/goal&lt;/code&gt; 很像一句增强版的“继续做，直到完成”。但这种理解会把重点带偏。&lt;/p&gt;
+&lt;h2 id=&#34;goal-不是继续按钮&#34;&gt;goal 不是继续按钮&lt;/h2&gt;
+&lt;p&gt;如果只看命令形态，&lt;code&gt;/goal&lt;/code&gt; 很像一句增强版的“继续做，直到完成”。但这种理解会把重点带偏。&lt;/p&gt;
 &lt;p&gt;长任务最麻烦的地方，不是模型愿不愿意继续，而是每一轮结束以后，谁来判断还要不要继续。&lt;/p&gt;
 &lt;p&gt;你让 agent 迁移一个前端项目，它可能改了路由就觉得完成了；你让它修一个测试，它可能让当前失败用例通过就停了；你让它重写一批文章，它可能改了几篇高风险稿就认为已经处理了重点。&lt;/p&gt;
 &lt;p&gt;这些停点不一定是错的，但它们经常和人的验收口径不一样。&lt;/p&gt;
@@ -211,16 +211,16 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;&lt;code&gt;goal&lt;/code&gt; 抬高的就是这四件事。&lt;/p&gt;
-&lt;h2 id=&#34;为什么它能跑很久&#34;&gt;为什么它能跑很久
-&lt;/h2&gt;&lt;p&gt;Codex 能在 goal 下持续推进，不是因为一次回答被拉长了。&lt;/p&gt;
+&lt;h2 id=&#34;为什么它能跑很久&#34;&gt;为什么它能跑很久&lt;/h2&gt;
+&lt;p&gt;Codex 能在 goal 下持续推进，不是因为一次回答被拉长了。&lt;/p&gt;
 &lt;p&gt;真正的工作方式更接近一个循环：计划、执行、观察工具结果、修正，再决定是否继续。构建失败、测试失败、截图不一致、lint 报错、评估样本没过，都会把任务拉回下一轮。&lt;/p&gt;
 &lt;p&gt;如果目标里写了验证方式，agent 就不只是凭感觉说“应该好了”。它需要拿到证据。证据没有回来，就继续查；证据失败，就继续修；证据都通过，才有资格收工。&lt;/p&gt;
 &lt;p&gt;这就是为什么 &lt;code&gt;goal&lt;/code&gt; 适合迁移、重构、批量改稿、prompt eval、长链路排障这类任务。它们共同的特点是：一轮做不完，而且完成不能只靠主观判断。&lt;/p&gt;
 &lt;p&gt;反过来，这样的目标就很危险：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;/goal 想一个更高级的产品方案
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;它没有边界、没有验证，也没有停机条件。agent 可能跑很久，但跑久不等于有用。至少要写清楚产出几套方案、覆盖哪些约束、用什么标准筛掉、什么时候停。&lt;/p&gt;
-&lt;h2 id=&#34;claude-code-也在处理同一件事&#34;&gt;Claude Code 也在处理同一件事
-&lt;/h2&gt;&lt;p&gt;Claude Code 也有 &lt;code&gt;/goal&lt;/code&gt;，官方文档的说法更直白：用户设置 completion condition，Claude 会跨 turn 持续工作，直到条件满足。&lt;/p&gt;
+&lt;h2 id=&#34;claude-code-也在处理同一件事&#34;&gt;Claude Code 也在处理同一件事&lt;/h2&gt;
+&lt;p&gt;Claude Code 也有 &lt;code&gt;/goal&lt;/code&gt;，官方文档的说法更直白：用户设置 completion condition，Claude 会跨 turn 持续工作，直到条件满足。&lt;/p&gt;
 &lt;p&gt;Claude Code 文档还提到，每一轮结束后会检查完成条件是否成立；如果不成立，就继续下一轮。这一点很关键，因为它把“继续”从模型自己的主观收尾里拿出来，变成一个额外的条件判断。&lt;/p&gt;
 &lt;p&gt;两家的具体实现细节不必强行等同，但方向是一致的：终端 agent 开始从“执行下一条指令”，走向“围绕可验证目标持续推进”。&lt;/p&gt;
 &lt;p&gt;可以简单分一下：&lt;/p&gt;
@@ -261,8 +261,8 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;这张表里，&lt;code&gt;goal&lt;/code&gt; 的位置很清楚：它不是替代 hooks，也不是替代记忆。它管的是“这次任务做到什么程度算完成”。&lt;/p&gt;
-&lt;h2 id=&#34;好-goal-要写得像验收条件&#34;&gt;好 goal 要写得像验收条件
-&lt;/h2&gt;&lt;p&gt;我现在会把一个 goal 写成四行：&lt;/p&gt;
+&lt;h2 id=&#34;好-goal-要写得像验收条件&#34;&gt;好 goal 要写得像验收条件&lt;/h2&gt;
+&lt;p&gt;我现在会把一个 goal 写成四行：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;目标：最终要出现什么用户可见结果。
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;边界：哪些文件、接口、数据、视觉或行为不能乱动。
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;验证：用哪些命令、测试、截图、评测或人工检查作为证据。
@@ -273,8 +273,8 @@
 &lt;p&gt;越想少盯过程，越要把验证写实。&lt;/p&gt;
 &lt;p&gt;越不想它跑偏，越要把边界写清楚。&lt;/p&gt;
 &lt;p&gt;这才是 &lt;code&gt;goal&lt;/code&gt; 真正值得关注的地方。不是多一条命令，不是可以跑多久，而是终端 agent 开始把“谁来判断做完”这件事抬到台面上。&lt;/p&gt;
-&lt;h2 id=&#34;参考资料&#34;&gt;参考资料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考资料&#34;&gt;参考资料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://developers.openai.com/codex/use-cases/follow-goals&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Follow a goal | Codex use cases&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://developers.openai.com/codex/cli/slash-commands&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -287,8 +287,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;$blog-writer 详解 codex 新出的 goal 命令，工作原理是什么，为什么持续工作很长的时间，官方提供的案例是什么。claude code 有没有类似的命名，顺带整理近期 两家终端新出的，好用的、受欢迎的功能，整理为表格。&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;

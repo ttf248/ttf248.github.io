@@ -14,14 +14,14 @@
         <guid>https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/</guid>
         <description>&lt;p&gt;HTTP サービスに負荷をかけるとき、技術チームがまず手に取る 2 つのツールが &lt;strong&gt;wrk&lt;/strong&gt; と &lt;strong&gt;JMeter&lt;/strong&gt; だ。&lt;/p&gt;
 &lt;p&gt;この 2 つのツールへの印象は、次のような単純な直感的なものだ：&lt;code&gt;wrk&lt;/code&gt; は 1 本のスレッドで大量の接続を担いでエンドポイントを叩きつける傾向があり、&lt;code&gt;JMeter&lt;/code&gt; は短結合のテストで使われることが多い。設定で長結合に直すこともできる。この直感は表面を捉えているだけだが、実際にアーキテクチャを選んだり発圧側のボトルネックを追い込んだりするとき、両者の挙動を左右するのは&lt;strong&gt;根幹の並行モデル&lt;/strong&gt;と&lt;strong&gt;設計目標&lt;/strong&gt;なのだ。&lt;/p&gt;
-&lt;h2 id=&#34;根幹のアーキテクチャイベント駆動の多重化-vs-1-ユーザー-1-スレッド&#34;&gt;根幹のアーキテクチャ：イベント駆動の多重化 vs 1 ユーザー 1 スレッド
-&lt;/h2&gt;&lt;p&gt;なぜ &lt;code&gt;wrk&lt;/code&gt; は 4 本のスレッドで被試験サーバーの NIC を使い切ることができるのに、&lt;code&gt;JMeter&lt;/code&gt; は数千の同時ユーザーを回すと発圧機側の CPU が先に跳ね上がり、ときにはメモリが溢れて OOM になるのか。根源にあるのは並行モデルの違いだ。&lt;/p&gt;
+&lt;h2 id=&#34;根幹のアーキテクチャイベント駆動の多重化-vs-1-ユーザー-1-スレッド&#34;&gt;根幹のアーキテクチャ：&lt;wbr&gt;イベント駆動の多重化 vs 1 ユーザー 1 スレッド&lt;/h2&gt;
+&lt;p&gt;なぜ &lt;code&gt;wrk&lt;/code&gt; は 4 本のスレッドで被試験サーバーの NIC を使い切ることができるのに、&lt;code&gt;JMeter&lt;/code&gt; は数千の同時ユーザーを回すと発圧機側の CPU が先に跳ね上がり、ときにはメモリが溢れて OOM になるのか。根源にあるのは並行モデルの違いだ。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;wrk（C + LuaJIT + イベント駆動）&lt;/strong&gt;：Nginx に似た非ブロッキング I/O の多重化（Linux では &lt;code&gt;epoll&lt;/code&gt;、macOS/BSD では &lt;code&gt;kqueue&lt;/code&gt;）を採用している。CPU コア数と同程度の少数のスレッドを起動するだけで、各スレッドがイベントループを通じて数百から数千本の TCP ソケットを同時に管理する。スレッドのコンテキストスイッチのオーバーヘッドはほとんどなく、発圧機の計算力をすべてパケットの送受信に集中させられる。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;JMeter（Java + 従来のマルチスレッドモデル）&lt;/strong&gt;：「1 仮想ユーザー = 1 JVM スレッド」というブロッキング型のモデルを採用している。2000 人の同時ユーザーを再現するなら、2000 本の OS スレッドを生成する必要がある。スレッドスタックは大量のメモリを占め、高頻度のコンテキストスイッチに JVM の GC 停止が重なって、単機の発圧機のスループット上限は &lt;code&gt;wrk&lt;/code&gt; よりずっと低くなる。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;長結合と短結合まずよくある誤解を解く&#34;&gt;長結合と短結合：まずよくある誤解を解く
-&lt;/h2&gt;&lt;p&gt;厳密に言えば、&lt;strong&gt;JMeter がデフォルトで短結合を強制しているわけではない&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id=&#34;長結合と短結合まずよくある誤解を解く&#34;&gt;長結合と短結合：&lt;wbr&gt;まずよくある誤解を解く&lt;/h2&gt;
+&lt;p&gt;厳密に言えば、&lt;strong&gt;JMeter がデフォルトで短結合を強制しているわけではない&lt;/strong&gt;。&lt;/p&gt;
 &lt;p&gt;JMeter の &lt;code&gt;HTTP Request&lt;/code&gt; サンプラーでは、&lt;strong&gt;&lt;code&gt;Use KeepAlive&lt;/code&gt; はデフォルトでオンになっている&lt;/strong&gt;。サーバーが自分から切断しない限り、同じスレッドがリクエストを連続で回すときにも、デフォルトでは接続が再利用される。&lt;/p&gt;
 &lt;p&gt;実運用で「JMeter は短結合で動いているように見える」と感じるのは、通常次の 3 つの事情から来る。&lt;/p&gt;
 &lt;ol&gt;
@@ -30,8 +30,8 @@
 &lt;li&gt;&lt;strong&gt;発圧機のポート枯渇&lt;/strong&gt;：高頻度の短結合負荷に切り替えると、Linux クライアントの一時ポートは大量の &lt;code&gt;TIME_WAIT&lt;/code&gt; 接続で埋まる。サーバーが限界を迎える前に、発圧機側が先にエラーを出す。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;一方 &lt;code&gt;wrk&lt;/code&gt; は、そもそも &lt;strong&gt;HTTP/1.1 の Keep-Alive を極限まで長結合で再利用するためのもの&lt;/strong&gt;として設計されている。起動時に &lt;code&gt;-c&lt;/code&gt; 本の接続を張って以降ずっと使い切り続けるので、理想的な接続状態で被試験エンドポイントが処理できる天井をそのまま押し出す。&lt;/p&gt;
-&lt;h2 id=&#34;中核となる比較軸&#34;&gt;中核となる比較軸
-&lt;/h2&gt;&lt;table&gt;
+&lt;h2 id=&#34;中核となる比較軸&#34;&gt;中核となる比較軸&lt;/h2&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;比較軸&lt;/th&gt;
@@ -72,8 +72,8 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id=&#34;選定の落としどころ2-つのツールがそれぞれ担う役割&#34;&gt;選定の落としどころ：2 つのツールがそれぞれ担う役割
-&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;h2 id=&#34;選定の落としどころ2-つのツールがそれぞれ担う役割&#34;&gt;選定の落としどころ：&lt;wbr&gt;2 つのツールがそれぞれ担う役割&lt;/h2&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
     &lt;strong class=&#34;rich-card__title&#34;&gt;wrk を優先すべきシーン&lt;/strong&gt;
     &lt;ul&gt;
@@ -96,8 +96,8 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;負荷試験で最も踏みやすい-2-つの落とし穴&#34;&gt;負荷試験で最も踏みやすい 2 つの落とし穴
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;負荷試験で最も踏みやすい-2-つの落とし穴&#34;&gt;負荷試験で最も踏みやすい 2 つの落とし穴&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;発圧機のボトルネックをサーバーの上限と取り違える&lt;/strong&gt;：QPS が上がらないときは、まず発圧機自身の CPU、メモリ、NIC、&lt;code&gt;TIME_WAIT&lt;/code&gt; の状態を確認する。JMeter で正式に発圧するときは、必ず&lt;strong&gt;非 GUI のコマンドラインモード（&lt;code&gt;-n -t ... -l ...&lt;/code&gt;）&lt;/strong&gt; に切り替えること。GUI を開いたまま発圧すると、ローカルリソースを大量に消費してしまう。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;「協調的省略（Coordinated Omission）」を無視する&lt;/strong&gt;：元の &lt;code&gt;wrk&lt;/code&gt; は、サーバーが急に引っかかったとき（Full GC の発生やロック待ちなど）、発圧スレッドが前のリクエストの応答を待ってから次を投げるため、レポートの P99 レイテンシが実際のユーザーの体感よりずっと楽観的になる。ロングテールのレイテンシに高度に敏感な場合は、恒定スループットで発圧する &lt;code&gt;wrk2&lt;/code&gt; や &lt;code&gt;k6&lt;/code&gt; に変更することを検討したい。&lt;/li&gt;
 &lt;/ul&gt;
@@ -105,8 +105,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;執筆メモ&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;元のプロンプト：
 &lt;blockquote&gt;
 &lt;p&gt;中心的な考え方を整理し、解説記事を書いて：http 負荷テストツール、wrk と Jmeter はどう違うのか。私が知っているのは、wrk は 1 スレッドで複数の connect を使ってテストする傾向があり、Jmeter はより短結合モード寄りで、設定によって長結合に調整できるということだ&lt;/p&gt;
@@ -124,8 +124,8 @@
         
         <guid>https://ttf248.life/ja/p/linux-setup-jmeter-testing-environment/</guid>
         <description>&lt;p&gt;著者はハードウェアに強い関心を持ち、JMeterを用いて負荷テストを実施し、CentOS 7上にJMeter、InfluxDB、Grafanaをデプロイするプロセスを記録しました。JMeterのインストールとコマンドの使用方法、InfluxDBの特徴とDockerによるインストール方法、Grafanaの簡易的なデプロイと設定について共有しています。高性能プログラムモードに関する経験や参考資料をまとめました。&lt;/p&gt;
-&lt;h2 id=&#34;背景&#34;&gt;背景
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;広く知られているように&lt;/code&gt;、私にはハードウェアに対する強い関心が持っており、テストグループが &lt;code&gt;JMeter&lt;/code&gt; を使用して負荷テストを行っている際に、パフォーマンスが向上しないことを発見しました。好奇心旺盛な私は、会社の負荷テストの方法を試してみることに決意しました。また、ある頃合いにOSChinaで、より洗練された高性能のパフォーマンス測定グラフを作成する方法に関する投稿を読んだことがあります。&lt;code&gt;Windows&lt;/code&gt;版でのテスト実行時に、可視化された &lt;code&gt;TPS&lt;/code&gt; データの表示を実現しており、Webパネルを設定することでどのような効果があるのか疑問に思っていました。&lt;/p&gt;
+&lt;h2 id=&#34;背景&#34;&gt;背景&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;広く知られているように&lt;/code&gt;、私にはハードウェアに対する強い関心が持っており、テストグループが &lt;code&gt;JMeter&lt;/code&gt; を使用して負荷テストを行っている際に、パフォーマンスが向上しないことを発見しました。好奇心旺盛な私は、会社の負荷テストの方法を試してみることに決意しました。また、ある頃合いにOSChinaで、より洗練された高性能のパフォーマンス測定グラフを作成する方法に関する投稿を読んだことがあります。&lt;code&gt;Windows&lt;/code&gt;版でのテスト実行時に、可視化された &lt;code&gt;TPS&lt;/code&gt; データの表示を実現しており、Webパネルを設定することでどのような効果があるのか疑問に思っていました。&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;頭の中で思いついたのは、当然のことばかりです。実際に試してみないとしかたないことを理解します。
 負荷テストには GUI モードを使用しないでください！ テスト作成とデバッグのみに使用してください。&lt;/p&gt;
@@ -135,25 +135,25 @@
 &lt;p&gt;&lt;code&gt;docker&lt;/code&gt; のインストールとデプロイメントについては、ここでは詳細な説明を省略し、以前の記事を参照してください。&lt;/p&gt;
 &lt;hr&gt;
 &lt;p&gt;次の内容は、2つの主要な領域に分かれています：基本的なテスト環境コンポーネントの構築、および各コンポーネントの簡単な認識の説明。&lt;/p&gt;
-&lt;h2 id=&#34;jmeter&#34;&gt;JMeter
-&lt;/h2&gt;&lt;p&gt;Apache JMeterはApache組織が開発したJavaベースの負荷テストツールです。ソフトウェアに対する負荷テストに使用され、当初はWebアプリケーションのテスト用に設計されましたが、その後、他のテスト分野にも拡張されています。静的および動的なリソース（静的ファイル、Java小型サービスプログラム、CGIスクリプト、Javaオブジェクト、データベース、FTPサーバーなど）をテストするために使用できます。JMeterは、さまざまな負荷カテゴリからの巨大な負荷をシミュレートして、それらの強度をテストし、全体的なパフォーマンスを分析するために使用できます。さらに、JMeterはアプリケーションの機能/回帰テストに使用でき、断言を含むスクリプトを作成することで、プログラムが期待どおりの結果を返していることを検証します。最大限の柔軟性のため、JMeterは正規表現を使用して断言を作成することを許可しています。&lt;/p&gt;
+&lt;h2 id=&#34;jmeter&#34;&gt;JMeter&lt;/h2&gt;
+&lt;p&gt;Apache JMeterはApache組織が開発したJavaベースの負荷テストツールです。ソフトウェアに対する負荷テストに使用され、当初はWebアプリケーションのテスト用に設計されましたが、その後、他のテスト分野にも拡張されています。静的および動的なリソース（静的ファイル、Java小型サービスプログラム、CGIスクリプト、Javaオブジェクト、データベース、FTPサーバーなど）をテストするために使用できます。JMeterは、さまざまな負荷カテゴリからの巨大な負荷をシミュレートして、それらの強度をテストし、全体的なパフォーマンスを分析するために使用できます。さらに、JMeterはアプリケーションの機能/回帰テストに使用でき、断言を含むスクリプトを作成することで、プログラムが期待どおりの結果を返していることを検証します。最大限の柔軟性のため、JMeterは正規表現を使用して断言を作成することを許可しています。&lt;/p&gt;
 &lt;p&gt;Apache jmeter は、静的および動的なリソース（ファイル、Servlet、Perlスクリプト、Java オブジェクト、データベースとクエリ、FTPサーバーなど）のパフォーマンスをテストするために使用できます。 サーバー、ネットワーク、またはオブジェクトに過剰な負荷をシミュレートして、それらの強度をテストしたり、さまざまなストレスタイプの下での全体的なパフォーマンスを分析したりすることができます。 大規模な同時負荷テストでサーバー/スクリプト/オブジェクトのパフォーマンスを分析したり、グラフィカルなパフォーマンス分析を行ったりするために使用できます。&lt;/p&gt;
-&lt;h3 id=&#34;jmeter-導入-centos7&#34;&gt;Jmeter 導入 CentOS7
-&lt;/h3&gt;&lt;p&gt;JDK の実行環境をインストールし、JMeter のインストールパッケージをダウンロードします。&lt;/p&gt;
+&lt;h3 id=&#34;jmeter-導入-centos7&#34;&gt;Jmeter 導入 CentOS7&lt;/h3&gt;
+&lt;p&gt;JDK の実行環境をインストールし、JMeter のインストールパッケージをダウンロードします。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;yum install java-1.8.0-openjdk -y &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;se&#34;&gt;\
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;wget https://mirrors.bfsu.edu.cn/apache//jmeter/binaries/apache-jmeter-5.4.tgz &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; tar -xf apache-jmeter-5.4.tgz
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;環境変数を設定します。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;export&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;JMETER_HOME&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;=&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$HOME&lt;/span&gt;/jmeter/apache-jmeter-5.4
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;export&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;PATH&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;=&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$JMETER_HOME&lt;/span&gt;/bin:&lt;span class=&#34;nv&#34;&gt;$PATH&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;jmeter-コマンド&#34;&gt;JMeter コマンド
-&lt;/h3&gt;&lt;p&gt;最後に &lt;code&gt;Grafana&lt;/code&gt; ダッシュボードに送信し、&lt;code&gt;-l&lt;/code&gt; パラメータを入力しなくても、&lt;code&gt;web&lt;/code&gt; コンソールでデータを観察できます。&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;jmeter-コマンド&#34;&gt;JMeter コマンド&lt;/h3&gt;
+&lt;p&gt;最後に &lt;code&gt;Grafana&lt;/code&gt; ダッシュボードに送信し、&lt;code&gt;-l&lt;/code&gt; パラメータを入力しなくても、&lt;code&gt;web&lt;/code&gt; コンソールでデータを観察できます。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;jmeter -n -t /tmp/order-500-10s.jmx -l /tmp/jmeter-order-report-20200109/order-500-10s.jtl
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# 通常、テスト結果とテストレポートは省略し、コマンドを簡略化します。&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;jmeter -n -t /tmp/order-500-10s.jmx
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;influxdb&#34;&gt;InfluxDB
-&lt;/h2&gt;&lt;p&gt;InfluxDBは、Go言語で記述されたオープンソースの分散型時系列、イベント、指標データベースです。外部依存なしで動作します。このデータベースは現在、大量の時間スタンプデータ（DevOpsモニタリングデータ、APPメトリクス、IoTセンサーデータ、リアルタイム分析データなど）を保存するために主に利用されています。&lt;/p&gt;
-&lt;h3 id=&#34;influxdbの特徴&#34;&gt;InfluxDBの特徴
-&lt;/h3&gt;&lt;p&gt;InfluxDBの特徴は、以下の9点にまとめられます。&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;influxdb&#34;&gt;InfluxDB&lt;/h2&gt;
+&lt;p&gt;InfluxDBは、Go言語で記述されたオープンソースの分散型時系列、イベント、指標データベースです。外部依存なしで動作します。このデータベースは現在、大量の時間スタンプデータ（DevOpsモニタリングデータ、APPメトリクス、IoTセンサーデータ、リアルタイム分析データなど）を保存するために主に利用されています。&lt;/p&gt;
+&lt;h3 id=&#34;influxdbの特徴&#34;&gt;InfluxDBの特徴&lt;/h3&gt;
+&lt;p&gt;InfluxDBの特徴は、以下の9点にまとめられます。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;非構造化（非モデリング）：任意の数の列を含めることができます。&lt;/li&gt;
 &lt;li&gt;メトリクスの保存期間を設定できます。&lt;/li&gt;
@@ -165,16 +165,16 @@
 &lt;li&gt;クラスタ内のデータのレプリカ数を設定できます。&lt;/li&gt;
 &lt;li&gt;定期的なサンプリングデータによる別の測定項目の書き込みをサポートし、粒度ごとのデータを保存できます。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;influxdb-docker-インストール&#34;&gt;InfluxDB Docker インストール
-&lt;/h3&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;mkdir influxdb &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; influxdb &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;se&#34;&gt;\
+&lt;h3 id=&#34;influxdb-docker-インストール&#34;&gt;InfluxDB Docker インストール&lt;/h3&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;mkdir influxdb &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; influxdb &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;se&#34;&gt;\
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;docker run -p 8086:8086 -d --name influxdb -v &lt;span class=&#34;nv&#34;&gt;$PWD&lt;/span&gt;:/var/lib/influxdb influxdb:1.7
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;&lt;code&gt;docker exec -it influxdb /bin/bash&lt;/code&gt; でコンテナに入り、コマンドを実行し、手動でデータベースを作成&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;root@bce0a55bbc72:/# influx
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Connected to http://localhost:8086 version 1.7.10
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;InfluxDB shell version: 1.7.10
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&amp;gt; 対話式パネルでコマンドを実行
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;influxdbデータベースとユーザーの作成&#34;&gt;InfluxDBデータベースとユーザーの作成
-&lt;/h3&gt;&lt;p&gt;データベースの作成: &lt;code&gt;create database jmeter_t2&lt;/code&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;influxdbデータベースとユーザーの作成&#34;&gt;InfluxDBデータベースとユーザーの作成&lt;/h3&gt;
+&lt;p&gt;データベースの作成: &lt;code&gt;create database jmeter_t2&lt;/code&gt;
 データベースの表示: &lt;code&gt;show databases&lt;/code&gt;
 データベースの切り替え: &lt;code&gt;use jmeter_t2&lt;/code&gt;
 ユーザーの作成: &lt;code&gt;create user &amp;quot;admin&amp;quot; with password &#39;admin&#39; with all privileges&lt;/code&gt;
@@ -184,8 +184,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----  -----
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;admin &lt;span class=&#34;nb&#34;&gt;true&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;ユーザー権限が&lt;code&gt;admin&lt;/code&gt;で&lt;code&gt;true&lt;/code&gt;と表示されれば、データベースの準備は完了です。&lt;/p&gt;
-&lt;h2 id=&#34;grafana&#34;&gt;Grafana
-&lt;/h2&gt;&lt;p&gt;テストケースの作成時に、グラフによる表現はあまり必要ないことがわかりました。インターフェースの &lt;code&gt;tps&lt;/code&gt; データのコマンドライン実行で十分観測できます。むしろ、プログラム内部の処理時間を確認したいと考えています。&lt;/p&gt;
+&lt;h2 id=&#34;grafana&#34;&gt;Grafana&lt;/h2&gt;
+&lt;p&gt;テストケースの作成時に、グラフによる表現はあまり必要ないことがわかりました。インターフェースの &lt;code&gt;tps&lt;/code&gt; データのコマンドライン実行で十分観測できます。むしろ、プログラム内部の処理時間を確認したいと考えています。&lt;/p&gt;
 &lt;p&gt;Grafana の簡易的なコンソールパネルをデプロイし、InfluxDB と連携するための設定ファイルをインポートします。&lt;/p&gt;
 &lt;p&gt;コンソールはラベルによるフィルタリングをサポートしており、通常は 1 つの InfluxDB データベースを設定するだけで済みます：&lt;/p&gt;
 &lt;ul&gt;
@@ -210,13 +210,13 @@
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;ブラウザ版ではサンプリング間隔により、計算された &lt;code&gt;TPS&lt;/code&gt; や関連数値が JMeter の集計レポートと一致しないため、参照リンク：&lt;a class=&#34;link&#34; href=&#34;https://www.vinsguru.com/jmeter-real-time-results-influxdb-grafana/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://www.vinsguru.com/jmeter-real-time-results-influxdb-grafana/&lt;/a&gt; を参考にしています。&lt;/p&gt;
 &lt;p&gt;資料には、リスナーのカスタム設定方法も記載されています。&lt;/p&gt;
-&lt;h2 id=&#34;跋談&#34;&gt;跋談
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;跋談&#34;&gt;跋談&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;高性能のプログラムパターンは、必然的にone loop threadであるべきであり、ロック、入隊列、出隊列などのものは、不必要なパフォーマンス損失を引き起こす&lt;/li&gt;
 &lt;li&gt;核心ビジネスロジックの実行時間が、他のコードを導入する時間よりも大きい場合のみ、並行処理が有効に効率を向上させることができ、コアな実行時間が十分に小さい場合は、慎重に他のコードを導入すべき&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;参考資料&#34;&gt;参考資料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考資料&#34;&gt;参考資料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://my.oschina.net/u/4617935/blog/4680856&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;JMeterシリーズのJMeter+Grafana+InfluxDB リアルタイム監視&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://hub.docker.com/_/influxdb&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;

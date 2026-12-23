@@ -13,14 +13,14 @@
         <guid>https://ttf248.life/p/wrk-vs-jmeter-deep-benchmarking/</guid>
         <description>&lt;p&gt;在给 HTTP 服务做压力测试时，工程团队最常遇到的两款工具就是 &lt;strong&gt;wrk&lt;/strong&gt; 和 &lt;strong&gt;JMeter&lt;/strong&gt;。&lt;/p&gt;
 &lt;p&gt;很多人对它们的印象很直观：&lt;code&gt;wrk&lt;/code&gt; 偏向用一个线程扛多条连接猛轰接口，而 &lt;code&gt;JMeter&lt;/code&gt; 更常见于短连接测试，当然也能通过配置改成长连接。这个直觉抓住了表象，但真到架构选型和排查发压瓶颈时，决定两者行为差异的其实是&lt;strong&gt;底层并发模型&lt;/strong&gt;与&lt;strong&gt;设计目标&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id=&#34;底层架构事件驱动复用-vs-一用户一线程&#34;&gt;底层架构：事件驱动复用 vs 一用户一线程
-&lt;/h2&gt;&lt;p&gt;为什么 &lt;code&gt;wrk&lt;/code&gt; 开 4 个线程就能把被测服务器的网卡打满，而 &lt;code&gt;JMeter&lt;/code&gt; 开几千个并发用户时，往往发压机自己先 CPU 飙红甚至内存溢出？根源在于并发模型的不同。&lt;/p&gt;
+&lt;h2 id=&#34;底层架构事件驱动复用-vs-一用户一线程&#34;&gt;底层架构：&lt;wbr&gt;事件驱动复用 vs 一用户一线程&lt;/h2&gt;
+&lt;p&gt;为什么 &lt;code&gt;wrk&lt;/code&gt; 开 4 个线程就能把被测服务器的网卡打满，而 &lt;code&gt;JMeter&lt;/code&gt; 开几千个并发用户时，往往发压机自己先 CPU 飙红甚至内存溢出？根源在于并发模型的不同。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;wrk（C + LuaJIT + 事件驱动）&lt;/strong&gt;：采用与 Nginx 类似的非阻塞 I/O 多路复用（Linux 下为 &lt;code&gt;epoll&lt;/code&gt;，macOS/BSD 下为 &lt;code&gt;kqueue&lt;/code&gt;）。只需开启与 CPU 核心数相当的少量线程，每个线程内部通过事件循环同时管理成百上千条 TCP Socket。几乎没有线程上下文切换开销，把发压机算力全部集中在发包与收包上。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;JMeter（Java + 传统多线程模型）&lt;/strong&gt;：采用“一个虚拟用户对应一个 JVM 线程”的阻塞式模型。模拟 2000 个并发用户，就需要创建 2000 个操作系统线程。线程栈占用大量内存，高频上下文切换叠加 JVM GC 停顿，导致单台发压机的吞吐上限远低于 &lt;code&gt;wrk&lt;/code&gt;。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;长连接还是短连接先破除一个常见误解&#34;&gt;长连接还是短连接？先破除一个常见误解
-&lt;/h2&gt;&lt;p&gt;严格来说，&lt;strong&gt;JMeter 并不是默认强制走短连接&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id=&#34;长连接还是短连接先破除一个常见误解&#34;&gt;长连接还是短连接？&lt;wbr&gt;先破除一个常见误解&lt;/h2&gt;
+&lt;p&gt;严格来说，&lt;strong&gt;JMeter 并不是默认强制走短连接&lt;/strong&gt;。&lt;/p&gt;
 &lt;p&gt;在 JMeter 的 &lt;code&gt;HTTP Request&lt;/code&gt; 采样器中，&lt;strong&gt;&lt;code&gt;Use KeepAlive&lt;/code&gt; 默认是勾选的&lt;/strong&gt;。只要服务端不主动断开，同一个线程在连续循环发请求时默认也会复用连接。&lt;/p&gt;
 &lt;p&gt;之所以实战里很多人觉得“JMeter 跑起来像短连接”，通常来自三种情况：&lt;/p&gt;
 &lt;ol&gt;
@@ -29,8 +29,8 @@
 &lt;li&gt;&lt;strong&gt;发压机端口耗尽&lt;/strong&gt;：一旦切入高频短连接压测，Linux 客户端的临时端口很快会被大量 &lt;code&gt;TIME_WAIT&lt;/code&gt; 连接占满，没等服务端撑不住，发压机自己先报错。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;反观 &lt;code&gt;wrk&lt;/code&gt;，它天生就是为 &lt;strong&gt;HTTP/1.1 Keep-Alive 极致长连接复用&lt;/strong&gt;设计的：启动后建立 &lt;code&gt;-c&lt;/code&gt; 条连接，全程死死复用，压出的是被测接口在理想连接状态下的纯处理天花板。&lt;/p&gt;
-&lt;h2 id=&#34;核心维度对比&#34;&gt;核心维度对比
-&lt;/h2&gt;&lt;table&gt;
+&lt;h2 id=&#34;核心维度对比&#34;&gt;核心维度对比&lt;/h2&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;对比维度&lt;/th&gt;
@@ -71,8 +71,8 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id=&#34;选型怎么落两把工具各司其职&#34;&gt;选型怎么落？两把工具各司其职
-&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;h2 id=&#34;选型怎么落两把工具各司其职&#34;&gt;选型怎么落？&lt;wbr&gt;两把工具各司其职&lt;/h2&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
     &lt;strong class=&#34;rich-card__title&#34;&gt;优先用 wrk 的场景&lt;/strong&gt;
     &lt;ul&gt;
@@ -95,8 +95,8 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;压测时最容易踩的两个坑&#34;&gt;压测时最容易踩的两个坑
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;压测时最容易踩的两个坑&#34;&gt;压测时最容易踩的两个坑&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;把发压机瓶颈当成服务端上限&lt;/strong&gt;：QPS 上不去时，先检查发压机自身的 CPU、内存、网卡和 &lt;code&gt;TIME_WAIT&lt;/code&gt; 状态。使用 JMeter 正式发压时，务必切到&lt;strong&gt;非 GUI 命令行模式（&lt;code&gt;-n -t ... -l ...&lt;/code&gt;）&lt;/strong&gt;，开着图形界面跑压测会消耗掉大量本机资源。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;忽视“协同遗漏（Coordinated Omission）”&lt;/strong&gt;：原版 &lt;code&gt;wrk&lt;/code&gt; 在服务端突然卡顿（如触发 Full GC 或锁等待）时，发压线程会等上一个请求返回再发下一个，导致报告里的 P99 延迟比真实用户体感乐观得多。若对长尾延迟高度敏感，建议改用恒定吞吐率发压的 &lt;code&gt;wrk2&lt;/code&gt; 或 &lt;code&gt;k6&lt;/code&gt;。&lt;/li&gt;
 &lt;/ul&gt;
@@ -104,8 +104,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始背景与提示词&#34;&gt;原始背景与提示词
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;原始背景与提示词&#34;&gt;原始背景与提示词&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;原始提示词：
 &lt;blockquote&gt;
 &lt;p&gt;梳理核心思路，撰写科普文章：http 压力测试工具，wrk vs Jmeter 有什么不同，我了解到的，wrk 倾向于 一个线程多个 connect 进行测试，Jmeter 更多是短连接模式，能通过配置调整为长连接&lt;/p&gt;
@@ -124,13 +124,13 @@
         <guid>https://ttf248.life/p/git-disable-http-repositories/</guid>
         <description>&lt;p&gt;习惯更新软件版本，不知道从哪个版本的&lt;code&gt;Git&lt;/code&gt;开始，禁止从&lt;code&gt;Http&lt;/code&gt;仓库拉取代码&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;fatal: Unencrypted HTTP is not supported &lt;span class=&#34;k&#34;&gt;for&lt;/span&gt; GitLab. Ensure the repository remote URL is using HTTPS
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;背景介绍&#34;&gt;背景介绍
-&lt;/h2&gt;&lt;p&gt;环境：Windows 平台，一直用的都是小乌龟来操作git，配置秘钥也是通过小乌龟来处理的，之前弄过一次脚本，批量更新本地的仓库&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;背景介绍&#34;&gt;背景介绍&lt;/h2&gt;
+&lt;p&gt;环境：Windows 平台，一直用的都是小乌龟来操作git，配置秘钥也是通过小乌龟来处理的，之前弄过一次脚本，批量更新本地的仓库&lt;/p&gt;
 &lt;p&gt;前文链接：&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/bulk-update-local-git-and-legacy-permissions/&#34; &gt;批量更新本地Git仓库&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;今天回家执行代码更新的时候，出现了前面的报错，仓库无法正常更新了，本想着&lt;code&gt;Git&lt;/code&gt;应该提供了配置，让我继续使用&lt;code&gt;http&lt;/code&gt;的协议更新仓库，找了一圈，也没翻到对应的配置项。&lt;/p&gt;
 &lt;p&gt;最简单的解决方案当然是切换成&lt;code&gt;ssh&lt;/code&gt;协议来更新仓库，公司配置的&lt;code&gt;gitlab&lt;/code&gt;短期内不会提供&lt;code&gt;https&lt;/code&gt;协议。&lt;/p&gt;
-&lt;h2 id=&#34;遗留问题&#34;&gt;遗留问题
-&lt;/h2&gt;&lt;p&gt;前面编写批量更新本地仓库脚本的时候，本来想着使用&lt;code&gt;ssh&lt;/code&gt;的方式拉取仓库，也没细查是因为什么，通过小乌龟配置的&lt;code&gt;git&lt;/code&gt;配置信息并没有同步到 config 中，导致通过命令行执行&lt;/p&gt;
+&lt;h2 id=&#34;遗留问题&#34;&gt;遗留问题&lt;/h2&gt;
+&lt;p&gt;前面编写批量更新本地仓库脚本的时候，本来想着使用&lt;code&gt;ssh&lt;/code&gt;的方式拉取仓库，也没细查是因为什么，通过小乌龟配置的&lt;code&gt;git&lt;/code&gt;配置信息并没有同步到 config 中，导致通过命令行执行&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git pull &lt;span class=&#34;c1&#34;&gt;#提示没有权限，无法正常更新仓库&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;通过命令检查秘钥配置也是正确的：&lt;code&gt;ssh -T git@gitlab.yintech.net&lt;/code&gt;&lt;/p&gt;
 &lt;p&gt;如果你使用Git小乌龟（TortoiseGit）能够正常拉取代码，但在命令行中使用 git pull 命令时提示秘钥不对，这可能是因为Git小乌龟使用的是PuTTY的SSH密钥，而命令行使用的是OpenSSH的SSH密钥。&lt;/p&gt;

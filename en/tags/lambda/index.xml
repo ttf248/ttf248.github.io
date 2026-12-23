@@ -15,8 +15,8 @@
         <description>&lt;p&gt;There is one kind of C++ problem that is especially good at leading people astray: &lt;code&gt;unordered_map::find&lt;/code&gt; plainly hits, &lt;code&gt;it-&amp;gt;first&lt;/code&gt; is right too, but then you look at the fields inside &lt;code&gt;it-&amp;gt;second&lt;/code&gt; and they look like the data of a completely different key — a symptom that usually makes people suspect the container itself first.&lt;/p&gt;
 &lt;p&gt;The first reaction is normally to think the map is broken, or that a hash collision scrambled the data. But &lt;code&gt;unordered_map&lt;/code&gt; is not that mysterious. Once the lookup hits and the key and the value still do not match, the more common cause is not a failing container but that you were already writing to the wrong place while updating the value.&lt;/p&gt;
 &lt;p&gt;The trap recorded in this post is that a &lt;code&gt;static lambda&lt;/code&gt; inside a function, on its very first initialization, captured through &lt;code&gt;[&amp;amp;]&lt;/code&gt; the object referenced by &lt;code&gt;current_input&lt;/code&gt;. The closure gets reused by later calls, but the captures are never rebound; if a later call passes a different input object, it still reads the object from the first call. While that object is still alive you get writes of stale data; only accessing it after it has been destroyed forms a dangling reference and triggers undefined behavior.&lt;/p&gt;
-&lt;h2 id=&#34;start-with-the-little-move-that-looks-like-an-optimization&#34;&gt;Start With the Little Move That Looks Like an Optimization
-&lt;/h2&gt;&lt;p&gt;The problematic code looks something like this:&lt;/p&gt;
+&lt;h2 id=&#34;start-with-the-little-move-that-looks-like-an-optimization&#34;&gt;Start With the Little Move That Looks Like an Optimization&lt;/h2&gt;
+&lt;p&gt;The problematic code looks something like this:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;static&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
@@ -37,8 +37,8 @@
 &lt;p&gt;On the first call to &lt;code&gt;UpdateCache&lt;/code&gt;, &lt;code&gt;patch&lt;/code&gt; gets initialized. Under C++&amp;rsquo;s rules for reference captures, the &lt;code&gt;current_input&lt;/code&gt; inside the closure points at the &lt;code&gt;Tick&lt;/code&gt; object that the parameter referenced on the first call — it does not store the reference variable of the function parameter itself into the closure — and later calls do not rebind it.&lt;/p&gt;
 &lt;p&gt;After the function returns, whether the &lt;code&gt;Tick&lt;/code&gt; object passed in the first time is still alive depends on the object lifetime on the caller&amp;rsquo;s side. On the second call, &lt;code&gt;patch&lt;/code&gt; still reads the object that was passed in the first time: if it is still alive, the update uses expired input; if it has already been destroyed, then accessing it is undefined behavior. The C++ working draft states explicitly that when a reference captured by reference is odr-used, the expression refers to the entity that reference is bound to. &lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;C++ working draft: Lambda captures&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;why-the-symptom-looks-like-the-map-looked-up-the-wrong-key&#34;&gt;Why the Symptom Looks Like the Map Looked Up the Wrong Key
-&lt;/h2&gt;&lt;p&gt;What makes this bug confusing is that &lt;code&gt;find&lt;/code&gt; may always have been right.&lt;/p&gt;
+&lt;h2 id=&#34;why-the-symptom-looks-like-the-map-looked-up-the-wrong-key&#34;&gt;Why the Symptom Looks Like the Map Looked Up the Wrong Key&lt;/h2&gt;
+&lt;p&gt;What makes this bug confusing is that &lt;code&gt;find&lt;/code&gt; may always have been right.&lt;/p&gt;
 &lt;p&gt;You look up the map with the &lt;code&gt;symbol&lt;/code&gt; of the current input and you get the correct iterator. At this point the container is not wrong. The wrongness happens inside the update function that follows: the &lt;code&gt;current_input.price&lt;/code&gt; and &lt;code&gt;current_input.volume&lt;/code&gt; it reads still come from the object of the first call; if that object&amp;rsquo;s lifetime has already ended, the read itself triggers undefined behavior.&lt;/p&gt;
 &lt;p&gt;If that dead stack memory happens to be reused, the symptom you observe gets very strange:&lt;/p&gt;
 &lt;ul&gt;
@@ -49,8 +49,8 @@
 &lt;/ul&gt;
 &lt;p&gt;That easily leads people to misdiagnose it as &amp;ldquo;the map&amp;rsquo;s cache got polluted.&amp;rdquo; The problem is not produced by the map itself but by update logic that keeps reading the object from the first call; only continuing to read after the object has expired turns it into a dangling-reference problem.&lt;/p&gt;
 &lt;p&gt;Worse, this kind of problem does not necessarily crash right away. It may just get the field wrong once in a while, get the price wrong once in a while, or become more obvious under heavy concurrency or a different compiler optimization. The less it looks like a crash, the more easily it gets treated as a business data problem.&lt;/p&gt;
-&lt;h2 id=&#34;do-not-let-a-static-closure-capture-the-data-of-the-current-call&#34;&gt;Do Not Let a Static Closure Capture the Data of the Current Call
-&lt;/h2&gt;&lt;p&gt;This lesson can be stated very directly: do not store a lambda with reference captures that depends on the input of the current call as &lt;code&gt;static&lt;/code&gt;. If you want to reuse the update logic, keep the closure stateless and pass the dependencies in through parameters.&lt;/p&gt;
+&lt;h2 id=&#34;do-not-let-a-static-closure-capture-the-data-of-the-current-call&#34;&gt;Do Not Let a Static Closure Capture the Data of the Current Call&lt;/h2&gt;
+&lt;p&gt;This lesson can be stated very directly: do not store a lambda with reference captures that depends on the input of the current call as &lt;code&gt;static&lt;/code&gt;. If you want to reuse the update logic, keep the closure stateless and pass the dependencies in through parameters.&lt;/p&gt;
 &lt;p&gt;The safe form is to make the lambda stateless and hand every dependency over through arguments:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
@@ -69,8 +69,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;The key point is not that the word &lt;code&gt;static&lt;/code&gt; must never appear, but that it must not quietly smuggle a short-lived object into a long-lived closure.&lt;/p&gt;
-&lt;h2 id=&#34;when-debugging-first-prove-that-the-key-and-the-value-are-the-same-thing&#34;&gt;When Debugging, First Prove That the Key and the Value Are the Same Thing
-&lt;/h2&gt;&lt;p&gt;When I run into a &amp;ldquo;found it, but the value is wrong&amp;rdquo; problem these days, I first add a few dumb but effective checks.&lt;/p&gt;
+&lt;h2 id=&#34;when-debugging-first-prove-that-the-key-and-the-value-are-the-same-thing&#34;&gt;When Debugging, First Prove That the Key and the Value Are the Same Thing&lt;/h2&gt;
+&lt;p&gt;When I run into a &amp;ldquo;found it, but the value is wrong&amp;rdquo; problem these days, I first add a few dumb but effective checks.&lt;/p&gt;
 &lt;p&gt;For instance, confirm the identity both before and after the update:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;find&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;assert&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;!=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;end&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;());&lt;/span&gt;
@@ -87,15 +87,15 @@
 &lt;li&gt;And if threads are involved, add &lt;code&gt;ThreadSanitizer&lt;/code&gt; on top.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;If the sanitizer reports use-after-scope or something like it the moment you switch it on, stop circling around hash, bucket, and rehash. The container is usually just the scene of the crime, not necessarily the culprit.&lt;/p&gt;
-&lt;h2 id=&#34;the-real-lesson&#34;&gt;The Real Lesson
-&lt;/h2&gt;&lt;p&gt;The lesson of this kind of problem is not just &amp;ldquo;don&amp;rsquo;t write static lambdas.&amp;rdquo;&lt;/p&gt;
+&lt;h2 id=&#34;the-real-lesson&#34;&gt;The Real Lesson&lt;/h2&gt;
+&lt;p&gt;The lesson of this kind of problem is not just &amp;ldquo;don&amp;rsquo;t write static lambdas.&amp;rdquo;&lt;/p&gt;
 &lt;p&gt;More precisely, it is not to let a long-lived object quietly depend on per-call data. &lt;code&gt;static&lt;/code&gt;, global callbacks, cached function objects, and async tasks all amplify this problem.&lt;/p&gt;
 &lt;p&gt;Many baffling phenomena in C++ are not essentially about syntax being hard, but about lifetime boundaries never being written down. The code may look like a small optimization on the surface, while it actually pins the input object of the first call into a process-level closure.&lt;/p&gt;
 &lt;p&gt;So the next time I meet an &lt;code&gt;unordered_map&lt;/code&gt; that found the key but whose value looks like it carries the wrong number, the first thing I ask is:&lt;/p&gt;
 &lt;p&gt;Did somebody, while updating the value, reach for a reference that should no longer exist?&lt;/p&gt;
 &lt;p&gt;That is far more reliable than suspecting the container itself.&lt;/p&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://en.cppreference.com/w/cpp/language/lambda&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;cppreference: Lambda expressions&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -110,8 +110,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;The original prompt was not kept; this post was compiled from the surviving problem description, the sample code, and the direction of the fix.&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;
@@ -124,11 +124,11 @@
         
         <guid>https://ttf248.life/en/p/cpp-lambda-parameter-lifetime/</guid>
         <description>&lt;p&gt;In C++, lambda expressions are a convenient way to create anonymous functions that can capture external variables and use them within their bodies. This makes lambdas a flexible programming tool. However, the lifetime of parameters in a lambda expression is an aspect that requires careful attention, especially when capturing and passing parameters.&lt;/p&gt;
-&lt;h3 id=&#34;1-lambda-expression-parameter-lifetime&#34;&gt;1. Lambda Expression Parameter Lifetime
-&lt;/h3&gt;&lt;p&gt;The lifetime of parameters in a lambda expression is typically the same as that of other C++ functions. Parameters exist while the function is being called, and their lifetime ends when the function call terminates. However, due to the possibility of lambdas capturing external variables, the parameter&amp;rsquo;s lifetime is also affected by how it’s captured.&lt;/p&gt;
-&lt;h3 id=&#34;2-capturing-the-relationship-with-parameter-lifecycles&#34;&gt;2. Capturing the Relationship with Parameter Lifecycles
-&lt;/h3&gt;&lt;h4 id=&#34;21-capturing-external-variables&#34;&gt;2.1 Capturing External Variables
-&lt;/h4&gt;&lt;p&gt;C++ lambda expressions allow capturing external variables in two ways:&lt;/p&gt;
+&lt;h3 id=&#34;1-lambda-expression-parameter-lifetime&#34;&gt;1. Lambda Expression Parameter Lifetime&lt;/h3&gt;
+&lt;p&gt;The lifetime of parameters in a lambda expression is typically the same as that of other C++ functions. Parameters exist while the function is being called, and their lifetime ends when the function call terminates. However, due to the possibility of lambdas capturing external variables, the parameter&amp;rsquo;s lifetime is also affected by how it’s captured.&lt;/p&gt;
+&lt;h3 id=&#34;2-capturing-the-relationship-with-parameter-lifecycles&#34;&gt;2. Capturing the Relationship with Parameter Lifecycles&lt;/h3&gt;
+&lt;h4 id=&#34;21-capturing-external-variables&#34;&gt;2.1 Capturing External Variables&lt;/h4&gt;
+&lt;p&gt;C++ lambda expressions allow capturing external variables in two ways:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Capture by Value:&lt;/strong&gt; When capturing by value, the value of the external variable is copied into the lambda&amp;rsquo;s internal scope. The lifetime of this copy is controlled by the lambda’s own lifetime.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Capture by Reference:&lt;/strong&gt; When capturing by reference, a reference to the external variable is retained. The lambda’s reference points to the original external variable, and its lifetime depends on the external variable’s lifetime.&lt;/li&gt;
@@ -144,16 +144,16 @@
 &lt;li&gt;&lt;strong&gt;Capture by Value:&lt;/strong&gt; When capturing, the external variable’s value is copied into the lambda, and the copy is destroyed when the lambda’s lifetime ends.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Capture by Reference:&lt;/strong&gt; The lambda holds a reference to the external variable; &lt;strong&gt;the external variable must be valid at the time the lambda is used, or undefined behavior results.&lt;/strong&gt;&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h4 id=&#34;22-lambda-parameters&#34;&gt;2.2 Lambda Parameters
-&lt;/h4&gt;&lt;p&gt;Lambda parameters are similar to regular function parameters; their lifetime is limited to the lambda function body. That is, lambda parameters are created when the lambda is called and their lifetime ends when the lambda call finishes.&lt;/p&gt;
+&lt;h4 id=&#34;22-lambda-parameters&#34;&gt;2.2 Lambda Parameters&lt;/h4&gt;
+&lt;p&gt;Lambda parameters are similar to regular function parameters; their lifetime is limited to the lambda function body. That is, lambda parameters are created when the lambda is called and their lifetime ends when the lambda call finishes.&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;lambda&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;a&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;b&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;cout&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;a&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;+&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;b&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;endl&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;lambda&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;mi&#34;&gt;5&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;10&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;  &lt;span class=&#34;c1&#34;&gt;// a and b are the parameters of the lambda here
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;In this example, &lt;code&gt;a&lt;/code&gt; and &lt;code&gt;b&lt;/code&gt; are the parameters of the lambda expression, they are created when the lambda is called and destroyed after the lambda executes.&lt;/p&gt;
-&lt;h3 id=&#34;3-lifecycle-issues-when-capturing-external-variables&#34;&gt;3. Lifecycle Issues When Capturing External Variables
-&lt;/h3&gt;&lt;h4 id=&#34;31-whether-captured-variables-can-be-effective-outside-lambda&#34;&gt;3.1 Whether Captured Variables Can Be Effective Outside Lambda
-&lt;/h4&gt;&lt;ul&gt;
+&lt;h3 id=&#34;3-lifecycle-issues-when-capturing-external-variables&#34;&gt;3. Lifecycle Issues When Capturing External Variables&lt;/h3&gt;
+&lt;h4 id=&#34;31-whether-captured-variables-can-be-effective-outside-lambda&#34;&gt;3.1 Whether Captured Variables Can Be Effective Outside Lambda&lt;/h4&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Value Capture&lt;/strong&gt;: Even if the external variable is destroyed after the lambda call, the lambda internally still holds a copy of the external variable. Therefore, the copy within the lambda can be safely used even if the external variable no longer exists.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;x&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;10&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
@@ -181,8 +181,8 @@
         <description>&lt;p&gt;I built a market data SDK, and ran a timing test over the different ways of implementing the callback function. Lately I have been looking at C++ functional programming — once a function becomes a first-class citizen and travels around inside the program, does the cost change?&lt;/p&gt;
 &lt;p&gt;Previous article: &lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/en/p/compiler-callback-performance-testing/&#34; &gt;Compilers, Callback Functions, Performance Testing&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;leimao&lt;/code&gt; happened to run a similar test too, so I borrowed the code.&lt;/p&gt;
-&lt;h2 id=&#34;main-content&#34;&gt;Main Content
-&lt;/h2&gt;&lt;p&gt;The execution platform is still our old friend, &lt;a class=&#34;link&#34; href=&#34;https://wandbox.org/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;main-content&#34;&gt;Main Content&lt;/h2&gt;
+&lt;p&gt;The execution platform is still our old friend, &lt;a class=&#34;link&#34; href=&#34;https://wandbox.org/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://wandbox.org/&lt;/a&gt;&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-c++&#34; data-lang=&#34;c++&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;cassert&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;chrono&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
@@ -403,8 +403,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Latency Pass By Std Function Reference: 1.36 ns
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Latency Pass By Function Pointer: 0.396 ns
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Latency Pass By Lambda Function: 0.44 ns
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://leimao.github.io/blog/CPP-Function-Call-Performance/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://leimao.github.io/blog/CPP-Function-Call-Performance/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://leimao.github.io/blog/CPP-Function-Call-Performance/&lt;/a&gt;&lt;/p&gt;</description>
         </item>
         <item>
@@ -416,23 +416,23 @@
         <description>&lt;p&gt;Last year I designed an &lt;code&gt;SDK&lt;/code&gt; responsible for handling and encapsulating some events, exposing a class interface to the outside; when the service initializes, the caller implements the corresponding class and passes the object pointer to the module.&lt;/p&gt;
 &lt;p&gt;Having worked with &lt;code&gt;C++11&lt;/code&gt;, curiosity killed the cat, so I wondered what it would be like to implement all of these interfaces with &lt;code&gt;lambda&lt;/code&gt; function object callbacks - compared with the pure virtual function interface definition method, it would be more flexible.&lt;/p&gt;
 &lt;p&gt;The question then came up: with two different syntaxes, which one is faster from a performance standpoint? I don&amp;rsquo;t understand compiler internals, so let me write some code and try it out.&lt;/p&gt;
-&lt;h2 id=&#34;introduction&#34;&gt;Introduction
-&lt;/h2&gt;&lt;p&gt;An online site where you can pick different compilers and compilation parameters, run code on the &lt;code&gt;linux&lt;/code&gt; platform, or look at the corresponding assembly code.&lt;/p&gt;
+&lt;h2 id=&#34;introduction&#34;&gt;Introduction&lt;/h2&gt;
+&lt;p&gt;An online site where you can pick different compilers and compilation parameters, run code on the &lt;code&gt;linux&lt;/code&gt; platform, or look at the corresponding assembly code.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://wandbox.org/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://wandbox.org/&lt;/a&gt;: sometimes when I want to do some technical verification, running a small snippet of code in a web page saves a lot of trouble&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://godbolt.org/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://godbolt.org/&lt;/a&gt;: different colors distinguish which assembly each piece of code maps to, which is easier on the eyes than a local debugger.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;body&#34;&gt;Body
-&lt;/h2&gt;&lt;p&gt;The standards committee lays down the rules of syntax; at the compilation level, how that is implemented depends on each vendor&amp;rsquo;s compiler, and I have to say, Microsoft&amp;rsquo;s compiler is quite capable. Syntax sugar is not all-powerful: when there are not many callback interfaces, using &lt;code&gt;lambda&lt;/code&gt; is more convenient and you don&amp;rsquo;t need to define empty callback function interfaces; when there are many kinds of callback interface, traditional virtual functions are better for unifying business interface definitions.&lt;/p&gt;
+&lt;h2 id=&#34;body&#34;&gt;Body&lt;/h2&gt;
+&lt;p&gt;The standards committee lays down the rules of syntax; at the compilation level, how that is implemented depends on each vendor&amp;rsquo;s compiler, and I have to say, Microsoft&amp;rsquo;s compiler is quite capable. Syntax sugar is not all-powerful: when there are not many callback interfaces, using &lt;code&gt;lambda&lt;/code&gt; is more convenient and you don&amp;rsquo;t need to define empty callback function interfaces; when there are many kinds of callback interface, traditional virtual functions are better for unifying business interface definitions.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;On the &lt;code&gt;windows&lt;/code&gt; platform, the two are close in performance, with not much difference&lt;/li&gt;
 &lt;li&gt;On the &lt;code&gt;linux&lt;/code&gt; platform, compared with &lt;code&gt;lambda&lt;/code&gt;, a virtual function costs an extra 1.35ns per call&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;In everyday business system development, this level of performance loss can be ignored, while introducing &lt;code&gt;lambda&lt;/code&gt; brings much more convenience at the design level. This is especially obvious when designing multi-signal processing: at the bottom there is event triggering, and if you need to write logs, there is a handler function for the incoming and outgoing log objects. When more business processing interfaces are needed, the bottom layer stores the &lt;code&gt;lambda&lt;/code&gt; objects in a &lt;code&gt;vector&lt;/code&gt; and calls them one by one when the event fires, similar to the signals and slots in &lt;code&gt;QT&lt;/code&gt;: logging, monitoring, business 1, business 2 - all completely decoupled from each other.&lt;/p&gt;
-&lt;h2 id=&#34;code&#34;&gt;Code
-&lt;/h2&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Counter: &lt;span class=&#34;m&#34;&gt;1000000&lt;/span&gt;
+&lt;h2 id=&#34;code&#34;&gt;Code&lt;/h2&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Counter: &lt;span class=&#34;m&#34;&gt;1000000&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Time: 3966us
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Counter: &lt;span class=&#34;m&#34;&gt;1000000&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Time: 5316us
@@ -528,8 +528,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;return&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;epilogue&#34;&gt;Epilogue
-&lt;/h2&gt;&lt;p&gt;While looking for reference material I came across a similar code snippet: &lt;a class=&#34;link&#34; href=&#34;https://gist.githubusercontent.com/benloong/8050171/raw/fa577ec923b460862078b8b40233a42a1c619eeb/functionperformance.cpp&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;epilogue&#34;&gt;Epilogue&lt;/h2&gt;
+&lt;p&gt;While looking for reference material I came across a similar code snippet: &lt;a class=&#34;link&#34; href=&#34;https://gist.githubusercontent.com/benloong/8050171/raw/fa577ec923b460862078b8b40233a42a1c619eeb/functionperformance.cpp&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;functionperformance.cpp&lt;/a&gt;&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-c++&#34; data-lang=&#34;c++&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;chrono&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;

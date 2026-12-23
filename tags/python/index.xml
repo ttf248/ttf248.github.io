@@ -15,8 +15,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Goal paused · the request was rate limited · send a message to retry
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;按我当时这个账户的重置时刻，下一次能试的是北京时间零点。要是终端还开着，我希望它零点后自己接着做，顺便在窗口里告诉我到底有没有排上。这次我在 Windows 的 Claude Code 2.1.337 上加了一条用户级钩子。原生重试耗尽、当前轮次最终报出 MiniMax 的 &lt;code&gt;2056&lt;/code&gt; 时，钩子接手等待。每个会话只有一个进程负责计时和唤醒。&lt;/p&gt;
-&lt;h2 id=&#34;十次重试走完之后&#34;&gt;十次重试走完之后
-&lt;/h2&gt;&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;十次重试走完之后&#34;&gt;十次重试走完之后&lt;/h2&gt;
+&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 自动重试说明&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;StopFailure 钩子&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;我的时刻表是北京时间 &lt;strong&gt;00:00、05:00、10:00、15:00、20:00&lt;/strong&gt;，每个点额外等 10 秒。比如 19:59 失败，会等到 20:00:10。21:30 失败，会等到次日 00:00:10。脚本直接找下一个当日重置时刻，晚上八点到零点也只隔四小时。&lt;/p&gt;
@@ -29,14 +29,14 @@
 
 &lt;p&gt;到点后，计时进程用退出码 2 结束，把一条继续任务的提示写到标准错误流。Claude Code 的 &lt;code&gt;asyncRewake&lt;/code&gt; 会把提示交回同一个仍然打开的交互会话，发起新一轮请求。这一轮能用上既有对话与工具结果，实际执行仍走会话的权限流程。关闭窗口会结束等待。实测 &lt;code&gt;claude -p&lt;/code&gt; 在报错后就退出，适用场景是普通交互终端。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 异步钩子&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿
-&lt;/h2&gt;&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;
+&lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿&lt;/h2&gt;
+&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;
 &lt;p&gt;第一版按进程写状态，靠比对最新提示来淘汰旧任务。要是我手动重试了一次，又撞上 &lt;code&gt;2056&lt;/code&gt;，老计时器退出之前就可能再冒出一个计时器。现在一把短锁串行更新计划，一把计时锁由唯一的等待进程持有。相同请求的重复事件会马上返回。假如我自己发了新请求，它也以额度耗尽结束，并且原计划还在等，新失败会更新要续跑的请求 ID，沿用已排定的唤醒时间。原计时已经退出时，由新事件接管。真正唤醒过的请求会留下标记，迟到的重复事件也就不会再启动一轮。不同会话各自拿自己的锁。&lt;/p&gt;
 &lt;p&gt;升级时我保留了已在等零点的旧进程。新版识别到这条遗留记录时，会让旧进程先完成它已经排定的等待。改完之后，我仍能从状态栏读到那一次等待的时间。&lt;/p&gt;
-&lt;h2 id=&#34;在窗口里看到它确实在等&#34;&gt;在窗口里看到它确实在等
-&lt;/h2&gt;&lt;p&gt;第一次实机验证最容易误判。终端显示 &lt;code&gt;Goal paused&lt;/code&gt;，光标回到输入框，看起来像两套重试都停了。查进程才看到，&lt;code&gt;StopFailure&lt;/code&gt; 已经启动了 Python 计时器。现在输入框下方会显示预定时间和倒计时，每五秒刷新。&lt;/p&gt;
-&lt;h3 id=&#34;终端状态栏预览&#34;&gt;终端状态栏预览
-&lt;/h3&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
+&lt;h2 id=&#34;在窗口里看到它确实在等&#34;&gt;在窗口里看到它确实在等&lt;/h2&gt;
+&lt;p&gt;第一次实机验证最容易误判。终端显示 &lt;code&gt;Goal paused&lt;/code&gt;，光标回到输入框，看起来像两套重试都停了。查进程才看到，&lt;code&gt;StopFailure&lt;/code&gt; 已经启动了 Python 计时器。现在输入框下方会显示预定时间和倒计时，每五秒刷新。&lt;/p&gt;
+&lt;h3 id=&#34;终端状态栏预览&#34;&gt;终端状态栏预览&lt;/h3&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
 	width=&#34;1280&#34;
 	height=&#34;646&#34;
 	
@@ -56,8 +56,8 @@
     &gt;Claude Code 状态栏&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;我一开始还以为需要重新打开 Claude Code。后来专门拿一个已开着的会话做验证，先让它报错，再从外部替换用户设置。日志显示会话加载了新配置。原窗口发出下一轮请求，再次收到 &lt;code&gt;2056&lt;/code&gt; 后，钩子按时接上了同一个会话。安装前已经结束的失败轮次没有补触发。所以配置加载后，可以直接在原窗口发一句「继续刚才的任务」，让新的请求进入这套流程。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/settings#when-edits-take-effect&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 设置热加载&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;怎么验收&#34;&gt;怎么验收
-&lt;/h2&gt;&lt;p&gt;我起了一个只监听 &lt;code&gt;127.0.0.1&lt;/code&gt; 的 Anthropic 兼容模拟接口，用单独的 &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt; 和原样的 &lt;code&gt;(2056)&lt;/code&gt; 错误。测试阶段用 &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; 和模拟响应的 &lt;code&gt;X-Should-Retry: false&lt;/code&gt; 提前走到最终失败。正式配置沿用原生重试。&lt;/p&gt;
+&lt;h2 id=&#34;怎么验收&#34;&gt;怎么验收&lt;/h2&gt;
+&lt;p&gt;我起了一个只监听 &lt;code&gt;127.0.0.1&lt;/code&gt; 的 Anthropic 兼容模拟接口，用单独的 &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt; 和原样的 &lt;code&gt;(2056)&lt;/code&gt; 错误。测试阶段用 &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; 和模拟响应的 &lt;code&gt;X-Should-Retry: false&lt;/code&gt; 提前走到最终失败。正式配置沿用原生重试。&lt;/p&gt;
 &lt;p&gt;测试启动器只把脚本的重试时间缩短，CLI 的所有模型请求走本机模拟接口。第一版集成测试用 3 秒验证唤醒，最终版拉到 13 秒，让终端有时间显示并刷新倒计时。模拟服务只对包含 &lt;code&gt;[MiniMax 2056]&lt;/code&gt; 续跑标记的请求返回成功流，流里有固定的 &lt;code&gt;MOCK-RECOVERY-OK&lt;/code&gt;。我同时看终端、Claude Code 调试日志和服务端 HTTP 状态。&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -112,8 +112,8 @@
 &lt;/details&gt;
 
 &lt;p&gt;这个测试验证的是客户端到点会重新发请求。真实套餐是否恢复，用的仍是 MiniMax 返回的额度状态。&lt;/p&gt;
-&lt;h2 id=&#34;配置与脚本附件&#34;&gt;配置与脚本附件
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;配置与脚本附件&#34;&gt;配置与脚本附件&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a href=&#34;settings.json&#34; download=&#34;settings.json&#34;&gt;下载 settings.json&lt;/a&gt;。包含 MiniMax 接入、模型映射、状态栏和钩子，密钥已用占位符代替。&lt;/li&gt;
 &lt;li&gt;&lt;a href=&#34;minimax-retry.py&#34; download=&#34;minimax-retry.py&#34;&gt;下载 minimax-retry.py&lt;/a&gt;。包含定点等待、会话独占、上下文比例和重试回执。&lt;/li&gt;
 &lt;/ul&gt;
@@ -122,8 +122,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;怎么修改本地 claude code 重试逻辑，现在用的是 Minimax 套餐，每五小时自动重置额度，每天的零点、凌晨五点、上午十点、下午三点、晚上八点，都会重置额度，我想要在原来 claude code 重试机制上面，追加定点重试逻辑，遇到额度没有的报错，到了下个时间段，自动开启重试逻辑：API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;blockquote&gt;
@@ -166,8 +166,8 @@
         
         <guid>https://ttf248.life/p/python-dictionary-custom-objects-reference-vs-deepcopy/</guid>
         <description>&lt;p&gt;在 Python 编程中，字典是一种非常强大的数据结构，它允许我们将键值对关联起来，并以高效的方式查找和操作这些数据。当我们尝试在字典中存储自定义对象时，通常会遇到一个关键概念：Python 中的对象赋值实际上是引用赋值，而非对象本身的深拷贝。这意味着将自定义对象放入字典时，字典中存储的是对该对象的引用，而非对象的一个全新副本。&lt;/p&gt;
-&lt;h2 id=&#34;存储自定义对象的基本示例&#34;&gt;存储自定义对象的基本示例
-&lt;/h2&gt;&lt;p&gt;假设我们有一个简单的 &lt;code&gt;Person&lt;/code&gt; 类：&lt;/p&gt;
+&lt;h2 id=&#34;存储自定义对象的基本示例&#34;&gt;存储自定义对象的基本示例&lt;/h2&gt;
+&lt;p&gt;假设我们有一个简单的 &lt;code&gt;Person&lt;/code&gt; 类：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-python&#34; data-lang=&#34;python&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;class&lt;/span&gt; &lt;span class=&#34;nc&#34;&gt;Person&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;:&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;def&lt;/span&gt; &lt;span class=&#34;fm&#34;&gt;__init__&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;bp&#34;&gt;self&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;name&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;age&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;):&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;bp&#34;&gt;self&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;name&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;name&lt;/span&gt;
@@ -184,8 +184,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;那么通过字典访问这个对象时，我们会发现其年龄也被更新了：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-python&#34; data-lang=&#34;python&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;print&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;people_dict&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;alice&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;]&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;age&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;  &lt;span class=&#34;c1&#34;&gt;# 输出：31&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;这是因为字典中存储的并不是 &lt;code&gt;Person&lt;/code&gt; 对象的独立副本，而是指向同一内存地址的引用。&lt;/p&gt;
-&lt;h2 id=&#34;深拷贝与浅拷贝的区别&#34;&gt;深拷贝与浅拷贝的区别
-&lt;/h2&gt;&lt;p&gt;在涉及嵌套数据结构或自定义对象时，这种引用行为可能会导致意外的结果。例如，如果自定义对象中包含可变类型的属性（如列表或另一个自定义对象），直接将这样的对象存入字典并对其进行修改，会影响到通过字典获取的对象。&lt;/p&gt;
+&lt;h2 id=&#34;深拷贝与浅拷贝的区别&#34;&gt;深拷贝与浅拷贝的区别&lt;/h2&gt;
+&lt;p&gt;在涉及嵌套数据结构或自定义对象时，这种引用行为可能会导致意外的结果。例如，如果自定义对象中包含可变类型的属性（如列表或另一个自定义对象），直接将这样的对象存入字典并对其进行修改，会影响到通过字典获取的对象。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-python&#34; data-lang=&#34;python&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;class&lt;/span&gt; &lt;span class=&#34;nc&#34;&gt;Address&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;:&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;def&lt;/span&gt; &lt;span class=&#34;fm&#34;&gt;__init__&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;bp&#34;&gt;self&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;street&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;city&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;):&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;bp&#34;&gt;self&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;street&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;street&lt;/span&gt;
@@ -230,14 +230,14 @@
 &lt;p&gt;折腾AI生成图，特意更换了显卡，&lt;code&gt;3060 12g&lt;/code&gt;入门版本；服役七年的&lt;code&gt;960&lt;/code&gt;光荣下线&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;p&gt;核心的&lt;code&gt;pytorch cuda&lt;/code&gt;安装，以前编写&lt;code&gt;python&lt;/code&gt;游戏辅助脚本时，本地安装过，没想到还是碰到坑，&lt;code&gt;cuda&lt;/code&gt;加密一直无法激活。&lt;/p&gt;
-&lt;h2 id=&#34;待处理&#34;&gt;待处理
-&lt;/h2&gt;&lt;p&gt;1.重新规划文章结构，先介绍 pytorch，版本的对应关系，如何查看版本
+&lt;h2 id=&#34;待处理&#34;&gt;待处理&lt;/h2&gt;
+&lt;p&gt;1.重新规划文章结构，先介绍 pytorch，版本的对应关系，如何查看版本
 2.本地如何从零开始新建虚拟环境，部署 Pytorch
 3.翻译稿子，从零开始 stable diffusion &lt;a class=&#34;link&#34; href=&#34;https://stable-diffusion-art.com/install-windows/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://stable-diffusion-art.com/install-windows/&lt;/a&gt;
 4.整理参考资料&lt;/p&gt;
-&lt;h2 id=&#34;步骤&#34;&gt;步骤
-&lt;/h2&gt;&lt;p&gt;用中文搜索可能找不到相关一步一步安装的教程。在&lt;code&gt;Google&lt;/code&gt;里面你用英文去搜索，有很多类似的教程，就是从零开始。介绍了一下，我们需要安装&lt;code&gt;git&lt;/code&gt;，然后又说明了一下，我们需要安装&lt;code&gt;python&lt;/code&gt;。然后就是你去把仓库下载过来，直接双击脚本搞定了。&lt;/p&gt;
+&lt;h2 id=&#34;步骤&#34;&gt;步骤&lt;/h2&gt;
+&lt;p&gt;用中文搜索可能找不到相关一步一步安装的教程。在&lt;code&gt;Google&lt;/code&gt;里面你用英文去搜索，有很多类似的教程，就是从零开始。介绍了一下，我们需要安装&lt;code&gt;git&lt;/code&gt;，然后又说明了一下，我们需要安装&lt;code&gt;python&lt;/code&gt;。然后就是你去把仓库下载过来，直接双击脚本搞定了。&lt;/p&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://github.com/AUTOMATIC1111/stable-diffusion-webui&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://github.com/AUTOMATIC1111/stable-diffusion-webui&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;详细的使用和答疑，翻看&lt;code&gt;issues&lt;/code&gt;，&lt;a class=&#34;link&#34; href=&#34;https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -246,8 +246,8 @@
 &lt;p&gt;仓库呢同时也做了一个安装启动脚本。会自动识别当前文件夹，是否有&lt;code&gt;Python&lt;/code&gt;虚拟环境。如果有的话默认使用当前路径的的&lt;code&gt;python&lt;/code&gt;。&lt;/p&gt;
 &lt;p&gt;如果是纯小白用户，建议看一下：&lt;a class=&#34;link&#34; href=&#34;https://stable-diffusion-art.com/install-windows/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://stable-diffusion-art.com/install-windows/&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;pytorch&#34;&gt;pytorch
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://pytorch.org/get-started/locally/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;pytorch&#34;&gt;pytorch&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://pytorch.org/get-started/locally/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://pytorch.org/get-started/locally/&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;这里才是我今天想说的，首先你不要听他们的步骤直接启动脚本。Python通过requirement文件去安装依赖库，这个都是小问题。核心就是你的显卡版本驱动的版本，需要和pytorch对应。这个呢，也有很多人介绍相应的关系，网上找一找就有了。&lt;/p&gt;
 &lt;p&gt;参考：&lt;a class=&#34;link&#34; href=&#34;https://blog.csdn.net/weixin_40660408/article/details/129896700&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -263,8 +263,8 @@
 &lt;p&gt;然后把这个安装好的虚拟环境移动到web UI的文件夹里面。这个时候再去启动脚本安装，其他的依赖问题就不大了。&lt;/p&gt;
 &lt;p&gt;移动后，需要执行：python -m pip install &amp;ndash;upgrade &amp;ndash;force-reinstall pip，修复一下 pip&lt;/p&gt;
 &lt;p&gt;可能看起来挺莫名其妙的，但是这个地方折腾了挺久的。因为它一直无法正确的识别我torch。为了排除所有的干扰因素，才想到先安装它，再去安装其他的依赖库。&lt;/p&gt;
-&lt;h2 id=&#34;xformers&#34;&gt;Xformers
-&lt;/h2&gt;&lt;p&gt;建议开启，能加速图像生成和减少现存占用，副作用，同一组参数，&lt;strong&gt;生成的图像相对不是那么稳定&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;xformers&#34;&gt;Xformers&lt;/h2&gt;
+&lt;p&gt;建议开启，能加速图像生成和减少现存占用，副作用，同一组参数，&lt;strong&gt;生成的图像相对不是那么稳定&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/Xformers&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;stable-diffusion-webui:Xformers&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://huggingface.co/docs/diffusers/optimization/xformers&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -297,10 +297,10 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Industrial age city, deep canyons in the middle,chinese architectural streets,bazaars, Bridges, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;rainy days:1.2&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;steampunk:0.8&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, chinese architecture
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Negative prompt: nsfw,&lt;span class=&#34;o&#34;&gt;((&lt;/span&gt;cowboy&lt;span class=&#34;o&#34;&gt;))&lt;/span&gt;,&lt;span class=&#34;o&#34;&gt;(((&lt;/span&gt;pubic&lt;span class=&#34;o&#34;&gt;)))&lt;/span&gt;, &lt;span class=&#34;o&#34;&gt;((((&lt;/span&gt;pubic_hair&lt;span class=&#34;o&#34;&gt;))))&lt;/span&gt;sketch, duplicate, ugly, huge eyes, text, logo, monochrome, worst face, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;bad and mutated hands:1.3&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;worst quality:2.0&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;low quality:2.0&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;blurry:2.0&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, horror, geometry, bad_prompt, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;bad hands&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;missing fingers&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, multiple limbs, bad anatomy, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;interlocked fingers:1.2&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, Ugly Fingers, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;extra digit and hands and fingers and legs and arms:1.4&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, crown braid, &lt;span class=&#34;o&#34;&gt;((&lt;/span&gt;2girl&lt;span class=&#34;o&#34;&gt;))&lt;/span&gt;, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;deformed fingers:1.2&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;long fingers:1.2&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;,succubus wings,horn,succubus horn,succubus hairstyle, &lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;bad-artist-anime&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;, bad-artist, bad hand, borrowed character, text focus, watermark, sample watermark, character watermark, lofter username, photo date watermark, movie poster, magazine cover, journal, cover, cover page, doujin cover, album cover, manga cover, brand name imitation, EasyNegative,Tights, silk stockings,shorts
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Steps: 35, Sampler: DPM adaptive, CFG scale: 5.5, Seed: 2223996555, Size: 1088x1088, Model hash: 543bcbc212, Model: base_Anything-V3.0-pruned, Clip skip: 2, ENSD: &lt;span class=&#34;m&#34;&gt;31337&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;后记&#34;&gt;后记
-&lt;/h2&gt;&lt;p&gt;为什么不是推荐那个一键部署包，因为他那个包里面，有部分设置是作者私人定制过的，和官方原模原样的是不一样的。如果你是初学者，你可能不知道为什么要设置那些参数最好的逻辑还是先用官方给的。随着你用的时间越来越长，多去看看官方的手册，你就知道哪些参数需要调整了。&lt;/p&gt;
-&lt;h2 id=&#34;显卡的选择&#34;&gt;显卡的选择
-&lt;/h2&gt;&lt;p&gt;数据货币矿难之后, 显卡的价格相对来说不是那么高了，普通的入门玩家，&lt;code&gt;3060&lt;/code&gt;和&lt;code&gt;3060ti&lt;/code&gt;之间抉择，一般都会推荐大显存&lt;code&gt;12G&lt;/code&gt;版本的3060，毕竟能生成更大分辨率的图，为什么需要更大的分辨率，因为你可以在生成的时候，把分辨率调大，这样生成的图像就会更加清晰，更加细腻。如果你是想要生成一些小图，那么&lt;code&gt;8G&lt;/code&gt;的显存也是够用的。&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;后记&#34;&gt;后记&lt;/h2&gt;
+&lt;p&gt;为什么不是推荐那个一键部署包，因为他那个包里面，有部分设置是作者私人定制过的，和官方原模原样的是不一样的。如果你是初学者，你可能不知道为什么要设置那些参数最好的逻辑还是先用官方给的。随着你用的时间越来越长，多去看看官方的手册，你就知道哪些参数需要调整了。&lt;/p&gt;
+&lt;h2 id=&#34;显卡的选择&#34;&gt;显卡的选择&lt;/h2&gt;
+&lt;p&gt;数据货币矿难之后, 显卡的价格相对来说不是那么高了，普通的入门玩家，&lt;code&gt;3060&lt;/code&gt;和&lt;code&gt;3060ti&lt;/code&gt;之间抉择，一般都会推荐大显存&lt;code&gt;12G&lt;/code&gt;版本的3060，毕竟能生成更大分辨率的图，为什么需要更大的分辨率，因为你可以在生成的时候，把分辨率调大，这样生成的图像就会更加清晰，更加细腻。如果你是想要生成一些小图，那么&lt;code&gt;8G&lt;/code&gt;的显存也是够用的。&lt;/p&gt;
 &lt;p&gt;还有一点，&lt;strong&gt;高清放大&lt;/strong&gt;选项，具化细节，让画面细节更加丰富，也需要更多的显存。&lt;/p&gt;
 &lt;p&gt;以下是NVIDIA GeForce GTX 970、GeForce RTX 3060 Ti、GeForce RTX 3060、GeForce RTX 3080和GeForce RTX 3080 Ti的单精度（FP32）、半精度（FP16）和双精度（FP64）浮点数计算能力的规格汇总表：&lt;/p&gt;
 &lt;table&gt;
@@ -353,8 +353,8 @@
 &lt;/table&gt;
 &lt;p&gt;摘录来的，&lt;a class=&#34;link&#34; href=&#34;https://docs.google.com/spreadsheets/d/1Zlv4UFiciSgmJZncCujuXKHwc4BcxbjbSBg71-SdeNk/edit#gid=0&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;各种显卡性能测试数据&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;更新&#34;&gt;更新
-&lt;/h2&gt;&lt;p&gt;间隔半年，本来还想再梳理一下安装步骤，科普更多的基础概念，结果发现，普通人玩AI画图，真就是基于大佬给的图片参数，进行参数调整，或者基于已有的图片，进行格式化的重新渲染。&lt;/p&gt;
+&lt;h2 id=&#34;更新&#34;&gt;更新&lt;/h2&gt;
+&lt;p&gt;间隔半年，本来还想再梳理一下安装步骤，科普更多的基础概念，结果发现，普通人玩AI画图，真就是基于大佬给的图片参数，进行参数调整，或者基于已有的图片，进行格式化的重新渲染。&lt;/p&gt;
 &lt;p&gt;中间有过项目，尝试用AI来绘制小程序的UI素材，结果折腾半天，效果都不如意，不如我直接从官方的小程序拉资源图片。&lt;/p&gt;</description>
         </item>
         <item>
@@ -365,22 +365,22 @@
         <guid>https://ttf248.life/p/prompt-engineer/</guid>
         <description>&lt;p&gt;就如当年学习搜索引擎的技巧，我们也需要学习一些和&lt;code&gt;AI&lt;/code&gt;沟通的技巧，给出合理且充分的限定条件，高效的获取需要的答案。&lt;/p&gt;
 &lt;p&gt;如果你换个角度呢，当前的&lt;code&gt;AI&lt;/code&gt;属于一个记忆力很好的小孩子，它拥有过目不忘的能力，有抄作业的能力。我们需要做的是学会如何正确、有效的和&lt;code&gt;AI&lt;/code&gt;沟通，精准的描述需求，帮助&lt;code&gt;AI&lt;/code&gt;生成预期的结果。&lt;/p&gt;
-&lt;h2 id=&#34;科普&#34;&gt;科普
-&lt;/h2&gt;&lt;p&gt;火出天际的&lt;code&gt;AI&lt;/code&gt;确切的说&lt;code&gt;Generative Pre-Training&lt;/code&gt;，直译过来就是生成式的预训练。它是一种基于互联网可用数据训练的文本生成深度学习模型，用于问答、文本摘要生成、机器翻译、分类、代码生成和对话 AI 等任务。目前已经有 GPT-1、GPT-2、GPT-3 和 GPT-4 等不同版本的模型，每个版本都比前一个版本更大、更强大。&lt;/p&gt;
-&lt;h2 id=&#34;到底有没有智能&#34;&gt;到底有没有智能
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;科普&#34;&gt;科普&lt;/h2&gt;
+&lt;p&gt;火出天际的&lt;code&gt;AI&lt;/code&gt;确切的说&lt;code&gt;Generative Pre-Training&lt;/code&gt;，直译过来就是生成式的预训练。它是一种基于互联网可用数据训练的文本生成深度学习模型，用于问答、文本摘要生成、机器翻译、分类、代码生成和对话 AI 等任务。目前已经有 GPT-1、GPT-2、GPT-3 和 GPT-4 等不同版本的模型，每个版本都比前一个版本更大、更强大。&lt;/p&gt;
+&lt;h2 id=&#34;到底有没有智能&#34;&gt;到底有没有智能&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;相似度足够高，准确率也就越高&lt;/li&gt;
 &lt;li&gt;基础的、重复性的工作，进过特定训练，不再需要人工的介入&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;生成式AI是一种利用现有的文本、音频、图像等数据来创建新内容的技术。它可以用于文本生成、语音合成、图像生成、对话系统等多种任务。生成式AI的逻辑性取决于它的训练数据和模型结构。一般来说，生成式AI可以在一定程度上遵循语法、逻辑和常识，但也可能出现错误、偏差或不真实的内容。因此，生成式AI的输出需要人类的判断和验证，不能盲目相信或使用。&lt;/p&gt;
-&lt;h2 id=&#34;prompt-工程师&#34;&gt;Prompt 工程师
-&lt;/h2&gt;&lt;p&gt;时间河流不会逆流，人需要学会适应潮流。你可以认为&lt;code&gt;AI&lt;/code&gt;不智能，没有逻辑性，它经常写出来不能用的代码。&lt;/p&gt;
+&lt;h2 id=&#34;prompt-工程师&#34;&gt;Prompt 工程师&lt;/h2&gt;
+&lt;p&gt;时间河流不会逆流，人需要学会适应潮流。你可以认为&lt;code&gt;AI&lt;/code&gt;不智能，没有逻辑性，它经常写出来不能用的代码。&lt;/p&gt;
 &lt;p&gt;如果你换个角度呢，当前的&lt;code&gt;AI&lt;/code&gt;属于一个记忆力很好的小孩子，它拥有过目不忘的能力，有抄作业的能力。我们需要做的是学会如何正确、有效的和&lt;code&gt;AI&lt;/code&gt;沟通，精准的描述需求，帮助&lt;code&gt;AI&lt;/code&gt;生成预期的结果。&lt;/p&gt;
-&lt;h2 id=&#34;对话模式&#34;&gt;对话模式
-&lt;/h2&gt;&lt;p&gt;两年前&lt;code&gt;Github Copilot&lt;/code&gt;发布，谁也想不到两年后，&lt;code&gt;OpenAI&lt;/code&gt;横空出世，让人类认知到了大语言模型的能力。&lt;/p&gt;
+&lt;h2 id=&#34;对话模式&#34;&gt;对话模式&lt;/h2&gt;
+&lt;p&gt;两年前&lt;code&gt;Github Copilot&lt;/code&gt;发布，谁也想不到两年后，&lt;code&gt;OpenAI&lt;/code&gt;横空出世，让人类认知到了大语言模型的能力。&lt;/p&gt;
 &lt;p&gt;基于&lt;strong&gt;基于注释的编程&lt;/strong&gt;和&lt;strong&gt;基于对话的编程&lt;/strong&gt;，交互逻辑上完全不同，对话的模式，小白用户的交互体验友好，此处必须提到&lt;code&gt;NewBing&lt;/code&gt;在每个问题之后，给出的追问提示，微软在尝试引导用户，获取&lt;code&gt;AI&lt;/code&gt;知识库里面，更多的内容。&lt;/p&gt;
-&lt;h2 id=&#34;举个栗子&#34;&gt;举个栗子
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;场景&lt;/strong&gt;：高铁旅途时间漫漫，编码是个不错的选择。流量有限的情况下，处理几个图片，获取了图片素材，下载软件处理图片稍微有点奢侈，网络条件也不允许。&lt;/p&gt;
+&lt;h2 id=&#34;举个栗子&#34;&gt;举个栗子&lt;/h2&gt;
+&lt;p&gt;&lt;strong&gt;场景&lt;/strong&gt;：高铁旅途时间漫漫，编码是个不错的选择。流量有限的情况下，处理几个图片，获取了图片素材，下载软件处理图片稍微有点奢侈，网络条件也不允许。&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;需求&lt;/strong&gt;：有一批图片素材，带透明背景图，用来作为小程序的导航栏，选中的状态是彩色的，没选中的状态是黑白的，素材都是彩色的，需要预处理一下。&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;Prompt&lt;/strong&gt;：编写一段 python 代码，从一个文件夹中读取所有的图片，将图片转换成黑白，维持透明背景，保存图片的时候，优化图片的质量，减少文件体积，同时在控制台展示，优化前后的文件体积大小对比&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-python&#34; data-lang=&#34;python&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# 导入必要的库&lt;/span&gt;
@@ -551,8 +551,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;pool&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;close&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;()&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;c1&#34;&gt;# 等待所有的任务完成&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;pool&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;join&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;()&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;后记&#34;&gt;后记
-&lt;/h2&gt;&lt;p&gt;由于本地开发是&lt;code&gt;windows&lt;/code&gt;系统，&lt;code&gt;AI&lt;/code&gt;第一次给出的答案，并没有加上&lt;code&gt;main&lt;/code&gt;函数，也没有&lt;code&gt;multiprocessing.freeze_support&lt;/code&gt;。通过追问发生的报错，修复了代码。&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;后记&#34;&gt;后记&lt;/h2&gt;
+&lt;p&gt;由于本地开发是&lt;code&gt;windows&lt;/code&gt;系统，&lt;code&gt;AI&lt;/code&gt;第一次给出的答案，并没有加上&lt;code&gt;main&lt;/code&gt;函数，也没有&lt;code&gt;multiprocessing.freeze_support&lt;/code&gt;。通过追问发生的报错，修复了代码。&lt;/p&gt;
 &lt;p&gt;就如当年学习搜索引擎的技巧，我们也需要学习一些和&lt;code&gt;AI&lt;/code&gt;沟通的技巧，给出合理且充分的限定条件，高效的获取需要的答案。&lt;/p&gt;
 &lt;p&gt;注意：&lt;strong&gt;如果你是个编程新手，基于给出的注释，还有看不懂的地方，可以继续追问相关代码&lt;/strong&gt;&lt;/p&gt;</description>
         </item>
@@ -564,11 +564,11 @@
         <guid>https://ttf248.life/p/ai-assisted-programming-productivity-evolution/</guid>
         <description>&lt;p&gt;&lt;code&gt;GitHub Copilot&lt;/code&gt; 发布也不到两年时间，&lt;code&gt;ChatGPT&lt;/code&gt; 问世了，不是很懂背后的原理，都用了一段时间。两个工具的辅助层面完全不同，但是都做到了大幅提高生产力。&lt;/p&gt;
 &lt;p&gt;太复杂的事情，&lt;code&gt;AI&lt;/code&gt;还做不到，毕竟它们没有逻辑，有套路的或者说范式固定的事情，训练的语料足够，&lt;code&gt;AI&lt;/code&gt;的效果能打个九分。&lt;/p&gt;
-&lt;h2 id=&#34;github-copilot&#34;&gt;github copilot
-&lt;/h2&gt;&lt;p&gt;发布的时候，看着官网的介绍&lt;code&gt;demo&lt;/code&gt;，不是很智能，试用了一下，不是很好用，放弃了。&lt;/p&gt;
+&lt;h2 id=&#34;github-copilot&#34;&gt;github copilot&lt;/h2&gt;
+&lt;p&gt;发布的时候，看着官网的介绍&lt;code&gt;demo&lt;/code&gt;，不是很智能，试用了一下，不是很好用，放弃了。&lt;/p&gt;
 &lt;p&gt;2022年前，闲来无事，切换到新版本体验一下，效果已经不错了，就是国内的速度有点慢，大概率是网络的原因。&lt;code&gt;Python&lt;/code&gt;之类的语言，依据注释写出来的代码都还不错，比我自己查资料然后编写的速度快了很多。&lt;/p&gt;
-&lt;h2 id=&#34;chatgpt&#34;&gt;ChatGPT
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;Github Copilot&lt;/code&gt;还停留在程序员，也就是开发的角度来设计产品，你需要懂的如何编程，慢慢的通过注释来引导AI辅助编程。&lt;/p&gt;
+&lt;h2 id=&#34;chatgpt&#34;&gt;ChatGPT&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;Github Copilot&lt;/code&gt;还停留在程序员，也就是开发的角度来设计产品，你需要懂的如何编程，慢慢的通过注释来引导AI辅助编程。&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;ChatGPT&lt;/code&gt; 走到了下一个层面，&lt;strong&gt;让外行人也能迅速上手&lt;/strong&gt;。对话聊天交互式的设计，你完全可以提出问题，描述需求，不懂的地方，继续提问。&lt;/p&gt;
 &lt;p&gt;简单来个例子，知道分词的概念，但是不知道如何编码，想要计算字符串的相似度：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Python 分词计算 維天運通 LOGORY 和 合肥維天運通信息科技股份有限公司 两个字符串的相似度；
@@ -617,8 +617,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;print&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;s2&#34;&gt;&amp;#34;两个字符串的相似度是：&amp;#34;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;similarity&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;&lt;strong&gt;更进一步，咨询运行的结果，恭喜你，发现问题了，结果是瞎编的，它并没有实际运行代码，但是会给你一个不错的结果&lt;/strong&gt;&lt;/p&gt;
-&lt;h3 id=&#34;栗子&#34;&gt;栗子
-&lt;/h3&gt;&lt;p&gt;提问：sql 语句，查出产品代码表中，产品代码在这个区间 80000-89999 的记录&lt;/p&gt;
+&lt;h3 id=&#34;栗子&#34;&gt;栗子&lt;/h3&gt;
+&lt;p&gt;提问：sql 语句，查出产品代码表中，产品代码在这个区间 80000-89999 的记录&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-markdown&#34; data-lang=&#34;markdown&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;你好，这是 Bing。😊
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;根据搜索结果12，你可以使用 SQL BETWEEN 运算符来选择给定区间内的值。BETWEEN 运算符包含了开始和结束的值。
@@ -649,8 +649,8 @@
         
         <guid>https://ttf248.life/p/automated-testing-overview/</guid>
         <description>&lt;p&gt;金融交易系统在测试上的投入，远超其他系统，繁琐的测试步骤重复进行，&lt;code&gt;ROI&lt;/code&gt; 太低。随着项目和人员的更替，不可避免引入更多的不可控因素，常见的情况，修改的是A接口输出的某个字段，却影响了B接口的结果，每次版本发布，风险也在积累。&lt;/p&gt;
-&lt;h2 id=&#34;理论知识&#34;&gt;理论知识
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;理论知识&#34;&gt;理论知识&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;如何衡量自动化的价值？&lt;/strong&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;一个自动化测试案例ROI = （手工运行时间）*（运行次数）/ (开发成本 + 维护成本)&lt;/p&gt;
@@ -662,16 +662,16 @@
 &lt;li&gt;&lt;strong&gt;为什么选择这个时间点推动自动化测试？&lt;/strong&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;临近项目上线，肯定不合适，远水解不了近渴，自动化属于长期收益模型。项目已经在&lt;strong&gt;生产环境&lt;/strong&gt;上线，进入稳定发布周期，此时最为合适。&lt;/p&gt;
-&lt;h2 id=&#34;框架的选择&#34;&gt;框架的选择
-&lt;/h2&gt;&lt;p&gt;缺乏相关实践经验的情况下，拿到自动化测试这么一个任务，常规开局：打开搜索引擎，寻找当前系统&lt;strong&gt;技术栈&lt;/strong&gt;能用上的工具和框架，过一遍使用手册，开工大吉。能立马找个合适的工具，恭喜你，&lt;strong&gt;完美开局&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id=&#34;框架的选择&#34;&gt;框架的选择&lt;/h2&gt;
+&lt;p&gt;缺乏相关实践经验的情况下，拿到自动化测试这么一个任务，常规开局：打开搜索引擎，寻找当前系统&lt;strong&gt;技术栈&lt;/strong&gt;能用上的工具和框架，过一遍使用手册，开工大吉。能立马找个合适的工具，恭喜你，&lt;strong&gt;完美开局&lt;/strong&gt;。&lt;/p&gt;
 &lt;p&gt;先说一声我错了，翻查了相关的资料，不是说没有，而是框架本身太复杂了，部署占用的资源也过多。小白入门需要的是小巧的，精简的，咨询测试组的同事，提到了 &lt;code&gt;Python&lt;/code&gt; 自建框架，简单来说就是用现有的单元测试框架，封装成自动测试框架。&lt;/p&gt;
 &lt;p&gt;参考此项目的设计思路：&lt;a class=&#34;link&#34; href=&#34;https://github.com/wintests/pytestDemo&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://github.com/wintests/pytestDemo&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;为什么需要框架&#34;&gt;为什么需要框架？
-&lt;/h2&gt;&lt;p&gt;服务有多个不同的部署环境，开发环境、测试环境、线上测试环境，框架的作用在于做一层剥离，测试案例和数据进行分离，按照不同的环境配置不同的案例数据，当然也支持公用的数据。&lt;/p&gt;
+&lt;h2 id=&#34;为什么需要框架&#34;&gt;为什么需要框架？&lt;wbr&gt;&lt;/h2&gt;
+&lt;p&gt;服务有多个不同的部署环境，开发环境、测试环境、线上测试环境，框架的作用在于做一层剥离，测试案例和数据进行分离，按照不同的环境配置不同的案例数据，当然也支持公用的数据。&lt;/p&gt;
 &lt;p&gt;核心的逻辑都是为了提高自动化的利用率。场景再复杂一些，不同环境之间的数据就是不通的，完全没有任何关系，配置案例数据的时候，增加 &lt;code&gt;label&lt;/code&gt; 标签即可，指定当前数据支持的环境。&lt;/p&gt;
-&lt;h2 id=&#34;参考资料&#34;&gt;参考资料
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://time.geekbang.org/column/article/496850&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;参考资料&#34;&gt;参考资料&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://time.geekbang.org/column/article/496850&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;做性价比最高的自动化测试&lt;/a&gt;&lt;/p&gt;</description>
         </item>
         <item>

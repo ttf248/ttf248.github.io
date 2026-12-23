@@ -14,14 +14,14 @@
         <guid>https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/</guid>
         <description>&lt;p&gt;HTTP サービスに負荷をかけるとき、技術チームがまず手に取る 2 つのツールが &lt;strong&gt;wrk&lt;/strong&gt; と &lt;strong&gt;JMeter&lt;/strong&gt; だ。&lt;/p&gt;
 &lt;p&gt;この 2 つのツールへの印象は、次のような単純な直感的なものだ：&lt;code&gt;wrk&lt;/code&gt; は 1 本のスレッドで大量の接続を担いでエンドポイントを叩きつける傾向があり、&lt;code&gt;JMeter&lt;/code&gt; は短結合のテストで使われることが多い。設定で長結合に直すこともできる。この直感は表面を捉えているだけだが、実際にアーキテクチャを選んだり発圧側のボトルネックを追い込んだりするとき、両者の挙動を左右するのは&lt;strong&gt;根幹の並行モデル&lt;/strong&gt;と&lt;strong&gt;設計目標&lt;/strong&gt;なのだ。&lt;/p&gt;
-&lt;h2 id=&#34;根幹のアーキテクチャイベント駆動の多重化-vs-1-ユーザー-1-スレッド&#34;&gt;根幹のアーキテクチャ：イベント駆動の多重化 vs 1 ユーザー 1 スレッド
-&lt;/h2&gt;&lt;p&gt;なぜ &lt;code&gt;wrk&lt;/code&gt; は 4 本のスレッドで被試験サーバーの NIC を使い切ることができるのに、&lt;code&gt;JMeter&lt;/code&gt; は数千の同時ユーザーを回すと発圧機側の CPU が先に跳ね上がり、ときにはメモリが溢れて OOM になるのか。根源にあるのは並行モデルの違いだ。&lt;/p&gt;
+&lt;h2 id=&#34;根幹のアーキテクチャイベント駆動の多重化-vs-1-ユーザー-1-スレッド&#34;&gt;根幹のアーキテクチャ：&lt;wbr&gt;イベント駆動の多重化 vs 1 ユーザー 1 スレッド&lt;/h2&gt;
+&lt;p&gt;なぜ &lt;code&gt;wrk&lt;/code&gt; は 4 本のスレッドで被試験サーバーの NIC を使い切ることができるのに、&lt;code&gt;JMeter&lt;/code&gt; は数千の同時ユーザーを回すと発圧機側の CPU が先に跳ね上がり、ときにはメモリが溢れて OOM になるのか。根源にあるのは並行モデルの違いだ。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;wrk（C + LuaJIT + イベント駆動）&lt;/strong&gt;：Nginx に似た非ブロッキング I/O の多重化（Linux では &lt;code&gt;epoll&lt;/code&gt;、macOS/BSD では &lt;code&gt;kqueue&lt;/code&gt;）を採用している。CPU コア数と同程度の少数のスレッドを起動するだけで、各スレッドがイベントループを通じて数百から数千本の TCP ソケットを同時に管理する。スレッドのコンテキストスイッチのオーバーヘッドはほとんどなく、発圧機の計算力をすべてパケットの送受信に集中させられる。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;JMeter（Java + 従来のマルチスレッドモデル）&lt;/strong&gt;：「1 仮想ユーザー = 1 JVM スレッド」というブロッキング型のモデルを採用している。2000 人の同時ユーザーを再現するなら、2000 本の OS スレッドを生成する必要がある。スレッドスタックは大量のメモリを占め、高頻度のコンテキストスイッチに JVM の GC 停止が重なって、単機の発圧機のスループット上限は &lt;code&gt;wrk&lt;/code&gt; よりずっと低くなる。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;長結合と短結合まずよくある誤解を解く&#34;&gt;長結合と短結合：まずよくある誤解を解く
-&lt;/h2&gt;&lt;p&gt;厳密に言えば、&lt;strong&gt;JMeter がデフォルトで短結合を強制しているわけではない&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id=&#34;長結合と短結合まずよくある誤解を解く&#34;&gt;長結合と短結合：&lt;wbr&gt;まずよくある誤解を解く&lt;/h2&gt;
+&lt;p&gt;厳密に言えば、&lt;strong&gt;JMeter がデフォルトで短結合を強制しているわけではない&lt;/strong&gt;。&lt;/p&gt;
 &lt;p&gt;JMeter の &lt;code&gt;HTTP Request&lt;/code&gt; サンプラーでは、&lt;strong&gt;&lt;code&gt;Use KeepAlive&lt;/code&gt; はデフォルトでオンになっている&lt;/strong&gt;。サーバーが自分から切断しない限り、同じスレッドがリクエストを連続で回すときにも、デフォルトでは接続が再利用される。&lt;/p&gt;
 &lt;p&gt;実運用で「JMeter は短結合で動いているように見える」と感じるのは、通常次の 3 つの事情から来る。&lt;/p&gt;
 &lt;ol&gt;
@@ -30,8 +30,8 @@
 &lt;li&gt;&lt;strong&gt;発圧機のポート枯渇&lt;/strong&gt;：高頻度の短結合負荷に切り替えると、Linux クライアントの一時ポートは大量の &lt;code&gt;TIME_WAIT&lt;/code&gt; 接続で埋まる。サーバーが限界を迎える前に、発圧機側が先にエラーを出す。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;一方 &lt;code&gt;wrk&lt;/code&gt; は、そもそも &lt;strong&gt;HTTP/1.1 の Keep-Alive を極限まで長結合で再利用するためのもの&lt;/strong&gt;として設計されている。起動時に &lt;code&gt;-c&lt;/code&gt; 本の接続を張って以降ずっと使い切り続けるので、理想的な接続状態で被試験エンドポイントが処理できる天井をそのまま押し出す。&lt;/p&gt;
-&lt;h2 id=&#34;中核となる比較軸&#34;&gt;中核となる比較軸
-&lt;/h2&gt;&lt;table&gt;
+&lt;h2 id=&#34;中核となる比較軸&#34;&gt;中核となる比較軸&lt;/h2&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;比較軸&lt;/th&gt;
@@ -72,8 +72,8 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id=&#34;選定の落としどころ2-つのツールがそれぞれ担う役割&#34;&gt;選定の落としどころ：2 つのツールがそれぞれ担う役割
-&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;h2 id=&#34;選定の落としどころ2-つのツールがそれぞれ担う役割&#34;&gt;選定の落としどころ：&lt;wbr&gt;2 つのツールがそれぞれ担う役割&lt;/h2&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
     &lt;strong class=&#34;rich-card__title&#34;&gt;wrk を優先すべきシーン&lt;/strong&gt;
     &lt;ul&gt;
@@ -96,8 +96,8 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;負荷試験で最も踏みやすい-2-つの落とし穴&#34;&gt;負荷試験で最も踏みやすい 2 つの落とし穴
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;負荷試験で最も踏みやすい-2-つの落とし穴&#34;&gt;負荷試験で最も踏みやすい 2 つの落とし穴&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;発圧機のボトルネックをサーバーの上限と取り違える&lt;/strong&gt;：QPS が上がらないときは、まず発圧機自身の CPU、メモリ、NIC、&lt;code&gt;TIME_WAIT&lt;/code&gt; の状態を確認する。JMeter で正式に発圧するときは、必ず&lt;strong&gt;非 GUI のコマンドラインモード（&lt;code&gt;-n -t ... -l ...&lt;/code&gt;）&lt;/strong&gt; に切り替えること。GUI を開いたまま発圧すると、ローカルリソースを大量に消費してしまう。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;「協調的省略（Coordinated Omission）」を無視する&lt;/strong&gt;：元の &lt;code&gt;wrk&lt;/code&gt; は、サーバーが急に引っかかったとき（Full GC の発生やロック待ちなど）、発圧スレッドが前のリクエストの応答を待ってから次を投げるため、レポートの P99 レイテンシが実際のユーザーの体感よりずっと楽観的になる。ロングテールのレイテンシに高度に敏感な場合は、恒定スループットで発圧する &lt;code&gt;wrk2&lt;/code&gt; や &lt;code&gt;k6&lt;/code&gt; に変更することを検討したい。&lt;/li&gt;
 &lt;/ul&gt;
@@ -105,8 +105,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;執筆メモ&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;元のプロンプト：
 &lt;blockquote&gt;
 &lt;p&gt;中心的な考え方を整理し、解説記事を書いて：http 負荷テストツール、wrk と Jmeter はどう違うのか。私が知っているのは、wrk は 1 スレッドで複数の connect を使ってテストする傾向があり、Jmeter はより短結合モード寄りで、設定によって長結合に調整できるということだ&lt;/p&gt;
@@ -137,8 +137,8 @@
 &lt;p&gt;C++ の設計哲学に基づけば、&lt;strong&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt;（および Ranges ライブラリのほとんどの View）は、パフォーマンスの点で従来のインデックスループやイテレレタループと同等&lt;/strong&gt;であり、場合によっては特定のコンパイラ最適化の下ではわずかに有利になることもあります。より高度な意味情報を伝えているからです。コンパイラは通常、&lt;strong&gt;ゼロオーバーヘッド抽象 (Zero-Overhead Abstraction)&lt;/strong&gt; の原則により、&lt;code&gt;std::views::enumerate&lt;/code&gt; の高度な構造を、手書きのループと同じ機械コードまで最適化できます。&lt;/p&gt;
 &lt;p&gt;以下では &lt;code&gt;enumerate&lt;/code&gt; パターンを詳しく説明し、従来のパターンとの性能差を比較するための完全な C++ テストデモを示します。&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;stdviewsenumerate-パターンの詳細解説&#34;&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; パターンの詳細解説
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; は&lt;strong&gt;ビューアダプター (View Adaptor)&lt;/strong&gt; であり、Range（たとえば &lt;code&gt;std::vector&lt;/code&gt;）を受け取り、新しい Range を生成します。&lt;/p&gt;
+&lt;h2 id=&#34;stdviewsenumerate-パターンの詳細解説&#34;&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; パターンの詳細解説&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; は&lt;strong&gt;ビューアダプター (View Adaptor)&lt;/strong&gt; であり、Range（たとえば &lt;code&gt;std::vector&lt;/code&gt;）を受け取り、新しい Range を生成します。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;新しい Range の要素の型：&lt;/strong&gt; 新しい Range 内の各要素は、&lt;strong&gt;構造化バインディング (Structured Binding)&lt;/strong&gt; で解包できる&lt;strong&gt;タプル (tuple-like)&lt;/strong&gt; オブジェクトで、2 つの部分からなります。&lt;/p&gt;
@@ -165,8 +165,8 @@
 &lt;/li&gt;
 &lt;/ul&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;完全実行可能なテストデモ-c23&#34;&gt;完全実行可能なテストデモ (C++23)
-&lt;/h2&gt;&lt;p&gt;公平な性能比較を行うため、両方のモードが大量のデータを処理するときの所要時間を測るために、&lt;strong&gt;高精度タイマー&lt;/strong&gt;を使います。&lt;/p&gt;
+&lt;h2 id=&#34;完全実行可能なテストデモ-c23&#34;&gt;完全実行可能なテストデモ (C++23)&lt;/h2&gt;
+&lt;p&gt;公平な性能比較を行うため、両方のモードが大量のデータを処理するときの所要時間を測るために、&lt;strong&gt;高精度タイマー&lt;/strong&gt;を使います。&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;注意：&lt;/strong&gt; このコードを実行するには &lt;strong&gt;C++23&lt;/strong&gt; をサポートするコンパイラが必要です（&lt;code&gt;std::views::enumerate&lt;/code&gt; は C++23 標準の一部です）。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;vector&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
@@ -308,9 +308,9 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;return&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;hr&gt;
-&lt;h2 id=&#34;パフォーマンス差異の分析と結論&#34;&gt;パフォーマンス差異の分析と結論
-&lt;/h2&gt;&lt;h3 id=&#34;理論的な分析&#34;&gt;理論的な分析
-&lt;/h3&gt;&lt;p&gt;C++ において、&lt;strong&gt;性能差の根本原因は、コンパイラがゼロオーバーヘッド抽象 (Zero-Overhead Abstraction) を実現できるかどうか&lt;/strong&gt;にあります。&lt;/p&gt;
+&lt;h2 id=&#34;パフォーマンス差異の分析と結論&#34;&gt;パフォーマンス差異の分析と結論&lt;/h2&gt;
+&lt;h3 id=&#34;理論的な分析&#34;&gt;理論的な分析&lt;/h3&gt;
+&lt;p&gt;C++ において、&lt;strong&gt;性能差の根本原因は、コンパイラがゼロオーバーヘッド抽象 (Zero-Overhead Abstraction) を実現できるかどうか&lt;/strong&gt;にあります。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;従来のループ：&lt;/strong&gt; メモリのアドレスとインデックスを直接あつかう方式で、最も低レベルで高効率です。
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;for&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;size_t&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;data&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;size&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;();&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;++&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt; &lt;span class=&#34;cm&#34;&gt;/* ... data[idx] ... */&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
@@ -320,8 +320,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;現代の高度に最適化されたコンパイラ (GCC/Clang で O2/O3 最適化を有効にした場合など) は、&lt;code&gt;enumerate_view&lt;/code&gt; とそのイテレータの操作を&lt;strong&gt;インライン (inline)&lt;/strong&gt; 化し、&lt;strong&gt;ループアンローリング (loop unrolling)&lt;/strong&gt; などの最適化を行います。最終的には、&lt;code&gt;std::views::enumerate&lt;/code&gt; ループが生成するアセンブリコードは、&lt;strong&gt;従来のインデックスループが生成するアセンブリコードとほぼ同じ&lt;/strong&gt;になります。&lt;/p&gt;
-&lt;h3 id=&#34;実際のテスト結論&#34;&gt;実際のテスト結論
-&lt;/h3&gt;&lt;p&gt;実際にテストデモを実行した結果 (O2/O3 最適化を使用) によると：&lt;/p&gt;
+&lt;h3 id=&#34;実際のテスト結論&#34;&gt;実際のテスト結論&lt;/h3&gt;
+&lt;p&gt;実際にテストデモを実行した結果 (O2/O3 最適化を使用) によると：&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -358,15 +358,15 @@
         <guid>https://ttf248.life/ja/p/prometheus-monitoring-system-histogram-and-summary/</guid>
         <description>&lt;p&gt;ビジネスシステムは、サマリータイプの監視指標を設計し、平均処理時間（request_duration_milliseconds_sum / request_duration_milliseconds_count）を計算していました。&lt;/p&gt;
 &lt;p&gt;データを確認したところ、あるインターフェースの平均処理時間が非常に高くなっていることが判明しました。時系列グラフを見ると、平均処理時間が突然増加しており、それは単一のリクエストの処理時間が長かったために引き起こされたもので、平均値を押し上げている状態でした。具体的にいつ発生したリクエストを特定したいのですが、その期間内のリクエスト数が少なく、結果データが常に空になってしまいます。&lt;/p&gt;
-&lt;h2 id=&#34;質疑応答&#34;&gt;質疑応答
-&lt;/h2&gt;&lt;h3 id=&#34;-なぜ-_sum-と-_count-にデータがあるのか&#34;&gt;✅ なぜ &lt;code&gt;_sum&lt;/code&gt; と &lt;code&gt;_count&lt;/code&gt; にデータがあるのか
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h2 id=&#34;質疑応答&#34;&gt;質疑応答&lt;/h2&gt;
+&lt;h3 id=&#34;-なぜ-_sum-と-_count-にデータがあるのか&#34;&gt;✅ なぜ &lt;code&gt;_sum&lt;/code&gt; と &lt;code&gt;_count&lt;/code&gt; にデータがあるのか&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;code&gt;_sum&lt;/code&gt; と &lt;code&gt;_count&lt;/code&gt; は Summary 型の&lt;strong&gt;コア指標&lt;/strong&gt;であり、Prometheus は常にこれらの値を収集して記録します。&lt;/li&gt;
 &lt;li&gt;どちらも&lt;strong&gt;累積型のカウンター&lt;/strong&gt;であるため、&lt;code&gt;rate()&lt;/code&gt; または &lt;code&gt;increase()&lt;/code&gt; を使用するのに適しています。&lt;/li&gt;
 &lt;li&gt;リクエスト遅延がどのように変化しても、リクエストが存在すれば必ず &lt;code&gt;_sum&lt;/code&gt; と &lt;code&gt;_count&lt;/code&gt; のデータがあります。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;-なぜ-quantile099-は時系列グラフに表示できないことがあるのか&#34;&gt;❌ なぜ &lt;code&gt;{quantile=&amp;quot;0.99&amp;quot;}&lt;/code&gt; は時系列グラフに表示できないことがあるのか
-&lt;/h3&gt;&lt;p&gt;Summary にも quantile=&amp;ldquo;0.99&amp;rdquo; を設定していても、この時間系列が存在しないか欠損している可能性があります：&lt;/p&gt;
+&lt;h3 id=&#34;-なぜ-quantile099-は時系列グラフに表示できないことがあるのか&#34;&gt;❌ なぜ &lt;code&gt;{quantile=&amp;quot;0.99&amp;quot;}&lt;/code&gt; は時系列グラフに表示できないことがあるのか&lt;/h3&gt;
+&lt;p&gt;Summary にも quantile=&amp;ldquo;0.99&amp;rdquo; を設定していても、この時間系列が存在しないか欠損している可能性があります：&lt;/p&gt;
 &lt;p&gt;指標は確実に設定されており、データが期限切れでもありません。📉 リクエスト量が少ないため、quantile を計算できません。スライディングウィンドウメカニズムにより、この期間を過ぎると統計範囲に再含まれなくなります。
 分位数（例えば p99）はサンプリング統計によって計算されます：&lt;/p&gt;
 &lt;ul&gt;
@@ -374,9 +374,9 @@
 &lt;li&gt;Prometheus &lt;strong&gt;クライアント SDK は、この quantile 時間系列を公開しない&lt;/strong&gt;ように選択します（誤解を避けるため）。&lt;/li&gt;
 &lt;li&gt;その結果、&lt;code&gt;_sum&lt;/code&gt;、&lt;code&gt;_count&lt;/code&gt; が正常に累積されますが、&lt;code&gt;quantile=&amp;quot;0.99&amp;quot;&lt;/code&gt; にデータが存在しません。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;ヒストグラムとサマリーの違い&#34;&gt;ヒストグラムとサマリーの違い
-&lt;/h2&gt;&lt;h3 id=&#34;ヒストグラム&#34;&gt;&lt;strong&gt;ヒストグラム&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h2 id=&#34;ヒストグラムとサマリーの違い&#34;&gt;ヒストグラムとサマリーの違い&lt;/h2&gt;
+&lt;h3 id=&#34;ヒストグラム&#34;&gt;&lt;strong&gt;ヒストグラム&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;仕組み:&lt;/strong&gt; ヒストグラムは、データをビン（バケット）に分割し、各ビンに収まっているサンプルの数を記録します。
 例えば、定義したビンが &lt;code&gt;[10ms, 50ms, 100ms, 500ms, 1s]&lt;/code&gt; の場合、各リクエストのレイテンシは対応するビンに割り当てられます。&lt;/p&gt;
@@ -404,8 +404,8 @@
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;サマリー&#34;&gt;&lt;strong&gt;サマリー&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;サマリー&#34;&gt;&lt;strong&gt;サマリー&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;仕組み:&lt;/strong&gt; Summary はクライアント側でパーセンタイル（P50、P95、P99 など）を直接計算し、その結果を Prometheus に報告します。
 また、サンプル全体の数と合計も記録し、平均値を計算するために使用します。&lt;/p&gt;
@@ -432,8 +432,8 @@
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;主な違いの比較&#34;&gt;&lt;strong&gt;主な違いの比較&lt;/strong&gt;
-&lt;/h3&gt;&lt;table&gt;
+&lt;h3 id=&#34;主な違いの比較&#34;&gt;&lt;strong&gt;主な違いの比較&lt;/strong&gt;&lt;/h3&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;特性&lt;/th&gt;
@@ -469,24 +469,24 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h3 id=&#34;まとめ&#34;&gt;&lt;strong&gt;まとめ&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;まとめ&#34;&gt;&lt;strong&gt;まとめ&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;複数のインスタンスのデータを集約したり、分位数を柔軟に調整する必要がある場合は、&lt;strong&gt;ヒストグラム&lt;/strong&gt;を選択してください。&lt;/li&gt;
 &lt;li&gt;単一インスタンスの正確な分位数が必要で、分位数が固定されている場合は、&lt;strong&gt;サマリー&lt;/strong&gt;を選択してください。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;あなたのシナリオでは、サービスが分散しているため、&lt;strong&gt;ヒストグラム&lt;/strong&gt;を使用することを推奨します。これにより、Prometheus ですべてのインスタンスのデータを集約し、動的に分位数と経過時間分布を計算できます。&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;スライディングウィンドウの概念とそのヒストグラムおよびサマリーとの関係&#34;&gt;スライディングウィンドウの概念とそのヒストグラムおよびサマリーとの関係
-&lt;/h2&gt;&lt;h3 id=&#34;スライディングウィンドウの概念&#34;&gt;&lt;strong&gt;スライディングウィンドウの概念&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;スライディングウィンドウは、時間ウィンドウメカニズムであり、一定期間内のデータ変化を統計するために使用されます。それは、継続的に移動する時間範囲を通して、システムのリアルタイム状態を動的に反映します。スライディングウィンドウの特徴は以下のとおりです。&lt;/p&gt;
+&lt;h2 id=&#34;スライディングウィンドウの概念とそのヒストグラムおよびサマリーとの関係&#34;&gt;スライディングウィンドウの概念とそのヒストグラムおよびサマリーとの関係&lt;/h2&gt;
+&lt;h3 id=&#34;スライディングウィンドウの概念&#34;&gt;&lt;strong&gt;スライディングウィンドウの概念&lt;/strong&gt;&lt;/h3&gt;
+&lt;p&gt;スライディングウィンドウは、時間ウィンドウメカニズムであり、一定期間内のデータ変化を統計するために使用されます。それは、継続的に移動する時間範囲を通して、システムのリアルタイム状態を動的に反映します。スライディングウィンドウの特徴は以下のとおりです。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;固定時間範囲:&lt;/strong&gt; ウィンドウの長さは固定されており、例えば最近1分、5分などがあります。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;リアルタイム更新:&lt;/strong&gt; 時間経過とともに、ウィンドウがスライドし、古いデータがウィンドウから削除され、新しいデータがウィンドウに追加されます。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;一般的な用途:&lt;/strong&gt; リアルタイム指標（リクエストレート、平均値、パーセンタイルなど）を計算するために使用されます。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;Prometheusでは、スライディングウィンドウは通常、クエリ関数（&lt;code&gt;rate()&lt;/code&gt;、&lt;code&gt;avg_over_time()&lt;/code&gt;など）によって実装されます。&lt;/p&gt;
-&lt;h3 id=&#34;スライディングウィンドウとヒストグラムの関係&#34;&gt;&lt;strong&gt;スライディングウィンドウとヒストグラムの関係&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;スライディングウィンドウとヒストグラムの関係&#34;&gt;&lt;strong&gt;スライディングウィンドウとヒストグラムの関係&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;ヒストグラムのデータ構造&lt;/strong&gt;: &lt;br&gt;
 ヒストグラムは、サンプルデータをビンに分割し、各ビンのカウントを記録します。Prometheus は、これらのカウント値を周期的にキャプチャします。&lt;/p&gt;
@@ -507,8 +507,8 @@ Prometheus でヒストグラムのデータに対してスライディングウ
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;スライディングウィンドウとsummaryの関係&#34;&gt;&lt;strong&gt;スライディングウィンドウとSummaryの関係&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;スライディングウィンドウとsummaryの関係&#34;&gt;&lt;strong&gt;スライディングウィンドウとSummaryの関係&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Summary のデータ構造&lt;/strong&gt;:
 Summary はクライアント側でパーセンタイルを直接計算し、Prometheus に送信します。また、サンプル総数と合計も記録します。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;スライディングウィンドウの実装&lt;/strong&gt;:
@@ -524,14 +524,14 @@ Prometheusでは、クエリ文を使用して Summary のデータをスライ�
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;スライディングウィンドウの適用場面&#34;&gt;&lt;strong&gt;スライディングウィンドウの適用場面&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;スライディングウィンドウの適用場面&#34;&gt;&lt;strong&gt;スライディングウィンドウの適用場面&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;リアルタイム監視:&lt;/strong&gt; スライディングウィンドウは、システムのリアルタイムな状態を監視するのに適しています。例えば、最近1分間のリクエストレートやレイテンシ分布などです。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;異常検知:&lt;/strong&gt; スライディングウィンドウを使用することで、短期間での異常事象（例えば、リクエストのレイテンシが急増するなど）を迅速に検出できます。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;動的分析:&lt;/strong&gt; スライディングウィンドウは、システムの変化トレンドを動的に反映し、静的なグローバル統計とは異なります。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;まとめ-1&#34;&gt;&lt;strong&gt;まとめ&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;まとめ-1&#34;&gt;&lt;strong&gt;まとめ&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;ヒストグラム&lt;/strong&gt; とスライディングウィンドウを組み合わせることで、分位数（例：P95、P99）とリクエストの経過時間分布を動的に計算でき、分散システムでの監視に適しています。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Summary&lt;/strong&gt; とスライディングウィンドウを組み合わせることで、平均値などの単純な指標を計算できますが、分位数の柔軟性に欠け、多インスタンスアグリゲーションもサポートしていません。&lt;/li&gt;
 &lt;/ul&gt;

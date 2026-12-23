@@ -15,8 +15,8 @@
         <description>&lt;p&gt;ある C++ の問題は、とくに人を迷わせます。&lt;code&gt;unordered_map::find&lt;/code&gt; は確かにヒットしているし、&lt;code&gt;it-&amp;gt;first&lt;/code&gt; も合っているのに、&lt;code&gt;it-&amp;gt;second&lt;/code&gt; の中身を見ると、別の key のデータに変わっているように見える――この種の現象は、とかく容器そのものを疑わせてしまうのです。&lt;/p&gt;
 &lt;p&gt;第一反応としては、map が壊れた、あるいは hash の衝突でデータが乱れた、という疑いが浮かぶかもしれません。ただし &lt;code&gt;unordered_map&lt;/code&gt; ほど魔法の呪文があるわけではありません。検索がヒットしたのに key と value が合わなくなるとき、より多い原因は容器の失霊ではなく、value を更新するときにすでに書き先を間違えていたことです。&lt;/p&gt;
 &lt;p&gt;ここで記録しておきたいのは、関数内部の &lt;code&gt;static lambda&lt;/code&gt; が最初の初期化で &lt;code&gt;[&amp;amp;]&lt;/code&gt; によって &lt;code&gt;current_input&lt;/code&gt; が参照しているオブジェクトを捕まえた、という点です。クロージャは以後の呼び出しで再利用されますが、キャプチャが結び直されることはありません。以降の入力オブジェクトが別物でも、依然として最初の呼び出しのオブジェクトを読みます。オブジェクトが生きている間は古いデータの書き込みになり、オブジェクトが破棄されたあとに触れたときだけ、ダングリング参照となって未定義動作が発生します。&lt;/p&gt;
-&lt;h2 id=&#34;まず最適化に見える小さな操作から&#34;&gt;まず、最適化に見える小さな操作から
-&lt;/h2&gt;&lt;p&gt;問題のあるコードは、おおよそ次の形です：&lt;/p&gt;
+&lt;h2 id=&#34;まず最適化に見える小さな操作から&#34;&gt;まず、&lt;wbr&gt;最適化に見える小さな操作から&lt;/h2&gt;
+&lt;p&gt;問題のあるコードは、おおよそ次の形です：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;static&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
@@ -37,8 +37,8 @@
 &lt;p&gt;&lt;code&gt;UpdateCache&lt;/code&gt; を最初に呼んだとき、&lt;code&gt;patch&lt;/code&gt; が初期化されます。C++ の参照キャプチャの規則に従うと、クロージャ内の &lt;code&gt;current_input&lt;/code&gt; は、最初の呼び出しで引数が参照していた &lt;code&gt;Tick&lt;/code&gt; オブジェクトを指します。関数引数という参照変数そのものをクロージャに格納したわけではありません。以降の呼び出しでも再束縛は行われません。&lt;/p&gt;
 &lt;p&gt;関数が戻ったあと、最初に渡された &lt;code&gt;Tick&lt;/code&gt; オブジェクトが生きているかどうかは、呼び出し側のオブジェクトの寿命次第です。二回目の呼び出しでも &lt;code&gt;patch&lt;/code&gt; は最初に渡されたオブジェクトを読みます。生きていれば更新には古い入力が使われ、破棄済みなら、触れた時点で未定義動作になります。C++ 作業草案では、参照キャプチャされた参照を odr-use したときの式は、その参照が束縛しているエンティティを指すと明記されています。&lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;C++ 作業草案：Lambda captures&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;なぜ現象が-map-の検索ミスに見えるのか&#34;&gt;なぜ現象が map の検索ミスに見えるのか
-&lt;/h2&gt;&lt;p&gt;この bug の惑わしいところは、&lt;code&gt;find&lt;/code&gt; がずっと正しい可能性があることです。&lt;/p&gt;
+&lt;h2 id=&#34;なぜ現象が-map-の検索ミスに見えるのか&#34;&gt;なぜ現象が map の検索ミスに見えるのか&lt;/h2&gt;
+&lt;p&gt;この bug の惑わしいところは、&lt;code&gt;find&lt;/code&gt; がずっと正しい可能性があることです。&lt;/p&gt;
 &lt;p&gt;現在の入力の &lt;code&gt;symbol&lt;/code&gt; で map を引くと、正しい iterator が取れます。この段階では容器は間違っていません。誤りが起きるのはそのあとの更新関数の中です。読み込まれる &lt;code&gt;current_input.price&lt;/code&gt; と &lt;code&gt;current_input.volume&lt;/code&gt; は依然として最初の呼び出しのオブジェクト由来で、そのオブジェクトの寿命が終わっていれば、読み取り自体で未定義動作が発生します。&lt;/p&gt;
 &lt;p&gt;もしその失効したスタックメモリがちょうど再利用されたら、見える現象は奇妙なものになります：&lt;/p&gt;
 &lt;ul&gt;
@@ -49,8 +49,8 @@
 &lt;/ul&gt;
 &lt;p&gt;これだと「map のキャッシュが汚染された」と誤診する人が出てきます。問題は map が生んだものではなく、更新ロジックがずっと最初の呼び出しのオブジェクトを読み続けていることにあります。オブジェクトが失効したあとも読み続けることで、ようやくダングリング参照の問題になります。&lt;/p&gt;
 &lt;p&gt;もっと悪いのは、この種の問題がすぐにはクラッシュしないことです。たまにフィールドがおかしかったり、たまに価格がおかしかったり、高並行やコンパイラの最適化条件が変わるとより目立ったりします。落ちないバグほど、業務データの問題として片づけられていくのです。&lt;/p&gt;
-&lt;h2 id=&#34;static-クロージャーに現在の呼び出しのデータを捕捉させない&#34;&gt;static クロージャーに現在の呼び出しのデータを捕捉させない
-&lt;/h2&gt;&lt;p&gt;この教訓はわりとはっきり言えます。現在の呼び出しの入力に依存する、参照キャプチャ付きの lambda を &lt;code&gt;static&lt;/code&gt; として保存してはいけません。更新ロジックを再利用したいなら、クロージャーをステートレスにして、依存するものは引数で渡すことです。&lt;/p&gt;
+&lt;h2 id=&#34;static-クロージャーに現在の呼び出しのデータを捕捉させない&#34;&gt;static クロージャーに現在の呼び出しのデータを捕捉させない&lt;/h2&gt;
+&lt;p&gt;この教訓はわりとはっきり言えます。現在の呼び出しの入力に依存する、参照キャプチャ付きの lambda を &lt;code&gt;static&lt;/code&gt; として保存してはいけません。更新ロジックを再利用したいなら、クロージャーをステートレスにして、依存するものは引数で渡すことです。&lt;/p&gt;
 &lt;p&gt;安全な書き方は、lambda をステートレスにして、依存するものをすべて引数で渡すことです：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
@@ -69,8 +69,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;要点は &lt;code&gt;static&lt;/code&gt; という語を絶対に使ってはいけないことではなく、短い寿命のオブジェクトを、気づかないうちに長い寿命のクロージャーに引きずり込んではいけないというところです。&lt;/p&gt;
-&lt;h2 id=&#34;調査ではまず-key-と-value-の同一性を証明する&#34;&gt;調査ではまず key と value の同一性を証明する
-&lt;/h2&gt;&lt;p&gt;「見つかったのに値がおかしい」という問題に出会ったとき、今ならとりあえず複雑そうだが有効なチェックをいくつか足します。&lt;/p&gt;
+&lt;h2 id=&#34;調査ではまず-key-と-value-の同一性を証明する&#34;&gt;調査ではまず key と value の同一性を証明する&lt;/h2&gt;
+&lt;p&gt;「見つかったのに値がおかしい」という問題に出会ったとき、今ならとりあえず複雑そうだが有効なチェックをいくつか足します。&lt;/p&gt;
 &lt;p&gt;たとえば、更新の前後でどちらも同一性を確認します：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;find&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;assert&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;!=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;end&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;());&lt;/span&gt;
@@ -87,15 +87,15 @@
 &lt;li&gt;スレッドが関係する場合は、さらに &lt;code&gt;ThreadSanitizer&lt;/code&gt; も足します。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;sanitizer を入れた途端に use-after-scope のような問題が出たら、hash や bucket、rehash の周辺をさまようのはやめましょう。容器はたいてい犯罪現場にすぎず、真犯人とは限りません。&lt;/p&gt;
-&lt;h2 id=&#34;本当の教訓&#34;&gt;本当の教訓
-&lt;/h2&gt;&lt;p&gt;この種の問題から得られる教訓は、「static lambda を書くな」だけに留まりません。&lt;/p&gt;
+&lt;h2 id=&#34;本当の教訓&#34;&gt;本当の教訓&lt;/h2&gt;
+&lt;p&gt;この種の問題から得られる教訓は、「static lambda を書くな」だけに留まりません。&lt;/p&gt;
 &lt;p&gt;より正確に言うと、長い寿命のオブジェクトが、呼び出し期のデータにこっそり依存してはいけません。&lt;code&gt;static&lt;/code&gt; やグローバルなコールバック、キャッシュされた関数オブジェクト、非同期タスクは、この問題を大きくします。&lt;/p&gt;
 &lt;p&gt;C++ の奇妙な挙動の多くは、本質的には構文が難しいからではなく、寿命の境界が書かれていないからです。表面上は小さな最適化に見えるコードが、実際には最初の呼び出しの入力オブジェクトをプロセス寿命のクロージャーに固定してしまうことがあります。&lt;/p&gt;
 &lt;p&gt;したがって、今後 &lt;code&gt;unordered_map&lt;/code&gt; が引けたのに value が番号違いのように見えるときは、先にこう聞きます：&lt;/p&gt;
 &lt;p&gt;誰かが value を更新するときに、もう存在してはいけない参照を掴んでいないか？&lt;/p&gt;
 &lt;p&gt;容器そのものを先に疑うより、はるかに確かです。&lt;/p&gt;
-&lt;h2 id=&#34;参考資料&#34;&gt;参考資料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考資料&#34;&gt;参考資料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://en.cppreference.com/w/cpp/language/lambda&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;cppreference: ラムダ式&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -110,8 +110,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;執筆メモ&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;元のプロンプトは残っていません。本稿は、現存する問題の説明とサンプルコード、修正方針をもとに整理しています。&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;
@@ -124,11 +124,11 @@
         
         <guid>https://ttf248.life/ja/p/cpp-lambda-parameter-lifetime/</guid>
         <description>&lt;p&gt;C++において、ラムダ式は便利な匿名関数であり、外部変数をキャプチャして内部で使用することができます。これにより、ラムダ式は柔軟なプログラミングツールとなります。しかし、ラムダ式のパラメータのライフサイクルは特に注意すべき点であり、特にキャプチャおよびパラメータを渡す際に重要です。&lt;/p&gt;
-&lt;h3 id=&#34;1-ラムダ式のパラメータのライフサイクル&#34;&gt;1. ラムダ式のパラメータのライフサイクル
-&lt;/h3&gt;&lt;p&gt;ラムダ式のパラメータのライフサイクルは、通常他のC++関数と同様です。関数の引数は関数呼び出し時に存在し、関数呼び出しが終了すると引数のライフサイクルも終了します。ただし、ラムダ式が外部変数をキャプチャする場合、そのキャプチャ方法によって引数のライフサイクルに影響を受ける可能性があります。&lt;/p&gt;
-&lt;h3 id=&#34;2-パラメータのライフサイクルとの関係を捉える&#34;&gt;2. パラメータのライフサイクルとの関係を捉える
-&lt;/h3&gt;&lt;h4 id=&#34;21-外部変数のキャプチャ&#34;&gt;2.1 外部変数のキャプチャ
-&lt;/h4&gt;&lt;p&gt;C++のラムダ式では、以下の2つの方法で外部変数 キャプチャできます:&lt;/p&gt;
+&lt;h3 id=&#34;1-ラムダ式のパラメータのライフサイクル&#34;&gt;1. ラムダ式のパラメータのライフサイクル&lt;/h3&gt;
+&lt;p&gt;ラムダ式のパラメータのライフサイクルは、通常他のC++関数と同様です。関数の引数は関数呼び出し時に存在し、関数呼び出しが終了すると引数のライフサイクルも終了します。ただし、ラムダ式が外部変数をキャプチャする場合、そのキャプチャ方法によって引数のライフサイクルに影響を受ける可能性があります。&lt;/p&gt;
+&lt;h3 id=&#34;2-パラメータのライフサイクルとの関係を捉える&#34;&gt;2. パラメータのライフサイクルとの関係を捉える&lt;/h3&gt;
+&lt;h4 id=&#34;21-外部変数のキャプチャ&#34;&gt;2.1 外部変数のキャプチャ&lt;/h4&gt;
+&lt;p&gt;C++のラムダ式では、以下の2つの方法で外部変数 キャプチャできます:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;値によるキャプチャ:&lt;/strong&gt; 値によるキャプチャでは、外部変数の値がラムダ内部にコピーされ、ラムダ内のコピーのライフサイクルはラムダのライフサイクルによって制御されます。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;参照によるキャプチャ:&lt;/strong&gt; 参照によるキャプチャでは、外部変数の参照が保持され、ラムダ内の参照は元の外部変数に指し示します。ライフサイクルは外部変数のライフサイクルに依存します。&lt;/li&gt;
@@ -144,16 +144,16 @@
 &lt;li&gt;&lt;strong&gt;値によるキャプチャ:&lt;/strong&gt; キャプチャ時に外部変数の値がラムダにコピーされ、ラムダのライフサイクルが終了すると、コピーされたコピーが破棄されます。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;参照によるキャプチャ:&lt;/strong&gt; ラムダが外部変数の参照を保持し、&lt;strong&gt;外部変数はラムダの使用前に有効でなければなりません。そうでない場合、未定義動作が発生します。&lt;/strong&gt;&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h4 id=&#34;22-ラムダパラメータ&#34;&gt;2.2 ラムダパラメータ
-&lt;/h4&gt;&lt;p&gt;ラムダパラメータは、通常の関数パラメータと同様に、そのライフサイクルはラムダ関数内のみに限られます。つまり、ラムダパラメータはラムダが呼び出されたときに作成され、ラムダが呼び出された後にそのライフサイクルも終了します。&lt;/p&gt;
+&lt;h4 id=&#34;22-ラムダパラメータ&#34;&gt;2.2 ラムダパラメータ&lt;/h4&gt;
+&lt;p&gt;ラムダパラメータは、通常の関数パラメータと同様に、そのライフサイクルはラムダ関数内のみに限られます。つまり、ラムダパラメータはラムダが呼び出されたときに作成され、ラムダが呼び出された後にそのライフサイクルも終了します。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;lambda&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;a&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;b&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;cout&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;a&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;+&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;b&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;endl&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;lambda&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;mi&#34;&gt;5&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;10&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt; &lt;span class=&#34;c1&#34;&gt;// ここでaとbはラムダのパラメータ
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;この例では、&lt;code&gt;a&lt;/code&gt; と &lt;code&gt;b&lt;/code&gt; はラムダ式のパラメータであり、ラムダが呼び出されたときに作成され、ラムダの実行後に破棄されます。&lt;/p&gt;
-&lt;h3 id=&#34;3-外部変数を捕捉する際のライフサイクルに関する問題&#34;&gt;3. 外部変数を捕捉する際のライフサイクルに関する問題
-&lt;/h3&gt;&lt;h4 id=&#34;31-キャプチャされた変数が出-lambda-の外で有効か&#34;&gt;3.1 キャプチャされた変数が出 lambda の外で有効か
-&lt;/h4&gt;&lt;ul&gt;
+&lt;h3 id=&#34;3-外部変数を捕捉する際のライフサイクルに関する問題&#34;&gt;3. 外部変数を捕捉する際のライフサイクルに関する問題&lt;/h3&gt;
+&lt;h4 id=&#34;31-キャプチャされた変数が出-lambda-の外で有効か&#34;&gt;3.1 キャプチャされた変数が出 lambda の外で有効か&lt;/h4&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;値によるキャプチャ&lt;/strong&gt;：外部変数が lambda が呼び出された後に破棄されても、lambda 内には外部変数のコピーが保持されます。したがって、lambda 内のコピーは安全に使用でき、外部変数が存在しなくなっても問題ありません。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;int&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;x&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;10&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
@@ -181,8 +181,8 @@
         <description>&lt;p&gt;相場データ SDK の設計にあたって、コールバック関数の実装方式ごとに所要時間のテストを行いました。最近は C++ の関数型プログラミングを勉強していて、関数が第一級市民となってプログラムの中を渡り歩くとき、所要時間にどんな違いが出るのか気になっています。&lt;/p&gt;
 &lt;p&gt;前回の記事：&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/compiler-callback-performance-testing/&#34; &gt;コンパイラ、コールバック関数、パフォーマンステスト&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;leimao&lt;/code&gt; さんもちょうど同様のテストを行っていたようなので、そのコードを借ります。&lt;/p&gt;
-&lt;h2 id=&#34;本文&#34;&gt;本文
-&lt;/h2&gt;&lt;p&gt;実行プラットフォームはいつもの仲間、&lt;a class=&#34;link&#34; href=&#34;https://wandbox.org/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;本文&#34;&gt;本文&lt;/h2&gt;
+&lt;p&gt;実行プラットフォームはいつもの仲間、&lt;a class=&#34;link&#34; href=&#34;https://wandbox.org/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://wandbox.org/&lt;/a&gt;&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-c++&#34; data-lang=&#34;c++&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;cassert&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;chrono&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
@@ -403,8 +403,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Latency Pass By Std Function Reference: 1.36 ns
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Latency Pass By Function Pointer: 0.396 ns
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Latency Pass By Lambda Function: 0.44 ns
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;参考資料&#34;&gt;参考資料
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://leimao.github.io/blog/CPP-Function-Call-Performance/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;参考資料&#34;&gt;参考資料&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://leimao.github.io/blog/CPP-Function-Call-Performance/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://leimao.github.io/blog/CPP-Function-Call-Performance/&lt;/a&gt;&lt;/p&gt;</description>
         </item>
         <item>
@@ -418,23 +418,23 @@
         <description>&lt;p&gt;昨年、SDKを設計し、イベントのパッキング処理を担当しました。外部に対してはクラスインターフェースを提供し、サービス初期化時に呼び出し元が対応するクラスを実装し、オブジェクトポインタをモジュールに渡します。&lt;/p&gt;
 &lt;p&gt;C11にも触れており、好奇心で猫が死ぬように、これらのインターフェースをlambda関数オブジェクトのコールバックとして実現するとどうなるのか、純粋仮想関数インターフェース定義方法と比較して、より柔軟になるのか試してみようと考えました。&lt;/p&gt;
 &lt;p&gt;疑問が生じました。2つの異なる構文、性能面からどちらが速いのか不明です。コンパイラ原理は理解していないので、コードを書いて試してみます。&lt;/p&gt;
-&lt;h2 id=&#34;はじめに&#34;&gt;はじめに
-&lt;/h2&gt;&lt;p&gt;オンラインのURLで、異なるコンパイラを選択したり、コンパイルパラメータを設定したり、&lt;code&gt;linux&lt;/code&gt;プラットフォーム上でコードを実行したり、対応するアセンブリコードを確認したりできます。&lt;/p&gt;
+&lt;h2 id=&#34;はじめに&#34;&gt;はじめに&lt;/h2&gt;
+&lt;p&gt;オンラインのURLで、異なるコンパイラを選択したり、コンパイルパラメータを設定したり、&lt;code&gt;linux&lt;/code&gt;プラットフォーム上でコードを実行したり、対応するアセンブリコードを確認したりできます。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://wandbox.org/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://wandbox.org/&lt;/a&gt;：時々技術検証のために、ウェブ上で小さなコードスニペットを実行するのは非常に便利です。&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://godbolt.org/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://godbolt.org/&lt;/a&gt;：異なる色でアセンブリコードと対応するコードを区別できるため、ローカルのデバッガよりもさらに便利です。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;本文&#34;&gt;本文
-&lt;/h2&gt;&lt;p&gt;標準委員会が定める文法規則について、コンパイルレベルにおいてどのように実現するかは、各社のコンパイラに依存します。この点については、特にマイクロソフトのコンパイラは非常に優れていると言わざるを得ません。文法糖衣は万能ではなく、コールバックインターフェースが少ないこと、ラムダ式を使用することでより便利であり、空のコールバック関数インターフェースを定義する必要がないことが挙げられます。コールバックインターフェースの種類が多い場合には、従来の仮想関数の方がビジネスインターフェースの統一に有利です。&lt;/p&gt;
+&lt;h2 id=&#34;本文&#34;&gt;本文&lt;/h2&gt;
+&lt;p&gt;標準委員会が定める文法規則について、コンパイルレベルにおいてどのように実現するかは、各社のコンパイラに依存します。この点については、特にマイクロソフトのコンパイラは非常に優れていると言わざるを得ません。文法糖衣は万能ではなく、コールバックインターフェースが少ないこと、ラムダ式を使用することでより便利であり、空のコールバック関数インターフェースを定義する必要がないことが挙げられます。コールバックインターフェースの種類が多い場合には、従来の仮想関数の方がビジネスインターフェースの統一に有利です。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;Windowsプラットフォームでは、両者の性能はほぼ同等で、大きな違いはありません。&lt;/li&gt;
 &lt;li&gt;Linuxプラットフォームでは、仮想関数とラムダ式を比較すると、単回りは1.35ns増加します。
 通常のビジネスシステム開発においては、この程度の性能損失は無視できる範囲内であり、ラムダ式を使用することで、設計面での利便性が向上します。特に多重信号処理を行う場合には顕著であり、底层にはイベントトリガーがあり、ログ出力が必要な場合、ログオブジェクトへの処理関数を呼び出します。より多くのビジネス処理インターフェースが必要な場合には、底层で&lt;code&gt;vector&lt;/code&gt;にラムダオブジェクトを保存し、イベントトリガー時に順次呼び出しを行います。これはQTのシグナルとスロットに類似しており、ログ、監視、ビジネス1、ビジネス2といったものが完全に疎結合です。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;コード&#34;&gt;コード
-&lt;/h2&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;カウンター：1000000
+&lt;h2 id=&#34;コード&#34;&gt;コード&lt;/h2&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;カウンター：1000000
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;時間：3966us
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;カウンター：1000000
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;時間：5316us
@@ -530,8 +530,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;return&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;付録&#34;&gt;付録
-&lt;/h2&gt;&lt;p&gt;コードスニペット &lt;a class=&#34;link&#34; href=&#34;https://gist.githubusercontent.com/benloong/8050171/raw/fa577ec923b460862078b8b40233a42a1c619eeb/functionperformance.cpp&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;付録&#34;&gt;付録&lt;/h2&gt;
+&lt;p&gt;コードスニペット &lt;a class=&#34;link&#34; href=&#34;https://gist.githubusercontent.com/benloong/8050171/raw/fa577ec923b460862078b8b40233a42a1c619eeb/functionperformance.cpp&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;functionperformance.cpp&lt;/a&gt; を見つけました。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-c++&#34; data-lang=&#34;c++&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;chrono&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;

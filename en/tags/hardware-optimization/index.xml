@@ -36,12 +36,12 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;1-why-was-it-reading-and-writing-the-ssd-like-crazy&#34;&gt;1. Why Was It Reading and Writing the SSD Like Crazy?
-&lt;/h2&gt;&lt;p&gt;Tracing it down, the cause was quite concrete: &lt;strong&gt;preset fallback at launch&lt;/strong&gt; and &lt;strong&gt;insufficient RAM capacity&lt;/strong&gt; collided.&lt;/p&gt;
-&lt;h3 id=&#34;1-i-thought-i-was-running-balanced-128k-but-it-had-silently-fallen-back-to-ud-q4_k_xl&#34;&gt;1. I Thought I Was Running &lt;code&gt;Balanced 128K&lt;/code&gt;, but It Had Silently Fallen Back to &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;
-&lt;/h3&gt;&lt;p&gt;I originally meant to run &lt;code&gt;Balanced 128K&lt;/code&gt;, but the launch script reads the &lt;code&gt;strata-preset.txt&lt;/code&gt; in the same directory. The file actually sitting in the directory had been renamed to &lt;code&gt;strata-preset-Balanced 128K.txt&lt;/code&gt;; when it couldn&amp;rsquo;t find the default filename, the launcher fell back to starting with no preset parameters and casually kept the last selected &lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt; (which maps to the main engine &lt;code&gt;strata.exe&lt;/code&gt;).&lt;/p&gt;
-&lt;h3 id=&#34;2-40gb-of-ram-couldnt-hold-the-expert-arena-so-it-fell-back-to-direct-disk-reads&#34;&gt;2. 40GB of RAM Couldn&amp;rsquo;t Hold the Expert Arena, So It Fell Back to Direct Disk Reads
-&lt;/h3&gt;&lt;p&gt;Open &lt;code&gt;ud-q4_k_xl-128k.engine.log&lt;/code&gt; and the whole degradation chain is written out plainly:&lt;/p&gt;
+&lt;h2 id=&#34;1-why-was-it-reading-and-writing-the-ssd-like-crazy&#34;&gt;1. Why Was It Reading and Writing the SSD Like Crazy?&lt;/h2&gt;
+&lt;p&gt;Tracing it down, the cause was quite concrete: &lt;strong&gt;preset fallback at launch&lt;/strong&gt; and &lt;strong&gt;insufficient RAM capacity&lt;/strong&gt; collided.&lt;/p&gt;
+&lt;h3 id=&#34;1-i-thought-i-was-running-balanced-128k-but-it-had-silently-fallen-back-to-ud-q4_k_xl&#34;&gt;1. I Thought I Was Running &lt;code&gt;Balanced 128K&lt;/code&gt;, but It Had Silently Fallen Back to &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;&lt;/h3&gt;
+&lt;p&gt;I originally meant to run &lt;code&gt;Balanced 128K&lt;/code&gt;, but the launch script reads the &lt;code&gt;strata-preset.txt&lt;/code&gt; in the same directory. The file actually sitting in the directory had been renamed to &lt;code&gt;strata-preset-Balanced 128K.txt&lt;/code&gt;; when it couldn&amp;rsquo;t find the default filename, the launcher fell back to starting with no preset parameters and casually kept the last selected &lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt; (which maps to the main engine &lt;code&gt;strata.exe&lt;/code&gt;).&lt;/p&gt;
+&lt;h3 id=&#34;2-40gb-of-ram-couldnt-hold-the-expert-arena-so-it-fell-back-to-direct-disk-reads&#34;&gt;2. 40GB of RAM Couldn&amp;rsquo;t Hold the Expert Arena, So It Fell Back to Direct Disk Reads&lt;/h3&gt;
+&lt;p&gt;Open &lt;code&gt;ud-q4_k_xl-128k.engine.log&lt;/code&gt; and the whole degradation chain is written out plainly:&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;Expert weights fell back to &lt;code&gt;FileExpertSource&lt;/code&gt;&lt;/strong&gt;: all of &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;&amp;rsquo;s expert weights need &lt;strong&gt;27.92 GiB&lt;/strong&gt; of RAM, and adding the Windows safety margin (&lt;code&gt;--ram-keep-gib 8.00&lt;/code&gt;) requires at least about 36 GiB of free RAM (officially 64 GB recommended). But when I launched it, the system plus browser, IDE, and WeChat were already taking up &lt;strong&gt;20.9 GiB&lt;/strong&gt;, leaving only &lt;strong&gt;14.91 ~ 16.06 GiB&lt;/strong&gt; available. The expert Arena allocation was short by more than ten GiB, so the engine had to fall back to direct disk read mode:
 &lt;ul&gt;
@@ -54,8 +54,8 @@
 &lt;li&gt;&lt;strong&gt;System virtual memory was squeezed to the bottom&lt;/strong&gt;: during the run, the process&amp;rsquo;s virtual committed memory (&lt;code&gt;PageFileUsage&lt;/code&gt;) shot up to about &lt;code&gt;22.9 GB&lt;/code&gt;, Windows &lt;code&gt;Memory Compression&lt;/code&gt; took &lt;code&gt;4.9 GB&lt;/code&gt;, and available system virtual memory briefly dropped to &lt;code&gt;1.78 GB&lt;/code&gt;.&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;In short, with Strata&amp;rsquo;s &amp;ldquo;VRAM + RAM + SSD&amp;rdquo; three-tier hierarchy, when RAM is enough the SSD only handles cold-start loading and very light table lookups; once RAM can&amp;rsquo;t hold the expert library, then in order not to crash straight into OOM, it treats the SSD as slow memory and hammers it — which is where the 3.35 TB from a single session came from.&lt;/p&gt;
-&lt;h2 id=&#34;2-real-measurement-comparison-of-the-three-local-model-tiers-how-to-get-zero-disk-reads-during-inference&#34;&gt;2. Real Measurement Comparison of the Three Local Model Tiers: How to Get Zero Disk Reads During Inference?
-&lt;/h2&gt;&lt;p&gt;Since I already had all three tiers of &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; locally, let&amp;rsquo;s pull the real logs of all three on the same machine (RTX 3060 12GB + 40GB RAM) and compare them side by side. First, how many experts can fit directly in the 12GB VRAM:&lt;/p&gt;
+&lt;h2 id=&#34;2-real-measurement-comparison-of-the-three-local-model-tiers-how-to-get-zero-disk-reads-during-inference&#34;&gt;2. Real Measurement Comparison of the Three Local Model Tiers: How to Get Zero Disk Reads During Inference?&lt;/h2&gt;
+&lt;p&gt;Since I already had all three tiers of &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; locally, let&amp;rsquo;s pull the real logs of all three on the same machine (RTX 3060 12GB + 40GB RAM) and compare them side by side. First, how many experts can fit directly in the 12GB VRAM:&lt;/p&gt;
 &lt;figure class=&#34;rich-chart&#34;&gt;
     &lt;figcaption id=&#34;chart-f3d29eb05f11f04f1abc086243bfdb94-1-caption&#34;&gt;&lt;strong&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例&lt;/strong&gt; &lt;span&gt;（%）&lt;/span&gt;&lt;/figcaption&gt;&lt;p class=&#34;rich-chart__range&#34;&gt;Values range from 25.5 to 82.5 %&lt;/p&gt;&lt;div class=&#34;rich-chart__bars&#34; role=&#34;group&#34; aria-labelledby=&#34;chart-f3d29eb05f11f04f1abc086243bfdb94-1-caption&#34;&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
             &lt;span class=&#34;rich-chart__label&#34;&gt;Compact 128K（8453 / 10240）&lt;/span&gt;
@@ -128,8 +128,8 @@
 &lt;p&gt;In &lt;code&gt;compact-128k.engine.log&lt;/code&gt; you can see that on startup &lt;code&gt;strata-q4-lite.exe&lt;/code&gt; pins the &lt;code&gt;10.7 GiB&lt;/code&gt; PLE table and all overflow experts (only &lt;code&gt;1.31 GiB&lt;/code&gt;, about &lt;code&gt;2.5 GiB&lt;/code&gt; with pool overhead) into RAM all at once (&lt;code&gt;locked in RAM&lt;/code&gt;), and the remaining hot experts almost all hit in the RTX 3060 VRAM (&lt;code&gt;99.4% ~ 99.9%&lt;/code&gt;). The log literally prints:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;During inference it truly achieves &lt;strong&gt;0 bytes read from SSD&lt;/strong&gt;, and RAM usage is only about 14.5 GiB; keeping a code editor and a pile of browser tabs open day to day doesn&amp;rsquo;t feel slow at all.&lt;/p&gt;
-&lt;h3 id=&#34;switching-and-tuning-steps&#34;&gt;Switching and Tuning Steps
-&lt;/h3&gt;&lt;ol&gt;
+&lt;h3 id=&#34;switching-and-tuning-steps&#34;&gt;Switching and Tuning Steps&lt;/h3&gt;
+&lt;ol&gt;
 &lt;li&gt;First stop the currently running &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; service (the &lt;code&gt;Stop-Strata.bat&lt;/code&gt; in the working directory).&lt;/li&gt;
 &lt;li&gt;Create a &lt;code&gt;strata-preset.txt&lt;/code&gt; in the Strata working root directory and write only one line — the preset name:
 &lt;ul&gt;
@@ -143,8 +143,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nv&#34;&gt;$env:STRATA_COMPONENTS_DIR&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;Join-Path&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$PWD&lt;/span&gt; &lt;span class=&#34;s1&#34;&gt;&amp;#39;components&amp;#39;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;.\&lt;/span&gt;&lt;span class=&#34;nb&#34;&gt;strata-control&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;bin&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;cmd&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;launch&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-preset&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Compact 128K&amp;#34;&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-tune&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;quick&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Once you confirm you&amp;rsquo;ll only use one tier long term, you can clean up the other two sets of tens-of-GB old weights in the same directory to save quite a bit of SSD space.&lt;/p&gt;
-&lt;h2 id=&#34;3-i-also-checked-the-memory-hardware-how-much-do-mixed-sticks-channels-frequency-and-timings-matter&#34;&gt;3. I Also Checked the Memory Hardware: How Much Do Mixed Sticks, Channels, Frequency and Timings Matter?
-&lt;/h2&gt;&lt;p&gt;During the troubleshooting I also checked what this 40GB of RAM is actually made of with &lt;code&gt;Win32_PhysicalMemory&lt;/code&gt;, and it turned out to be another historical &amp;ldquo;Frankenstein&amp;rdquo; — a Z490 motherboard with four DDR4 slots (max 64 GB support), with three sticks installed:&lt;/p&gt;
+&lt;h2 id=&#34;3-i-also-checked-the-memory-hardware-how-much-do-mixed-sticks-channels-frequency-and-timings-matter&#34;&gt;3. I Also Checked the Memory Hardware: How Much Do Mixed Sticks, Channels, Frequency and Timings Matter?&lt;/h2&gt;
+&lt;p&gt;During the troubleshooting I also checked what this 40GB of RAM is actually made of with &lt;code&gt;Win32_PhysicalMemory&lt;/code&gt;, and it turned out to be another historical &amp;ldquo;Frankenstein&amp;rdquo; — a Z490 motherboard with four DDR4 slots (max 64 GB support), with three sticks installed:&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -208,10 +208,10 @@
 &lt;/aside&gt;
 
 &lt;p&gt;If you&amp;rsquo;re sure you&amp;rsquo;ll only run &lt;code&gt;Compact 128K&lt;/code&gt; from now on, there&amp;rsquo;s even a zero-cost tinkering option: pull the 8GB Kingston, put the two 16GB A-DATA sticks into the corresponding A/B dual-channel slots (slots 2 and 4), and enable XMP to get &lt;strong&gt;32GB symmetric dual-channel 3200 MHz&lt;/strong&gt; (at the cost of total capacity dropping to 32GB, no longer suitable for &lt;code&gt;Balanced&lt;/code&gt;).&lt;/p&gt;
-&lt;h2 id=&#34;4-if-youre-ready-to-spend-money-on-upgrades-64gb-ram-first-or-a-24gb-gpu-first&#34;&gt;4. If You&amp;rsquo;re Ready to Spend Money on Upgrades: 64GB RAM First or a 24GB GPU First?
-&lt;/h2&gt;&lt;p&gt;Since the old machine&amp;rsquo;s bottlenecks have been measured clearly, let&amp;rsquo;s also work through the two most common upgrade paths, so no money is wasted.&lt;/p&gt;
-&lt;h3 id=&#34;route-a-ram-only-swap-out-the-8gb-form-416-gb--64-gb-ddr4-3200&#34;&gt;Route A: RAM Only (Swap Out the 8GB, Form 4×16 GB = 64 GB DDR4-3200)
-&lt;/h3&gt;&lt;p&gt;With XMP enabled it becomes full-capacity symmetric dual-channel DDR4-3200 (real-world sustained bandwidth about &lt;code&gt;35 ~ 42 GB/s&lt;/code&gt;, roughly &lt;code&gt;1.8 ~ 2.2×&lt;/code&gt; the current setup), and after subtracting the OS and daily apps you still have &lt;code&gt;44 ~ 49 GiB&lt;/code&gt; usable RAM. But under the constraint of RTX 3060 12GB + PCIe 3.0 x16 (measured H2D about &lt;code&gt;11.6 ~ 12.0 GB/s&lt;/code&gt;), the estimated performance of each tier is:&lt;/p&gt;
+&lt;h2 id=&#34;4-if-youre-ready-to-spend-money-on-upgrades-64gb-ram-first-or-a-24gb-gpu-first&#34;&gt;4. If You&amp;rsquo;re Ready to Spend Money on Upgrades: 64GB RAM First or a 24GB GPU First?&lt;/h2&gt;
+&lt;p&gt;Since the old machine&amp;rsquo;s bottlenecks have been measured clearly, let&amp;rsquo;s also work through the two most common upgrade paths, so no money is wasted.&lt;/p&gt;
+&lt;h3 id=&#34;route-a-ram-only-swap-out-the-8gb-form-416-gb--64-gb-ddr4-3200&#34;&gt;Route A: RAM Only (Swap Out the 8GB, Form 4×16 GB = 64 GB DDR4-3200)&lt;/h3&gt;
+&lt;p&gt;With XMP enabled it becomes full-capacity symmetric dual-channel DDR4-3200 (real-world sustained bandwidth about &lt;code&gt;35 ~ 42 GB/s&lt;/code&gt;, roughly &lt;code&gt;1.8 ~ 2.2×&lt;/code&gt; the current setup), and after subtracting the OS and daily apps you still have &lt;code&gt;44 ~ 49 GiB&lt;/code&gt; usable RAM. But under the constraint of RTX 3060 12GB + PCIe 3.0 x16 (measured H2D about &lt;code&gt;11.6 ~ 12.0 GB/s&lt;/code&gt;), the estimated performance of each tier is:&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -247,8 +247,8 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;In one sentence, Route A: &lt;strong&gt;upgrading to 64GB RAM completely cures &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;&amp;rsquo;s disk-read disease and prompt stutter, but with only 12GB of VRAM sitting there, high-tier Decode speed stays capped by PCIe 3.0 and memory bandwidth.&lt;/strong&gt;&lt;/p&gt;
-&lt;h3 id=&#34;route-b-upgrade-to-a-24gb-vram-gpu-such-as-rtx-3090--4090&#34;&gt;Route B: Upgrade to a 24GB VRAM GPU (such as RTX 3090 / 4090)
-&lt;/h3&gt;&lt;p&gt;&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;&amp;rsquo;s &lt;strong&gt;&lt;code&gt;Balanced&lt;/code&gt;&lt;/strong&gt; (&lt;code&gt;21.08 GiB&lt;/code&gt;) was designed by Strata specifically as the golden tier for &lt;strong&gt;24GB VRAM GPUs&lt;/strong&gt;. Once VRAM is enough to hold almost all the main experts, the bottleneck immediately moves from PCIe 3.0 (12 GB/s) and DDR4 to the 24GB card&amp;rsquo;s own VRAM bandwidth (RTX 3090 is &lt;code&gt;936 GB/s&lt;/code&gt;, RTX 4090 is &lt;code&gt;1008 GB/s&lt;/code&gt;).&lt;/p&gt;
+&lt;h3 id=&#34;route-b-upgrade-to-a-24gb-vram-gpu-such-as-rtx-3090--4090&#34;&gt;Route B: Upgrade to a 24GB VRAM GPU (such as RTX 3090 / 4090)&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt;&amp;rsquo;s &lt;strong&gt;&lt;code&gt;Balanced&lt;/code&gt;&lt;/strong&gt; (&lt;code&gt;21.08 GiB&lt;/code&gt;) was designed by Strata specifically as the golden tier for &lt;strong&gt;24GB VRAM GPUs&lt;/strong&gt;. Once VRAM is enough to hold almost all the main experts, the bottleneck immediately moves from PCIe 3.0 (12 GB/s) and DDR4 to the 24GB card&amp;rsquo;s own VRAM bandwidth (RTX 3090 is &lt;code&gt;936 GB/s&lt;/code&gt;, RTX 4090 is &lt;code&gt;1008 GB/s&lt;/code&gt;).&lt;/p&gt;
 &lt;p&gt;Combining the measured baseline from Strata&amp;rsquo;s local &lt;code&gt;qwen4_fit.py&lt;/code&gt; with bandwidth-ratio estimates:&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -291,8 +291,8 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h3 id=&#34;upgrade-priority-and-old-platform-caveats&#34;&gt;Upgrade Priority and Old-Platform Caveats
-&lt;/h3&gt;&lt;p&gt;After comparing the two routes, where the money should go is very clear: &lt;strong&gt;spend the budget on a 24GB VRAM GPU first; the payoff is far higher than upgrading to 64GB RAM first.&lt;/strong&gt; After putting in a 24GB card, &lt;code&gt;Balanced 128K&lt;/code&gt; runs almost entirely in VRAM, and system RAM only needs to pin the &lt;code&gt;10.7 GiB&lt;/code&gt; PLE plus a small buffer (about &lt;code&gt;12 ~ 14 GiB&lt;/code&gt; total), so &lt;strong&gt;the existing 40GB of RAM can directly achieve zero disk reads&lt;/strong&gt;, and generation speed can climb from ~25 tok/s to 80 ~ 130 tok/s. Only when you definitely need zero-disk-read &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; or &lt;code&gt;Ultra 128K&lt;/code&gt;, or run the model while keeping IDE, Docker, and the browser fully loaded, is 64GB RAM a hard requirement.&lt;/p&gt;
+&lt;h3 id=&#34;upgrade-priority-and-old-platform-caveats&#34;&gt;Upgrade Priority and Old-Platform Caveats&lt;/h3&gt;
+&lt;p&gt;After comparing the two routes, where the money should go is very clear: &lt;strong&gt;spend the budget on a 24GB VRAM GPU first; the payoff is far higher than upgrading to 64GB RAM first.&lt;/strong&gt; After putting in a 24GB card, &lt;code&gt;Balanced 128K&lt;/code&gt; runs almost entirely in VRAM, and system RAM only needs to pin the &lt;code&gt;10.7 GiB&lt;/code&gt; PLE plus a small buffer (about &lt;code&gt;12 ~ 14 GiB&lt;/code&gt; total), so &lt;strong&gt;the existing 40GB of RAM can directly achieve zero disk reads&lt;/strong&gt;, and generation speed can climb from ~25 tok/s to 80 ~ 130 tok/s. Only when you definitely need zero-disk-read &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; or &lt;code&gt;Ultra 128K&lt;/code&gt;, or run the model while keeping IDE, Docker, and the browser fully loaded, is 64GB RAM a hard requirement.&lt;/p&gt;
 &lt;aside class=&#34;rich-callout rich-callout--warning&#34;&gt;
     &lt;strong&gt;Three Things to Watch When Putting a 24GB GPU in an i7-10700K &amp;#43; Z490 Old Platform&lt;/strong&gt;
     &lt;ul&gt;
@@ -303,13 +303,13 @@
 
 &lt;/aside&gt;
 
-&lt;h2 id=&#34;summary&#34;&gt;Summary
-&lt;/h2&gt;&lt;p&gt;The biggest takeaways from this troubleshooting run are just two: first, when running large models in Strata, &lt;strong&gt;always glance at the log&amp;rsquo;s &lt;code&gt;drive reads of experts&lt;/code&gt; and &lt;code&gt;PLE table&lt;/code&gt; status after launch&lt;/strong&gt; — one missing preset file can quietly turn the SSD into RAM and hammer it; second, on a common consumer machine like 12GB VRAM + 40GB RAM, don&amp;rsquo;t force &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; — simply switch back to &lt;code&gt;Compact 128K&lt;/code&gt; for zero disk reads and a 99%+ VRAM hit rate; if you really want to jump up a tier in quality and speed, putting the budget into 24GB of VRAM is a better deal than piling on RAM first.&lt;/p&gt;
+&lt;h2 id=&#34;summary&#34;&gt;Summary&lt;/h2&gt;
+&lt;p&gt;The biggest takeaways from this troubleshooting run are just two: first, when running large models in Strata, &lt;strong&gt;always glance at the log&amp;rsquo;s &lt;code&gt;drive reads of experts&lt;/code&gt; and &lt;code&gt;PLE table&lt;/code&gt; status after launch&lt;/strong&gt; — one missing preset file can quietly turn the SSD into RAM and hammer it; second, on a common consumer machine like 12GB VRAM + 40GB RAM, don&amp;rsquo;t force &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; — simply switch back to &lt;code&gt;Compact 128K&lt;/code&gt; for zero disk reads and a 99%+ VRAM hit rate; if you really want to jump up a tier in quality and speed, putting the budget into 24GB of VRAM is a better deal than piling on RAM first.&lt;/p&gt;
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;&lt;code&gt;g:\stratat\Strata-配置优化与硬件分析.md&lt;/code&gt; here is the new content. How do you think it&amp;rsquo;s best handled: write a separate article related to yesterday&amp;rsquo;s, or add a chapter to yesterday&amp;rsquo;s article?&lt;/p&gt;
 &lt;p&gt;Sure, you can write a new article&lt;/p&gt;
 &lt;/blockquote&gt;

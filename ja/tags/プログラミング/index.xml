@@ -17,23 +17,23 @@
 &lt;p&gt;本当につらいのは本文を書くことではなく、本文の外側を囲む機械的な繰り返し作業のほうだ。コマンドラインで動くコーディング Agent がリポジトリのファイルを直接読み書きできるようになった現在（インタラクションの移行は&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/command-line-ai-coding-interaction/&#34; &gt;コマンドラインベースの AI コーディングのインタラクション&lt;/a&gt;を参照）、ブログ執筆がまだ「Web からのコピペ」のままなら、ツールの足は実は自分で縛っていることになる。&lt;/p&gt;
 &lt;!--more--&gt;
 &lt;p&gt;これまでブログエンジニアリングの進化を 3 本に分けて書いていたが、今は 1 本の完全な振り返りにまとめ直す：&lt;strong&gt;&lt;code&gt;blog-writer&lt;/code&gt; で公開契約を固定し、&lt;code&gt;blog-style-suite&lt;/code&gt; でスタイル学習とトークンコストを切り離し、ローカルモデルとオンラインモデルを工程ごとに分担させ、最終的により軽量な &lt;code&gt;blog-writer-free&lt;/code&gt; に到達する。&lt;/strong&gt;&lt;/p&gt;
-&lt;h2 id=&#34;一最初の一歩は文体の学習ではなく公開契約の固定だ&#34;&gt;一、最初の一歩は文体の学習ではなく、公開契約の固定だ
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;blog-writer&lt;/code&gt; が最初に生まれたとき、その中核価値は「AI が私の文体を覚えた」ことにはなく、&lt;strong&gt;原稿執筆を玄学的なプロンプトから、繰り返し実行できる固定工序に変えた&lt;/strong&gt;ことにあった：&lt;/p&gt;
+&lt;h2 id=&#34;一最初の一歩は文体の学習ではなく公開契約の固定だ&#34;&gt;一、&lt;wbr&gt;最初の一歩は文体の学習ではなく、&lt;wbr&gt;公開契約の固定だ&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;blog-writer&lt;/code&gt; が最初に生まれたとき、その中核価値は「AI が私の文体を覚えた」ことにはなく、&lt;strong&gt;原稿執筆を玄学的なプロンプトから、繰り返し実行できる固定工序に変えた&lt;/strong&gt;ことにあった：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;入力には明確な問いと事実のアンカーがあること；&lt;/li&gt;
 &lt;li&gt;出力は完全な frontmatter、&lt;code&gt;&amp;lt;!--more--&amp;gt;&lt;/code&gt;、参考資料、元のプロンプトを付記した Hugo の完成稿で、そのまま &lt;code&gt;content/post/&lt;/code&gt; に書き出されること；&lt;/li&gt;
 &lt;li&gt;シリーズ記事はタイムスタンプの連番と &lt;code&gt;relref&lt;/code&gt; によるサイト内移動を自動で処理すること。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;プロンプトはもともと揺らぐ。Skill の契約と検証スクリプトに落とし込んだところで、ようやくメタ情報・書式・追跡可能性は人眼に頼らずに済むようになった。&lt;/p&gt;
-&lt;h2 id=&#34;二消費側と生産側を分離する呼び出しを-2000-回から-5-回へ&#34;&gt;二、消費側と生産側を分離する：呼び出しを 2000 回から 5 回へ
-&lt;/h2&gt;&lt;p&gt;自動化が回り始めると、すぐに 2 つ目の壁に当たった——&lt;strong&gt;トークンの壁&lt;/strong&gt;だ。モデルに自分の過去の書き方を覚えさせる最も手抜きな方法は、原稿を書くたびに数十本の過去記事をコンテキストへ詰め込むこと。単体は通るが、長期的には必ず炸裂する。トークン費が直線的に跳ね上がり、ノイズが注意力を希釈し、原稿執筆とスタイル保守が完全に絡み合ってしまう。&lt;/p&gt;
+&lt;h2 id=&#34;二消費側と生産側を分離する呼び出しを-2000-回から-5-回へ&#34;&gt;二、&lt;wbr&gt;消費側と生産側を分離する：&lt;wbr&gt;呼び出しを 2000 回から 5 回へ&lt;/h2&gt;
+&lt;p&gt;自動化が回り始めると、すぐに 2 つ目の壁に当たった——&lt;strong&gt;トークンの壁&lt;/strong&gt;だ。モデルに自分の過去の書き方を覚えさせる最も手抜きな方法は、原稿を書くたびに数十本の過去記事をコンテキストへ詰め込むこと。単体は通るが、長期的には必ず炸裂する。トークン費が直線的に跳ね上がり、ノイズが注意力を希釈し、原稿執筆とスタイル保守が完全に絡み合ってしまう。&lt;/p&gt;
 &lt;p&gt;解法は古典的なソフトウェアアーキテクチャに似ている：&lt;strong&gt;「スタイルの生産側（&lt;code&gt;blog-style-suite&lt;/code&gt;）」と「原稿執筆の消費側（&lt;code&gt;blog-writer&lt;/code&gt;）」を徹底的に切り離すことだ。&lt;/strong&gt;&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;生産側は独立した Python パイプライン（&lt;code&gt;scanner.py&lt;/code&gt; / &lt;code&gt;builder.py&lt;/code&gt; / &lt;code&gt;compressor.py&lt;/code&gt;）として作る：まず純粋なヒューリスティックでスキャンと採点（AI 呼び出し 0 回）を行い、次に &lt;code&gt;technical / finance / essay / tooling&lt;/code&gt; の 4 トラックで一括して精選と圧縮し、冷起動の AI 呼び出しを約 &lt;code&gt;2000&lt;/code&gt; 回から provider あたり最大 &lt;code&gt;5&lt;/code&gt; 回まで思い切って詰め、繰り返し発火による無駄な課金を防ぐ指紋キャッシュも足す；&lt;/li&gt;
 &lt;li&gt;消費側は最終的に公開された軽量な &lt;code&gt;published.runtime.json&lt;/code&gt; を読むだけで、いまの 1 本をうまく書くことに集中する。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;三ローカルオンライン複数-provider-の分担フラッグシップモデルに汚い作業をさせるな&#34;&gt;三、ローカル・オンライン・複数 Provider の分担：フラッグシップモデルに汚い作業をさせるな
-&lt;/h2&gt;&lt;p&gt;パイプラインを分けたあと、モデル分担は自然と姿が見えてきた（&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/weaker-models-shouldnt-do-frontier-work/&#34; &gt;低コストモデルが受け持つべき仕事&lt;/a&gt;と同じ論理だ）：&lt;/p&gt;
+&lt;h2 id=&#34;三ローカルオンライン複数-provider-の分担フラッグシップモデルに汚い作業をさせるな&#34;&gt;三、&lt;wbr&gt;ローカル・オンライン・複数 Provider の分担：&lt;wbr&gt;フラッグシップモデルに汚い作業をさせるな&lt;/h2&gt;
+&lt;p&gt;パイプラインを分けたあと、モデル分担は自然と姿が見えてきた（&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/ja/p/weaker-models-shouldnt-do-frontier-work/&#34; &gt;低コストモデルが受け持つべき仕事&lt;/a&gt;と同じ論理だ）：&lt;/p&gt;
 &lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
     &lt;strong class=&#34;rich-card__title&#34;&gt;ローカルモデル：生産側の体力戦層&lt;/strong&gt;
@@ -55,14 +55,14 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;四その後の進化モデルが強くなったあとエンジニアリングも引き算を覚える必要がある&#34;&gt;四、その後の進化：モデルが強くなったあと、エンジニアリングも引き算を覚える必要がある
-&lt;/h2&gt;&lt;p&gt;2026 年の終わりにかけて、このエンジニアリングはさらに一歩進んだ：新世代のモデル自体の推論と執筆能力が大幅に伸びた結果、過度に煩雑な機械的パイプラインのほうが逆に記事の中身を「型にはまったテンプレ」っぽくしてしまう。于是より軽量な &lt;code&gt;blog-writer-free&lt;/code&gt; がまた生まれてきた——&lt;strong&gt;執筆中は手足を解き放ち、本物の問いと個人の判断だけに集中し、完成稿のあとで軽量な整形、サイト内リンク、Hugo のビルド検証を走らせる。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;四その後の進化モデルが強くなったあとエンジニアリングも引き算を覚える必要がある&#34;&gt;四、&lt;wbr&gt;その後の進化：&lt;wbr&gt;モデルが強くなったあと、&lt;wbr&gt;エンジニアリングも引き算を覚える必要がある&lt;/h2&gt;
+&lt;p&gt;2026 年の終わりにかけて、このエンジニアリングはさらに一歩進んだ：新世代のモデル自体の推論と執筆能力が大幅に伸びた結果、過度に煩雑な機械的パイプラインのほうが逆に記事の中身を「型にはまったテンプレ」っぽくしてしまう。于是より軽量な &lt;code&gt;blog-writer-free&lt;/code&gt; がまた生まれてきた——&lt;strong&gt;執筆中は手足を解き放ち、本物の問いと個人の判断だけに集中し、完成稿のあとで軽量な整形、サイト内リンク、Hugo のビルド検証を走らせる。&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;これは&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/ai-evolution-workflows-agents/&#34; &gt;大規模モデルが進化したあと、AI にワークフローを描いてやるのは誰か&lt;/a&gt;の判断をそのまま裏づけるものだった：エンジニアリングとはフローを次々に複雑にしていくことではなく、固めるべき汚い作業をスクリプトへ閉じ込め、思考と表現に残すべき余白をモデルと人へ返すことである。&lt;/p&gt;
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;執筆メモ&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;統合の説明と元の背景&#34;&gt;統合の説明と元の背景
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;統合の説明と元の背景&#34;&gt;統合の説明と元の背景&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;本稿は、以前同じ日に分割して書いた 3 本のシリーズ旧稿（原 &lt;code&gt;AI 博客工程（一）（二）（三）&lt;/code&gt;）を 1 本へ統合して書き直したもので、第 2・第 3 の旧稿および古びた多言語訳は削除済み。&lt;/li&gt;
 &lt;li&gt;進化の系譜：初期の手動 Markdown コピーから、&lt;code&gt;blog-writer&lt;/code&gt; の公開契約、&lt;code&gt;blog-style-suite&lt;/code&gt; による生産／消費の分離とローカル＋オンラインのモデル分担、さらに現在の軽量で判断を重視する &lt;code&gt;blog-writer-free v1.2.0&lt;/code&gt; へ。&lt;/li&gt;
 &lt;/ul&gt;
@@ -79,8 +79,8 @@
         <description>&lt;p&gt;この数日、AIプログラミングについて見てきましたが、さっきまでみんなが&lt;code&gt;MCP&lt;/code&gt;の話をしていて、次の瞬間にはまた&lt;code&gt;Skill&lt;/code&gt;の話をしています。この言葉を初めて目にする人は、本能的にこれをまた新しいプロトコルか、あるいは高度なプロンプトだと捉えがちです。&lt;/p&gt;
 &lt;p&gt;本当の違いはもっと素朴なところにあります。&lt;code&gt;MCP&lt;/code&gt; が解決するのは「エージェントが外部のツールやデータにどうつながるか」であり、&lt;code&gt;Skill&lt;/code&gt; が解決するのは「つながったあと、どの順番で仕事を確実に進めるか」です。前者は接続寄り、後者は手順寄りです。&lt;/p&gt;
 &lt;p&gt;だから &lt;code&gt;Skill&lt;/code&gt; が最も価値を発揮するのは、モデルがまったくできない場面ではなく、モデルが毎回やり方を安定させられない場面です。発動条件、手順、境界、参考資料、必要なスクリプトをひとまとめにして、エージェントが場当たり的な判断に頼る余地を減らす。いわば職種マニュアルのようなものです。&lt;/p&gt;
-&lt;h2 id=&#34;まずやり方が安定しないを解決する&#34;&gt;まず「やり方が安定しない」を解決する
-&lt;/h2&gt;&lt;p&gt;最も分かりやすい言葉で説明するなら、こう言います。
+&lt;h2 id=&#34;まずやり方が安定しないを解決する&#34;&gt;まず「やり方が安定しない」を解決する&lt;/h2&gt;
+&lt;p&gt;最も分かりやすい言葉で説明するなら、こう言います。
 ベテラン社員の頭の中にある熟練したやり方を、再利用可能で、トリガーでき、実際に実行できるマニュアルとしてまとめたものが &lt;code&gt;Skill&lt;/code&gt; です。&lt;/p&gt;
 &lt;p&gt;OpenAI の公式ドキュメントの定義も非常に直接的です。&lt;code&gt;Skill&lt;/code&gt; は特定のタスクに向けた能力パッケージの一種であり、指示（プロンプト）、参考資料、そしてオプションのスクリプトを格納できます。目的はモデルを「より賢くする」ことではなく、ある種のタスクにおいて固定されたワークフローに従って安定的に出力をさせることです。&lt;/p&gt;
 &lt;p&gt;通常のプロンプトとは違って、一度ちょっと言えば終わりというものではありません。&lt;code&gt;MCP&lt;/code&gt; とも違って、ツールやデータソースへの接続を担当するわけでもありません。&lt;code&gt;AGENTS.md&lt;/code&gt; のようにリポジトリ全体で共通するルールでもありません。むしろ特定の作業向けの SOP、つまり職種マニュアルに近いものです。&lt;/p&gt;
@@ -91,8 +91,8 @@
 &lt;li&gt;ブログ記事を書く場合：まず固定の文体でタイトルを生成し、次に事実情報を補完し、さらにフロントマター（メタデータ）を追加し、最後に公開する。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;これらの事柄に共通しているのは、「モデルがどう回答すべきか知らない」ということではなく、「モデルのやり方が毎回異なり、逸脱しやすい」という点です。ここで &lt;code&gt;Skill&lt;/code&gt; の価値が出てくるのです。&lt;/p&gt;
-&lt;h2 id=&#34;mcp-は世界とつながりskill-は手順を定める&#34;&gt;MCP は世界とつながり、Skill は手順を定める
-&lt;/h2&gt;&lt;p&gt;これは実際のワークフローに当てはめて見ないと分かりにくいので、単なる説明だけでは誤解を招きやすいです。&lt;/p&gt;
+&lt;h2 id=&#34;mcp-は世界とつながりskill-は手順を定める&#34;&gt;MCP は世界とつながり、&lt;wbr&gt;Skill は手順を定める&lt;/h2&gt;
+&lt;p&gt;これは実際のワークフローに当てはめて見ないと分かりにくいので、単なる説明だけでは誤解を招きやすいです。&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;MCP&lt;/code&gt; はインターフェース層のようなものです。&lt;/p&gt;
 &lt;p&gt;公式における &lt;code&gt;MCP&lt;/code&gt; の定義は、「AI アプリケーションを外部システムに接続するためのオープンスタンダード」です。ファイル、ローカルデータベース、検索エンジン、デザイン稿、サードパーティサービスなど、これらすべてを &lt;code&gt;MCP&lt;/code&gt; を通じて取り込むことができます。つまり、これが解決しているのは「&lt;strong&gt;取り込み（コネクション）&lt;/strong&gt;」の部分です。&lt;/p&gt;
 &lt;p&gt;一方、&lt;code&gt;Skill&lt;/code&gt; はプロセス層のようなものです。&lt;/p&gt;
@@ -103,8 +103,8 @@
 &lt;li&gt;&lt;code&gt;Skill&lt;/code&gt;: 行う手順の順序を定める&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;非常に分かりやすい例で言うと、「Figma からコードへの変換」のような作業です。もしエージェントがデザイン稿自体を読み取れていない場合、まず補うべきなのは &lt;code&gt;MCP&lt;/code&gt; です。しかし、すでにデザイン稿を読み取れるようになったのに、毎回バラバラにコーディングしてしまう（今日はコンポーネントから書き始め、明日はページ分割から始め、明後日にはビジュアルチェックを忘れる）という状況であれば、補うべきは &lt;code&gt;Skill&lt;/code&gt; なのです。&lt;/p&gt;
-&lt;h2 id=&#34;skill-を開発するならまず繰り返しのズレを探す&#34;&gt;Skill を開発するなら、まず繰り返しのズレを探す
-&lt;/h2&gt;&lt;p&gt;これは思ったほど重くありません。
+&lt;h2 id=&#34;skill-を開発するならまず繰り返しのズレを探す&#34;&gt;Skill を開発するなら、&lt;wbr&gt;まず繰り返しのズレを探す&lt;/h2&gt;
+&lt;p&gt;これは思ったほど重くありません。
 OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt;/code&gt;を使用し、トリガー条件、範囲、スクリプトが必要かどうかといった骨格部分を構築してもらうことです。デフォルトではinstruction-only（指示のみ）が優先されるため、焦ってスクリプトを書くのではなく、まずは説明を明確にすることが重要です。
 手動で記述する場合でも、最小限の構造は非常にシンプルです：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;my-skill/
@@ -118,8 +118,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nt&#34;&gt;description&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;:&lt;/span&gt;&lt;span class=&#34;w&#34;&gt; &lt;/span&gt;&lt;span class=&#34;l&#34;&gt;Explain exactly when this skill should and should not trigger.&lt;/span&gt;&lt;span class=&#34;w&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nn&#34;&gt;---&lt;/span&gt;&lt;span class=&#34;w&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;本当に避けたいのは、&lt;code&gt;Skill&lt;/code&gt; を「モデルをもっと賢くしてほしい」という願いのリストにすることです。むしろ次のような具体的な問いに答えられるべきでしょう。どの種類のタスクが繰り返し出てくるのか、どのステップでいつも脱線するのか、どの資料がこの種のタスクのときだけ読み込まれればよいのか、どの動作はスクリプトで確定的に保証しなければならないのか。&lt;/p&gt;
-&lt;h3 id=&#34;1-繰り返し現れるズレを探す&#34;&gt;1. 「繰り返し現れるズレ」を探す
-&lt;/h3&gt;&lt;p&gt;すべてのタスクが &lt;code&gt;Skill&lt;/code&gt; にする価値があるわけではありません。
+&lt;h3 id=&#34;1-繰り返し現れるズレを探す&#34;&gt;1. 「繰り返し現れるズレ」を探す&lt;/h3&gt;
+&lt;p&gt;すべてのタスクが &lt;code&gt;Skill&lt;/code&gt; にする価値があるわけではありません。
 エージェントに単発で作業をさせるだけであれば、通常のプロンプトで十分です。真に &lt;code&gt;Skill&lt;/code&gt; として抽出するのに適しているのは、通常以下のようなケースです：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;同じことを何度も繰り返して指示している場合&lt;/li&gt;
@@ -127,12 +127,12 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;li&gt;間違いが発生する箇所が毎回似ている場合
 つまり、「能力不足」なのではなく、「手順（ノウハウ）が安定していない」ということです。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;2-description-をトリガー条件として書く&#34;&gt;2. &lt;code&gt;description&lt;/code&gt; をトリガー条件として書く
-&lt;/h3&gt;&lt;p&gt;このステップは非常に重要です。
+&lt;h3 id=&#34;2-description-をトリガー条件として書く&#34;&gt;2. &lt;code&gt;description&lt;/code&gt; をトリガー条件として書く&lt;/h3&gt;
+&lt;p&gt;このステップは非常に重要です。
 公式ドキュメントでは、Codex がどの &lt;code&gt;Skill&lt;/code&gt; を暗黙的に呼び出すかについて、&lt;code&gt;description&lt;/code&gt; に大きく依存すると強調しています。「これはとても便利なスキルだ」といった表現ではなく、「いつ使うべきか、いつ使ってはいけないか」を記述してください。
 例えば、&lt;code&gt;gh-fix-ci&lt;/code&gt; の公式スキルの説明は非常に明確です：「ユーザーが GitHub PR チェックの失敗をデバッグまたは修正してほしい場合に使用する」というものです。重要なのは、ログを確認し、失敗の原因を要約し、修正計画を提示することであり、そして明示的な承認を得てから実行することです。これを見るだけで、その境界線がどこにあるかがわかります。&lt;/p&gt;
-&lt;h3 id=&#34;3-説明で対応できるならまずスクリプト化しない&#34;&gt;3. 説明で対応できるなら、まずスクリプト化しない
-&lt;/h3&gt;&lt;p&gt;OpenAIのドキュメントでも非常に実用的なアドバイスをしています。明確な決定論的動作や外部ツールが必要でない限りは、いきなりスクリプトにするのではなく、まずは説明（プロンプト）を使うべきです。
+&lt;h3 id=&#34;3-説明で対応できるならまずスクリプト化しない&#34;&gt;3. 説明で対応できるなら、&lt;wbr&gt;まずスクリプト化しない&lt;/h3&gt;
+&lt;p&gt;OpenAIのドキュメントでも非常に実用的なアドバイスをしています。明確な決定論的動作や外部ツールが必要でない限りは、いきなりスクリプトにするのではなく、まずは説明（プロンプト）を使うべきです。
 なぜか？スクリプトが増えれば増えるほど、メンテナンスコストが上がってくるからです。
 多くの&lt;code&gt;Skill&lt;/code&gt;は、最初は単に手順を明確に説明するだけで十分です：&lt;/p&gt;
 &lt;ul&gt;
@@ -143,8 +143,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 これだけでも大半の問題は解決します。
 あるステップが非常に安定していて、非常に機械的で、自動化に適している場合にのみ、&lt;code&gt;scripts/&lt;/code&gt;に落とし込むようにしましょう。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;4-資料テンプレートリソースを分離する&#34;&gt;4. 資料、テンプレート、リソースを分離する
-&lt;/h3&gt;&lt;p&gt;&lt;code&gt;Skill&lt;/code&gt; は書き進めるうちに、非常に長い説明文になりがちです。そんな時は分割すべきです。&lt;/p&gt;
+&lt;h3 id=&#34;4-資料テンプレートリソースを分離する&#34;&gt;4. 資料、&lt;wbr&gt;テンプレート、&lt;wbr&gt;リソースを分離する&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;Skill&lt;/code&gt; は書き進めるうちに、非常に長い説明文になりがちです。そんな時は分割すべきです。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;code&gt;SKILL.md&lt;/code&gt; はルールと手順を担当する&lt;/li&gt;
 &lt;li&gt;&lt;code&gt;references/&lt;/code&gt; には背景ドキュメントや参照資料を置く&lt;/li&gt;
@@ -153,14 +153,14 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 このようにすることで、2つの利点があります。
 第一に、メインファイルが肥大化しすぎるのを防げます。第二に、モデルが必要なときだけ詳細を読み込む形になり、「プログレッシブ・ディスクロージャー（段階的開示）」という考え方に沿えます。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;5-ローカルで先に使いプロジェクトをまたいで配布する&#34;&gt;5. ローカルで先に使い、プロジェクトをまたいで配布する
-&lt;/h3&gt;&lt;p&gt;公式ドキュメントでもこの点は明確に分けられています。
+&lt;h3 id=&#34;5-ローカルで先に使いプロジェクトをまたいで配布する&#34;&gt;5. ローカルで先に使い、&lt;wbr&gt;プロジェクトをまたいで配布する&lt;/h3&gt;
+&lt;p&gt;公式ドキュメントでもこの点は明確に分けられています。
 もしご自身の現在のリポジトリでのみ使用するのであれば、&lt;code&gt;.agents/skills/&lt;/code&gt; に配置するだけで十分です。Codex はリポジトリ、ユーザー、システムなどの場所からスキルディレクトリをスキャンします。
 しかし、この仕組みが単一のリポジトリだけでなく複数の場所で使えることに気づいた場合や、複数のスキルをまとめてパッケージ化して配布したい場合は、skill folderの層に留まらず、&lt;code&gt;plugin&lt;/code&gt; を検討すべきです。OpenAI公式ドキュメントの記述も非常に明確で、&lt;code&gt;Skill&lt;/code&gt; はワークフローそのものであり、真にインストールおよび配布に適した単位は &lt;code&gt;plugin&lt;/code&gt; です。&lt;/p&gt;
-&lt;h2 id=&#34;どのような場面に適しているか&#34;&gt;どのような場面に適しているか
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;Skill&lt;/code&gt; は多ければ良いというものではなく、以下の種類のタスクに最も適しています。&lt;/p&gt;
-&lt;h3 id=&#34;高頻度で繰り返すタスク&#34;&gt;高頻度で繰り返すタスク
-&lt;/h3&gt;&lt;p&gt;毎週行う、そして毎回手順がほぼ同じもの。
+&lt;h2 id=&#34;どのような場面に適しているか&#34;&gt;どのような場面に適しているか&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;Skill&lt;/code&gt; は多ければ良いというものではなく、以下の種類のタスクに最も適しています。&lt;/p&gt;
+&lt;h3 id=&#34;高頻度で繰り返すタスク&#34;&gt;高頻度で繰り返すタスク&lt;/h3&gt;
+&lt;p&gt;毎週行う、そして毎回手順がほぼ同じもの。
 例えば：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;PRレビューコメントの処理&lt;/li&gt;
@@ -169,11 +169,11 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;li&gt;リリース前のチェック
 このような作業は、モデルができないことよりも、毎回説明し直さなければならないことが一番面倒です。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;固定フローのタスク&#34;&gt;固定フローのタスク
-&lt;/h3&gt;&lt;p&gt;ある事柄には、生まれながらにして順序があるものがあります。
+&lt;h3 id=&#34;固定フローのタスク&#34;&gt;固定フローのタスク&lt;/h3&gt;
+&lt;p&gt;ある事柄には、生まれながらにして順序があるものがあります。
 例えば問題の調査をする場合、まずログを確認し、次に範囲を絞り込み、それから計画を立て、そして修正するという流れになります。このような場面では、&lt;code&gt;Skill&lt;/code&gt; が特に適しています。なぜなら、順番を固定できるため、モデルがその場しのぎで対応するのを減らせるからです。&lt;/p&gt;
-&lt;h3 id=&#34;専門的な文脈に紐づける必要があるタスク&#34;&gt;専門的な文脈に紐づける必要があるタスク
-&lt;/h3&gt;&lt;p&gt;手順が固定されているだけでなく、強い制約を伴うタスクもあります。
+&lt;h3 id=&#34;専門的な文脈に紐づける必要があるタスク&#34;&gt;専門的な文脈に紐づける必要があるタスク&lt;/h3&gt;
+&lt;p&gt;手順が固定されているだけでなく、強い制約を伴うタスクもあります。
 例えば：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;公式ドキュメントのみを参照すること&lt;/li&gt;
@@ -182,28 +182,28 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;li&gt;特定のリポジトリの記述または開発規約を遵守しなければならないこと
 このような作業は、毎回プロンプトに頼って一時的に指示を出すだけでは、漏れが生じやすいです。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;ツールとプロセスを併用するタスク&#34;&gt;ツールとプロセスを併用するタスク
-&lt;/h3&gt;&lt;p&gt;このシナリオは特に典型的なものです。
+&lt;h3 id=&#34;ツールとプロセスを併用するタスク&#34;&gt;ツールとプロセスを併用するタスク&lt;/h3&gt;
+&lt;p&gt;このシナリオは特に典型的なものです。
 単に「GitHubに接続する」だけで終わるのではなく、接続した後も、何らかの方法でログを確認し、問題を分類し、修正が必要かどうかを判断し、最後にどのようにフィードバックするかという一連の作業が必要です。つまり、外部接続と内部プロセスが組み合わさって機能しなければなりません。
 このような場合、しばしば &lt;code&gt;MCP + Skill&lt;/code&gt; が組み合わさって登場します。&lt;/p&gt;
-&lt;h2 id=&#34;どのような場面では導入しなくてよいか&#34;&gt;どのような場面では導入しなくてよいか
-&lt;/h2&gt;&lt;p&gt;逆に、どこまでを「スキル」とするのかを明確に伝える必要があります。そうしないと、何でもかんでも&lt;code&gt;Skill&lt;/code&gt;にしようとしてしまいがちです。&lt;/p&gt;
-&lt;h3 id=&#34;一回限りの気軽なタスク&#34;&gt;一回限りの気軽なタスク
-&lt;/h3&gt;&lt;p&gt;ユーザーが一時的に質問する場合、通常のプロンプトで十分なことが多いです。&lt;/p&gt;
-&lt;h3 id=&#34;あなたが望んでいるのは外部システムへの接続だけだ&#34;&gt;あなたが望んでいるのは「外部システムへの接続」だけだ
-&lt;/h3&gt;&lt;p&gt;その場合は、&lt;code&gt;Skill&lt;/code&gt; ではなく &lt;code&gt;MCP&lt;/code&gt; を優先的に検討してください。&lt;/p&gt;
-&lt;h3 id=&#34;リポジトリ全体の長期的な振る舞いを制約したい場合&#34;&gt;リポジトリ全体の長期的な振る舞いを制約したい場合
-&lt;/h3&gt;&lt;p&gt;これは &lt;code&gt;Skill&lt;/code&gt; の仕事というよりは、&lt;code&gt;AGENTS.md&lt;/code&gt; の仕事に近いです。
+&lt;h2 id=&#34;どのような場面では導入しなくてよいか&#34;&gt;どのような場面では導入しなくてよいか&lt;/h2&gt;
+&lt;p&gt;逆に、どこまでを「スキル」とするのかを明確に伝える必要があります。そうしないと、何でもかんでも&lt;code&gt;Skill&lt;/code&gt;にしようとしてしまいがちです。&lt;/p&gt;
+&lt;h3 id=&#34;一回限りの気軽なタスク&#34;&gt;一回限りの気軽なタスク&lt;/h3&gt;
+&lt;p&gt;ユーザーが一時的に質問する場合、通常のプロンプトで十分なことが多いです。&lt;/p&gt;
+&lt;h3 id=&#34;あなたが望んでいるのは外部システムへの接続だけだ&#34;&gt;あなたが望んでいるのは「外部システムへの接続」だけだ&lt;/h3&gt;
+&lt;p&gt;その場合は、&lt;code&gt;Skill&lt;/code&gt; ではなく &lt;code&gt;MCP&lt;/code&gt; を優先的に検討してください。&lt;/p&gt;
+&lt;h3 id=&#34;リポジトリ全体の長期的な振る舞いを制約したい場合&#34;&gt;リポジトリ全体の長期的な振る舞いを制約したい場合&lt;/h3&gt;
+&lt;p&gt;これは &lt;code&gt;Skill&lt;/code&gt; の仕事というよりは、&lt;code&gt;AGENTS.md&lt;/code&gt; の仕事に近いです。
 したがって、簡単にまとめると以下のようになります：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;接続が不足している場合、&lt;code&gt;MCP&lt;/code&gt; を使う&lt;/li&gt;
 &lt;li&gt;プロセスが不足している場合、&lt;code&gt;Skill&lt;/code&gt; を使う&lt;/li&gt;
 &lt;li&gt;グローバルなルールが不足している場合、&lt;code&gt;AGENTS.md&lt;/code&gt; を使う&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;事例をいくつか見れば十分です&#34;&gt;事例をいくつか見れば十分です
-&lt;/h2&gt;&lt;p&gt;概念をどれだけ説明しても、実際の事例を見る方が良いです。&lt;/p&gt;
-&lt;h3 id=&#34;1-roll-dice最小限の入門ケース&#34;&gt;1. &lt;code&gt;roll-dice&lt;/code&gt;：最小限の入門ケース
-&lt;/h3&gt;&lt;p&gt;このケースはOpenAI公式の&lt;code&gt;Agent Skills&lt;/code&gt;ドキュメントからのものです。
+&lt;h2 id=&#34;事例をいくつか見れば十分です&#34;&gt;事例をいくつか見れば十分です&lt;/h2&gt;
+&lt;p&gt;概念をどれだけ説明しても、実際の事例を見る方が良いです。&lt;/p&gt;
+&lt;h3 id=&#34;1-roll-dice最小限の入門ケース&#34;&gt;1. &lt;code&gt;roll-dice&lt;/code&gt;：&lt;wbr&gt;最小限の入門ケース&lt;/h3&gt;
+&lt;p&gt;このケースはOpenAI公式の&lt;code&gt;Agent Skills&lt;/code&gt;ドキュメントからのものです。
 非常に小さく、ディレクトリ内にはほとんど&lt;code&gt;SKILL.md&lt;/code&gt;しかなく、エージェントがユーザーからサイコロを振るよう要求された際に、PowerShellの乱数コマンドを呼び出すようにします。
 なぜこの例が良いのか？
 それは&lt;code&gt;Skill&lt;/code&gt;の最も核となる骨格を直接示しているからです：&lt;/p&gt;
@@ -213,8 +213,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;li&gt;明確な境界線がある
 これは、&lt;code&gt;Skill&lt;/code&gt;が必ずしも大きくなくて良いことを示しています。あることが繰り返し発生し、モデルに無作為な振る舞いをさせたくない場合、それを&lt;code&gt;Skill&lt;/code&gt;として実装できるということです。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;2-gh-address-commentsgithub-コメント処理のワークフロー例&#34;&gt;2. &lt;code&gt;gh-address-comments&lt;/code&gt;：GitHub コメント処理のワークフロー例
-&lt;/h3&gt;&lt;p&gt;このケースは、OpenAI 公式の &lt;a class=&#34;link&#34; href=&#34;https://github.com/openai/skills&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h3 id=&#34;2-gh-address-commentsgithub-コメント処理のワークフロー例&#34;&gt;2. &lt;code&gt;gh-address-comments&lt;/code&gt;：&lt;wbr&gt;GitHub コメント処理のワークフロー例&lt;/h3&gt;
+&lt;p&gt;このケースは、OpenAI 公式の &lt;a class=&#34;link&#34; href=&#34;https://github.com/openai/skills&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;&lt;code&gt;openai/skills&lt;/code&gt;&lt;/a&gt; リポジトリから来ました。
 目的は「GitHubに接続する」ことではなく、「現在のブランチのPRのコメントを処理する」という一連のプロセスを固定化することです。公式バージョンでの手順が非常に典型的です：&lt;/p&gt;
 &lt;ul&gt;
@@ -226,8 +226,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 この例は、&lt;code&gt;Skill&lt;/code&gt; の価値を特に示しています。
 多くのエンジニアリングタスクにおいて、難しさは「モデルがGitHubとは何かを知っているか」という点ではなく、「正しい順序で物事を処理できるか」という点にあります。&lt;code&gt;gh-address-comments&lt;/code&gt; が解決しているのは、まさにこのような順序の問題です。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;3-gh-fix-cici-失敗のエンジニアリングケースの調査&#34;&gt;3. &lt;code&gt;gh-fix-ci&lt;/code&gt;：CI 失敗のエンジニアリングケースの調査
-&lt;/h3&gt;&lt;p&gt;これも &lt;code&gt;openai/skills&lt;/code&gt; リポジトリ内の公式スキルです。
+&lt;h3 id=&#34;3-gh-fix-cici-失敗のエンジニアリングケースの調査&#34;&gt;3. &lt;code&gt;gh-fix-ci&lt;/code&gt;：&lt;wbr&gt;CI 失敗のエンジニアリングケースの調査&lt;/h3&gt;
+&lt;p&gt;これも &lt;code&gt;openai/skills&lt;/code&gt; リポジトリ内の公式スキルです。
 これは別の非常に典型的なエンジニアリングタスクを対象としています。それは、PR のチェックが失敗したとき、「直すべきか」「どう直すか」というものです。
 この &lt;code&gt;Skill&lt;/code&gt; で定義されているワークフローも非常に代表的です：&lt;/p&gt;
 &lt;ul&gt;
@@ -239,12 +239,12 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;li&gt;承認を得てから実行する
 これは、「CI がなぜ失敗したか見て」という単なるプロンプトでは安定して対応できないシナリオです。なぜなら、権限、ログ、外部ツール、承認の境界線、実行順序など、これらすべてを定義する必要があるからです。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;4-リポジトリ固有のスキルチーム独自のノウハウを蓄積する&#34;&gt;4. リポジトリ固有のスキル：チーム独自のノウハウを蓄積する
-&lt;/h3&gt;&lt;p&gt;公式なサンプル例以外で、私が考える &lt;code&gt;Skill&lt;/code&gt; のより大きな価値は、実はプライベートリポジトリ内にあります。
+&lt;h3 id=&#34;4-リポジトリ固有のスキルチーム独自のノウハウを蓄積する&#34;&gt;4. リポジトリ固有のスキル：&lt;wbr&gt;チーム独自のノウハウを蓄積する&lt;/h3&gt;
+&lt;p&gt;公式なサンプル例以外で、私が考える &lt;code&gt;Skill&lt;/code&gt; のより大きな価値は、実はプライベートリポジトリ内にあります。
 例えば、目の前のブログリポジトリにある &lt;code&gt;blog-writer&lt;/code&gt; は、本質的には非常に典型的な repo-scoped skill です。これは「モデルに中国語の書き方を学ばせる」ことを担当しているのではなく、このリポジトリで既に固定された文体、構造、ファクトチェック、出力パス、データ保存形式などをワークフローとして記述したものです。
 このような &lt;code&gt;Skill&lt;/code&gt; は、最も現実的な価値を持つことが多いです。なぜなら、すべての人に向けられているわけではなく、「あなたはこのリポジトリで、どのような種類の作業が繰り返し発生し、かつ逸脱しやすいか」という点に特化して解決するものだからです。&lt;/p&gt;
-&lt;h2 id=&#34;いつ本気でつくるべきか&#34;&gt;いつ本気でつくるべきか
-&lt;/h2&gt;&lt;p&gt;そこで、最後に最も実用的な問題に戻ります。いつ真剣に &lt;code&gt;Skill&lt;/code&gt; を作るべきでしょうか？
+&lt;h2 id=&#34;いつ本気でつくるべきか&#34;&gt;いつ本気でつくるべきか&lt;/h2&gt;
+&lt;p&gt;そこで、最後に最も実用的な問題に戻ります。いつ真剣に &lt;code&gt;Skill&lt;/code&gt; を作るべきでしょうか？
 私の答えは以下の通りです。
 それは、問題がもはや「モデルの能力不足」ではなく、「毎回同じ行動が安定しない」と感じたときです。
 この段階でプロンプトを積み重ねても、得られる利益は通常低くなる一方です。今日一文追加し、明日また一文追加するうちに、プロンプトはまるで出来事の羅列になり、モデルはやはりミスを犯します。
@@ -253,8 +253,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 前者は「できるかどうか」を解決し、後者は「どうすれば安定してできるか」を解決します。
 これが私が今理解している &lt;code&gt;Skill&lt;/code&gt; です。&lt;/p&gt;
 &lt;p&gt;それは新しいプロンプトでも、新しいプロトコルでもありません。どちらかといえば、エージェントに職種マニュアルを持たせるようなものです。場当たり的な判断を少し減らし、再利用できる仕事の手順を少し増やす。&lt;/p&gt;
-&lt;h2 id=&#34;参考資料&#34;&gt;参考資料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考資料&#34;&gt;参考資料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://developers.openai.com/codex/skills&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Agent Skills - Codex | OpenAI Developers&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://developers.openai.com/blog/skills-agents-sdk&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -271,8 +271,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;執筆メモ&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;プロンプト：AIの大規模言語モデルによるプログラミングでは、まず MCP が登場し、次に Skill が登場しました。平易な書き方で、Skill とは何か、Skill をどう開発するか、Skill がどのような場面に適しているか、それぞれ具体的で代表的な事例を挙げて説明してください。&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;
@@ -285,10 +285,10 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
         
         <guid>https://ttf248.life/ja/p/a-long-period-of-deep-ai-programming/</guid>
         <description>&lt;p&gt;最近のプロジェクトではAIプログラミングを重度に使うこととなり、最近3年のあいだにAIが仕事に溶け込んだ度合いが最も高かったプロジェクトだと思う。記録したメモは体系立っておらず、思いついたことをそのまま書き留めているだけだ。&lt;/p&gt;
-&lt;h2 id=&#34;背景&#34;&gt;背景
-&lt;/h2&gt;&lt;p&gt;Linux環境、バックエンドサービス開発、UI開発などのフロントエンドコンテンツは含まれません。&lt;/p&gt;
-&lt;h2 id=&#34;モデル&#34;&gt;モデル
-&lt;/h2&gt;&lt;p&gt;国内のminimax、glm、kimiの三強ともひと通り試してきたが、kimiの効果が一番良い。&lt;code&gt;claudeは大規模な要求に対して効果的に分解し、codexは生産環境に最適で、非常に慎重だ&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id=&#34;背景&#34;&gt;背景&lt;/h2&gt;
+&lt;p&gt;Linux環境、バックエンドサービス開発、UI開発などのフロントエンドコンテンツは含まれません。&lt;/p&gt;
+&lt;h2 id=&#34;モデル&#34;&gt;モデル&lt;/h2&gt;
+&lt;p&gt;国内のminimax、glm、kimiの三強ともひと通り試してきたが、kimiの効果が一番良い。&lt;code&gt;claudeは大規模な要求に対して効果的に分解し、codexは生産環境に最適で、非常に慎重だ&lt;/code&gt;。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;Claudeは最も汎用性の高い選手で、今のプログラミング分野では誰も打ち負かすことができない。ただ&lt;strong&gt;高価&lt;/strong&gt;である。&lt;/li&gt;
 &lt;li&gt;Minimaxはコストパフォーマンスが最高で、速度も十分速く安定している – 「エビ浪潮」の追い風を受けた者。&lt;/li&gt;
@@ -296,34 +296,34 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;li&gt;Kimiは指定された指示に従う度合いが非常に高く、国内で一番使いやすいモデル。&lt;/li&gt;
 &lt;li&gt;GLMは正月明けまではまともだったが、明け後には計算リソースが深刻に不足し、実用は諦めた。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;ポジショニング&#34;&gt;ポジショニング
-&lt;/h2&gt;&lt;p&gt;AI の脳容量は個人を遥かに超えており、一部のモジュールの設計ではAIと設計方針について議論することで、思考の連鎖を効果的に広げ、より合理的な設計案を見つけることができます。&lt;/p&gt;
+&lt;h2 id=&#34;ポジショニング&#34;&gt;ポジショニング&lt;/h2&gt;
+&lt;p&gt;AI の脳容量は個人を遥かに超えており、一部のモジュールの設計ではAIと設計方針について議論することで、思考の連鎖を効果的に広げ、より合理的な設計案を見つけることができます。&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;高度な指導者、能力のあるアシスタント。&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;p&gt;わからないことがあればAIに聞けばいい。開発タスクが明確に決まっているなら、それをそのまま渡して実行させるだけだ。自分の強力な部下を連れているようなものだ。&lt;/p&gt;
-&lt;h2 id=&#34;問題&#34;&gt;問題
-&lt;/h2&gt;&lt;p&gt;国内のモデルは、正月明け以降に広範な計算資源不足が発生し、出力が遅すぎる。安い分コストパフォーマンスは良いものの、出力が遅く、実業務ではインタラクションの効率を大きく損なう。智譜（Zhipu AI）は春節中に問題を起こし、開発者を裏切り、プランの価格を好き勝手に変更した。事態が拡大し、元日5日に謝罪文を公開し、内部プロセスもやや混乱していた。私が返金を申請すると、正月明け後に過去のプランをすべて返金してくれた。当初はアップグレード分のみ返金し、旧プランの権益は維持するとのアナウンスが出ていた。&lt;/p&gt;
+&lt;h2 id=&#34;問題&#34;&gt;問題&lt;/h2&gt;
+&lt;p&gt;国内のモデルは、正月明け以降に広範な計算資源不足が発生し、出力が遅すぎる。安い分コストパフォーマンスは良いものの、出力が遅く、実業務ではインタラクションの効率を大きく損なう。智譜（Zhipu AI）は春節中に問題を起こし、開発者を裏切り、プランの価格を好き勝手に変更した。事態が拡大し、元日5日に謝罪文を公開し、内部プロセスもやや混乱していた。私が返金を申請すると、正月明け後に過去のプランをすべて返金してくれた。当初はアップグレード分のみ返金し、旧プランの権益は維持するとのアナウンスが出ていた。&lt;/p&gt;
 &lt;p&gt;週間上限は当初の智譜には存在しなかったが、今の話すと設定できるようになった。プラットフォームがユーザーの「羊毛を刈る」力を舐めていたせいでもある。全額返金になったため、私も羊毛を刈り続けられなくなった。glm-4.7は能力でkimi-2.5とほぼ同じで、指示への遵守度も十分だった。&lt;/p&gt;
 &lt;p&gt;いずれのモデルでも、現時点では人手によるレビューが必要だ。&lt;/p&gt;
-&lt;h2 id=&#34;ユニットテスト&#34;&gt;ユニットテスト
-&lt;/h2&gt;&lt;p&gt;プロジェクト設計初期において、各モジュールの設計は独立したユニットテストが可能な状態で行われる。開発後期に、AIモデルが自ら生成したコードに対して、自身でユニットテストケースを作成し、ほとんどのシナリオがすべてパスしてしまうことがあった。これはテスト駆動開発（TDD）のアプローチではないため、ユニットテストの役割は、その後のビジネスイテレーションやリファクタリングフェーズにおいて、AIによる修正コードが元の機能を破壊していないかを検証するために活用される。&lt;/p&gt;
-&lt;h2 id=&#34;パフォーマンステスト&#34;&gt;パフォーマンステスト
-&lt;/h2&gt;&lt;p&gt;AI が一部のコア関数に対して最適化されていない場合、おそらくパフォーマンステストを行う手間を省いてしまうだろう。しかしAIがあればついでに一通りやって、データがどう出るかを見ておくだけでよい。&lt;/p&gt;
-&lt;h2 id=&#34;ドキュメント&#34;&gt;ドキュメント
-&lt;/h2&gt;&lt;p&gt;ドキュメントのメンテナンスは大変な作業ですが、AIは違います。彼は修正したコードと同時に、ドキュメントのメンテナンスを支援し、関連するドキュメントを最新のコードブランチに同期できます。&lt;/p&gt;
-&lt;h2 id=&#34;性能分析&#34;&gt;性能分析
-&lt;/h2&gt;&lt;p&gt;Codex を使ってサービスの性能最適化を試みたところ、権限付与後に自動的に perf で性能分析を実行できるようになった。しかし、十分賢くはなく、頻繁なメモリ確保が効率低下の原因であると分析したものの、それがループの回数が多すぎることによる頻発したメモリ確保の結果であり、コードとして不合理な点（ループ内部に大きな一時変数があり、毎回コンストラクタとデストラクタが走る）であることまでは理解できなかった。&lt;/p&gt;
-&lt;h2 id=&#34;プロセス&#34;&gt;プロセス
-&lt;/h2&gt;&lt;p&gt;AIプロジェクトの保守において、人的介入を行い、モジュールや関数に基づいて反復開発を行います。AIが継続的に新機能のメンテナンスを期待することはなく、毎回プロンプトを作成する際には、まるで小さな開発計画を記述しているかのように、どのモジュールに関わるのか、どこで修正するのが最適かを検討します。
+&lt;h2 id=&#34;ユニットテスト&#34;&gt;ユニットテスト&lt;/h2&gt;
+&lt;p&gt;プロジェクト設計初期において、各モジュールの設計は独立したユニットテストが可能な状態で行われる。開発後期に、AIモデルが自ら生成したコードに対して、自身でユニットテストケースを作成し、ほとんどのシナリオがすべてパスしてしまうことがあった。これはテスト駆動開発（TDD）のアプローチではないため、ユニットテストの役割は、その後のビジネスイテレーションやリファクタリングフェーズにおいて、AIによる修正コードが元の機能を破壊していないかを検証するために活用される。&lt;/p&gt;
+&lt;h2 id=&#34;パフォーマンステスト&#34;&gt;パフォーマンステスト&lt;/h2&gt;
+&lt;p&gt;AI が一部のコア関数に対して最適化されていない場合、おそらくパフォーマンステストを行う手間を省いてしまうだろう。しかしAIがあればついでに一通りやって、データがどう出るかを見ておくだけでよい。&lt;/p&gt;
+&lt;h2 id=&#34;ドキュメント&#34;&gt;ドキュメント&lt;/h2&gt;
+&lt;p&gt;ドキュメントのメンテナンスは大変な作業ですが、AIは違います。彼は修正したコードと同時に、ドキュメントのメンテナンスを支援し、関連するドキュメントを最新のコードブランチに同期できます。&lt;/p&gt;
+&lt;h2 id=&#34;性能分析&#34;&gt;性能分析&lt;/h2&gt;
+&lt;p&gt;Codex を使ってサービスの性能最適化を試みたところ、権限付与後に自動的に perf で性能分析を実行できるようになった。しかし、十分賢くはなく、頻繁なメモリ確保が効率低下の原因であると分析したものの、それがループの回数が多すぎることによる頻発したメモリ確保の結果であり、コードとして不合理な点（ループ内部に大きな一時変数があり、毎回コンストラクタとデストラクタが走る）であることまでは理解できなかった。&lt;/p&gt;
+&lt;h2 id=&#34;プロセス&#34;&gt;プロセス&lt;/h2&gt;
+&lt;p&gt;AIプロジェクトの保守において、人的介入を行い、モジュールや関数に基づいて反復開発を行います。AIが継続的に新機能のメンテナンスを期待することはなく、毎回プロンプトを作成する際には、まるで小さな開発計画を記述しているかのように、どのモジュールに関わるのか、どこで修正するのが最適かを検討します。
 インターネット上で流布している多くのプロセスは、私のもとでは試されておらず、プロセス自体が比較的伝統的であり、実際に使用しても最も直感的です。&lt;/p&gt;
-&lt;h2 id=&#34;参考資料&#34;&gt;参考資料
-&lt;/h2&gt;&lt;p&gt;本文は個人のプロジェクト実践の記録であり、外部資料は引用していない。&lt;/p&gt;
+&lt;h2 id=&#34;参考資料&#34;&gt;参考資料&lt;/h2&gt;
+&lt;p&gt;本文は個人のプロジェクト実践の記録であり、外部資料は引用していない。&lt;/p&gt;
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;執筆メモ&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;元のプロンプトは保存されていない。本稿は現存するプロジェクト実践記録に基づいて整理した。&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;
@@ -349,8 +349,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;p&gt;C++ の設計哲学に基づけば、&lt;strong&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt;（および Ranges ライブラリのほとんどの View）は、パフォーマンスの点で従来のインデックスループやイテレレタループと同等&lt;/strong&gt;であり、場合によっては特定のコンパイラ最適化の下ではわずかに有利になることもあります。より高度な意味情報を伝えているからです。コンパイラは通常、&lt;strong&gt;ゼロオーバーヘッド抽象 (Zero-Overhead Abstraction)&lt;/strong&gt; の原則により、&lt;code&gt;std::views::enumerate&lt;/code&gt; の高度な構造を、手書きのループと同じ機械コードまで最適化できます。&lt;/p&gt;
 &lt;p&gt;以下では &lt;code&gt;enumerate&lt;/code&gt; パターンを詳しく説明し、従来のパターンとの性能差を比較するための完全な C++ テストデモを示します。&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;stdviewsenumerate-パターンの詳細解説&#34;&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; パターンの詳細解説
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; は&lt;strong&gt;ビューアダプター (View Adaptor)&lt;/strong&gt; であり、Range（たとえば &lt;code&gt;std::vector&lt;/code&gt;）を受け取り、新しい Range を生成します。&lt;/p&gt;
+&lt;h2 id=&#34;stdviewsenumerate-パターンの詳細解説&#34;&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; パターンの詳細解説&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;std::views::enumerate&lt;/code&gt; は&lt;strong&gt;ビューアダプター (View Adaptor)&lt;/strong&gt; であり、Range（たとえば &lt;code&gt;std::vector&lt;/code&gt;）を受け取り、新しい Range を生成します。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;新しい Range の要素の型：&lt;/strong&gt; 新しい Range 内の各要素は、&lt;strong&gt;構造化バインディング (Structured Binding)&lt;/strong&gt; で解包できる&lt;strong&gt;タプル (tuple-like)&lt;/strong&gt; オブジェクトで、2 つの部分からなります。&lt;/p&gt;
@@ -377,8 +377,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;/li&gt;
 &lt;/ul&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;完全実行可能なテストデモ-c23&#34;&gt;完全実行可能なテストデモ (C++23)
-&lt;/h2&gt;&lt;p&gt;公平な性能比較を行うため、両方のモードが大量のデータを処理するときの所要時間を測るために、&lt;strong&gt;高精度タイマー&lt;/strong&gt;を使います。&lt;/p&gt;
+&lt;h2 id=&#34;完全実行可能なテストデモ-c23&#34;&gt;完全実行可能なテストデモ (C++23)&lt;/h2&gt;
+&lt;p&gt;公平な性能比較を行うため、両方のモードが大量のデータを処理するときの所要時間を測るために、&lt;strong&gt;高精度タイマー&lt;/strong&gt;を使います。&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;注意：&lt;/strong&gt; このコードを実行するには &lt;strong&gt;C++23&lt;/strong&gt; をサポートするコンパイラが必要です（&lt;code&gt;std::views::enumerate&lt;/code&gt; は C++23 標準の一部です）。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;vector&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
@@ -520,9 +520,9 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;return&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;hr&gt;
-&lt;h2 id=&#34;パフォーマンス差異の分析と結論&#34;&gt;パフォーマンス差異の分析と結論
-&lt;/h2&gt;&lt;h3 id=&#34;理論的な分析&#34;&gt;理論的な分析
-&lt;/h3&gt;&lt;p&gt;C++ において、&lt;strong&gt;性能差の根本原因は、コンパイラがゼロオーバーヘッド抽象 (Zero-Overhead Abstraction) を実現できるかどうか&lt;/strong&gt;にあります。&lt;/p&gt;
+&lt;h2 id=&#34;パフォーマンス差異の分析と結論&#34;&gt;パフォーマンス差異の分析と結論&lt;/h2&gt;
+&lt;h3 id=&#34;理論的な分析&#34;&gt;理論的な分析&lt;/h3&gt;
+&lt;p&gt;C++ において、&lt;strong&gt;性能差の根本原因は、コンパイラがゼロオーバーヘッド抽象 (Zero-Overhead Abstraction) を実現できるかどうか&lt;/strong&gt;にあります。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;従来のループ：&lt;/strong&gt; メモリのアドレスとインデックスを直接あつかう方式で、最も低レベルで高効率です。
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;for&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;size_t&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;mi&#34;&gt;0&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;data&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;size&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;();&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;++&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;idx&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt; &lt;span class=&#34;cm&#34;&gt;/* ... data[idx] ... */&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;}&lt;/span&gt;
@@ -532,8 +532,8 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;現代の高度に最適化されたコンパイラ (GCC/Clang で O2/O3 最適化を有効にした場合など) は、&lt;code&gt;enumerate_view&lt;/code&gt; とそのイテレータの操作を&lt;strong&gt;インライン (inline)&lt;/strong&gt; 化し、&lt;strong&gt;ループアンローリング (loop unrolling)&lt;/strong&gt; などの最適化を行います。最終的には、&lt;code&gt;std::views::enumerate&lt;/code&gt; ループが生成するアセンブリコードは、&lt;strong&gt;従来のインデックスループが生成するアセンブリコードとほぼ同じ&lt;/strong&gt;になります。&lt;/p&gt;
-&lt;h3 id=&#34;実際のテスト結論&#34;&gt;実際のテスト結論
-&lt;/h3&gt;&lt;p&gt;実際にテストデモを実行した結果 (O2/O3 最適化を使用) によると：&lt;/p&gt;
+&lt;h3 id=&#34;実際のテスト結論&#34;&gt;実際のテスト結論&lt;/h3&gt;
+&lt;p&gt;実際にテストデモを実行した結果 (O2/O3 最適化を使用) によると：&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -569,10 +569,10 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
         
         <guid>https://ttf248.life/ja/p/bytedance-ais-solo-encoding-new-paradigm/</guid>
         <description>&lt;p&gt;以前使用していた製品は、コード開発を行う際には大差なく、しかしByteのSOLOは、コード開発において大きな違いが生じた。当初は招待コードを通じてベータ版に参加したが、現在はメールアドレスを提出し審査を待つ形式となり、審査に通れば利用できる。いつ申請を行ったのか記憶が曖昧なところだが、今日Traeから審査通過の通知を受け取った。&lt;/p&gt;
-&lt;h2 id=&#34;字节soloの利点&#34;&gt;字节SOLOの利点
-&lt;/h2&gt;&lt;p&gt;通常のプロジェクト開発の流れを参考に、UIデザイン、要件分析、機能設計、技術方案の実装を行い、最後にコードの開発を行うという流れを採用しています。全体的なインタラクションロジックは、初心者にとってより親切であり、複雑なプロジェクトの場合は、従来のパターンの方がより効果的です。AIは補助ツールとして、コードの修正と最適化を行います。&lt;/p&gt;
-&lt;h2 id=&#34;港美股app開発&#34;&gt;港美股APP開発
-&lt;/h2&gt;&lt;p&gt;はい、タイトルは私が書いたプロンプト文通りです。追加の説明はありません。SOLOモード下では、まず要求ドキュメントと技術アーキテクチャドキュメントが出力され、ユーザーが問題がないことを確認すると、コードの開発が行われます。&lt;/p&gt;
+&lt;h2 id=&#34;字节soloの利点&#34;&gt;字节SOLOの利点&lt;/h2&gt;
+&lt;p&gt;通常のプロジェクト開発の流れを参考に、UIデザイン、要件分析、機能設計、技術方案の実装を行い、最後にコードの開発を行うという流れを採用しています。全体的なインタラクションロジックは、初心者にとってより親切であり、複雑なプロジェクトの場合は、従来のパターンの方がより効果的です。AIは補助ツールとして、コードの修正と最適化を行います。&lt;/p&gt;
+&lt;h2 id=&#34;港美股app開発&#34;&gt;港美股APP開発&lt;/h2&gt;
+&lt;p&gt;はい、タイトルは私が書いたプロンプト文通りです。追加の説明はありません。SOLOモード下では、まず要求ドキュメントと技術アーキテクチャドキュメントが出力され、ユーザーが問題がないことを確認すると、コードの開発が行われます。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://github.com/ttf248/ai-coding-trae-solo/blob/master/.trae/documents/%E6%B8%AF%E7%BE%8E%E8%82%A1APP%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82%E6%96%87%E6%A1%A3.md&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;要求ドキュメント&lt;/a&gt;&lt;/li&gt;
@@ -608,14 +608,14 @@ OpenAIの公式推奨では、まず組み込みの&lt;code&gt;$skill-creator&lt
         <guid>https://ttf248.life/ja/p/blog-translation-project-musings-cultural-transmission-ai-programming/</guid>
         <description>&lt;p&gt;文化伝播：意識形態的な影響、潜移漫歩。
 AIプログラミング：ソフトウェア設計を行わないため、手戻りが多くなる。&lt;/p&gt;
-&lt;h2 id=&#34;文化翻訳&#34;&gt;文化翻訳
-&lt;/h2&gt;&lt;p&gt;当初のプロジェクトでは、英語、日本語、韓国語という3つの言語のみをサポートしていました。その後、「結局AI翻訳だから、色々な言語に対応した方が良いのではないか」と考え、フランス語、ロシア語、ヒンディー語を追加しました。その頃は問題に気づかず、プログラムが翻訳を実行する際に、過去のコードの問題により翻訳形式が正しくなく、保存された文章を再翻訳する必要がありました。&lt;/p&gt;
+&lt;h2 id=&#34;文化翻訳&#34;&gt;文化翻訳&lt;/h2&gt;
+&lt;p&gt;当初のプロジェクトでは、英語、日本語、韓国語という3つの言語のみをサポートしていました。その後、「結局AI翻訳だから、色々な言語に対応した方が良いのではないか」と考え、フランス語、ロシア語、ヒンディー語を追加しました。その頃は問題に気づかず、プログラムが翻訳を実行する際に、過去のコードの問題により翻訳形式が正しくなく、保存された文章を再翻訳する必要がありました。&lt;/p&gt;
 &lt;p&gt;統計的な時間経過の警告が表示され、すべての翻訳が完了するまでに約20時間がかかりました。これは、ローカルでデプロイされている大規模なモデルであるためです。不要な言語をいくつか削除し、翻訳時間を短縮することを考えました。フランス語、ロシア語、ヒンディー語を削除しました。その時、何かがおかしいことに気づきました。なぜ当初選択した言語（日本語、韓国語）が、私の選択になっているのでしょうか？&lt;/p&gt;
 &lt;p&gt;世界人口の分布に基づいて見ると、これらの言語のユーザー層はそれほど多くありません。特に韓国語は、世界の利用人数は約8000万人に過ぎません。日本語はわずかに多い約1億2000万人です。一方、フランス語、ロシア語、ヒンディー語の利用人数はすべて1億人以上でした。&lt;/p&gt;
 &lt;p&gt;その時、言語のユーザー層が、言語の使用人数によるものではなく、文化翻訳の影響によるものであることに気づきました。韓国と日本の文化は世界的に広範な影響力を持っており、特にアジア地域で顕著です。K-pop、アニメ、映画などの文化製品は大量のファンを引き付け、これらのファンは自然と関連する言語にも興味を持つようになりました。&lt;/p&gt;
 &lt;p&gt;プロジェクトの成長を振り返ると、幼い頃によく日本のアニメや漫画を見ていましたし、大人になった今では多くの韓国映画やドラマを見ました。そのため、プロジェクトの設定時の初期言語を選択する際に、無意識のうちにこれらの馴染みのある言語を選択してしまいました。&lt;/p&gt;
-&lt;h3 id=&#34;ソフトウェア設計とaiプログラミング&#34;&gt;ソフトウェア設計とAIプログラミング
-&lt;/h3&gt;&lt;p&gt;翻訳助手は当初、単なるシンプルなツールに過ぎなかったが、Claude4のコーディング能力を体験してから徐々に機能が拡張され、文章翻訳、タグ翻訳などのモジュールが追加された。機能が増加するにつれて、コードの複雑さもそれに伴って上昇した。AIがコードをリファクタリングしてディレクトリ構造をより明確にしたことは確かだが、新機能の拡張やバグ修正時には、AI生成されたコードには繰り返し問題が発生することがある。&lt;/p&gt;
+&lt;h3 id=&#34;ソフトウェア設計とaiプログラミング&#34;&gt;ソフトウェア設計とAIプログラミング&lt;/h3&gt;
+&lt;p&gt;翻訳助手は当初、単なるシンプルなツールに過ぎなかったが、Claude4のコーディング能力を体験してから徐々に機能が拡張され、文章翻訳、タグ翻訳などのモジュールが追加された。機能が増加するにつれて、コードの複雑さもそれに伴って上昇した。AIがコードをリファクタリングしてディレクトリ構造をより明確にしたことは確かだが、新機能の拡張やバグ修正時には、AI生成されたコードには繰り返し問題が発生することがある。&lt;/p&gt;
 &lt;p&gt;AIはコード生成において、全体的な構造と設計理念に対する理解に欠けている。既存のコードに基づいて修正や拡張を行うことが多く、既存モジュールの有効な再利用をできていないため、コード冗長性が生じることがある。毎回、重複コードを手動で削除する必要があり、これは無意識のうちに開発コストを増加させている。&lt;/p&gt;
 &lt;p&gt;さらに、AI生成されたコードは文法的に正しくても、論理と設計において問題がある場合がある。例えば、別のプロジェクトでプロンプトをわずかに調整しただけで、生成されるウェブページの構造が完全に異なり、一貫性がない。これは初期段階における合理的な設計の欠如、機能の追加が随意な積み重ねによるものであり、コード構造が混乱していることを反映している。&lt;/p&gt;
 &lt;p&gt;これはまた、ソフトウェアエンジニアリングの核心的な経験は依然として無視できないことを私たちに思い出させる。適切な設計は返工を減らすだけでなく、コードの保守性と拡張性を向上させることができる。AIは強力なツールであるものの、システム設計に対する人間の深い理解と計画を代替することはできない。&lt;/p&gt;
@@ -631,24 +631,24 @@ AIプログラミング：ソフトウェア設計を行わないため、手戻
 &lt;blockquote&gt;
 &lt;p&gt;なぜ最適解を用いないのか？複数のプロジェクトグループにまたがっており、一部はすでに数年ローンチされている。我々は新規の連携に当たるため、できる限り互換性を保つようにしている。&lt;/p&gt;
 &lt;/blockquote&gt;
-&lt;h2 id=&#34;一連の問題点&#34;&gt;一連の問題点
-&lt;/h2&gt;&lt;p&gt;サマリーだけ見ると特に問題がないように見えるかもしれないが、社内システムアーキテクチャに組み込むことで一連の問題が湧き上がる。直前の問題を手仕末したばかりの矢先に新たな問題に直面し、その問題は以前の問題によって引き起こされたものである。&lt;/p&gt;
-&lt;h3 id=&#34;取引時間帯を識別できない&#34;&gt;取引時間帯を識別できない
-&lt;/h3&gt;&lt;p&gt;取引中ステージは &lt;code&gt;protobuf&lt;/code&gt; において 0 と定義されているが、差分配信のため、データを受け取ったとき業務側ではこの &lt;code&gt;ゼロ&lt;/code&gt; がデフォルト値なのか実際の業務値なのかを有効に識別できない。&lt;/p&gt;
+&lt;h2 id=&#34;一連の問題点&#34;&gt;一連の問題点&lt;/h2&gt;
+&lt;p&gt;サマリーだけ見ると特に問題がないように見えるかもしれないが、社内システムアーキテクチャに組み込むことで一連の問題が湧き上がる。直前の問題を手仕末したばかりの矢先に新たな問題に直面し、その問題は以前の問題によって引き起こされたものである。&lt;/p&gt;
+&lt;h3 id=&#34;取引時間帯を識別できない&#34;&gt;取引時間帯を識別できない&lt;/h3&gt;
+&lt;p&gt;取引中ステージは &lt;code&gt;protobuf&lt;/code&gt; において 0 と定義されているが、差分配信のため、データを受け取ったとき業務側ではこの &lt;code&gt;ゼロ&lt;/code&gt; がデフォルト値なのか実際の業務値なのかを有効に識別できない。&lt;/p&gt;
 &lt;p&gt;簡単に言えば、0 を受け取るたびに、それが新たな相場設定の値なのか、protobuf のデフォルト値なのかが判別できない。&lt;/p&gt;
-&lt;h3 id=&#34;optional-の導入&#34;&gt;optional の導入
-&lt;/h3&gt;&lt;p&gt;&lt;code&gt;protobuf&lt;/code&gt; 3.15 以降、proto3 では (proto2 と同様に) &lt;code&gt;optional&lt;/code&gt; キーワードを使うことで、スカラーフィールドに存在情報を持たせられるようになりました。&lt;/p&gt;
+&lt;h3 id=&#34;optional-の導入&#34;&gt;optional の導入&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;protobuf&lt;/code&gt; 3.15 以降、proto3 では (proto2 と同様に) &lt;code&gt;optional&lt;/code&gt; キーワードを使うことで、スカラーフィールドに存在情報を持たせられるようになりました。&lt;/p&gt;
 &lt;p&gt;チーム内の通信プロトコルは &lt;code&gt;protobuf&lt;/code&gt; をベースにしていますが、歴史的な理由により選ばれたバージョンは古く、&lt;code&gt;optional&lt;/code&gt; キーワードには対応していない。理解している人には当然分かる話だが、下層の &lt;code&gt;protobuf&lt;/code&gt; をゼロから導入しており、プロジェクトの下層を静的ライブラリとして公開しているため、結果としてコンパイルチェーン全体をアップグレードする必要があり、このコストは非常に高い。&lt;/p&gt;
-&lt;h3 id=&#34;gcc-のバージョン問題&#34;&gt;gcc のバージョン問題
-&lt;/h3&gt;&lt;p&gt;ようやく解決策を思いついたのだが、下層で異なるバージョン2つを公開する方法を探った。可能な限り &lt;code&gt;protobuf&lt;/code&gt; の新しいバージョンのコンパイル依存関係の伝播を抑えるようにした。しかしコンパイル時に、&lt;code&gt;gcc&lt;/code&gt; のバージョンが低すぎて &lt;code&gt;protobuf&lt;/code&gt; の新機能に対応していないことが判明した。&lt;/p&gt;
+&lt;h3 id=&#34;gcc-のバージョン問題&#34;&gt;gcc のバージョン問題&lt;/h3&gt;
+&lt;p&gt;ようやく解決策を思いついたのだが、下層で異なるバージョン2つを公開する方法を探った。可能な限り &lt;code&gt;protobuf&lt;/code&gt; の新しいバージョンのコンパイル依存関係の伝播を抑えるようにした。しかしコンパイル時に、&lt;code&gt;gcc&lt;/code&gt; のバージョンが低すぎて &lt;code&gt;protobuf&lt;/code&gt; の新機能に対応していないことが判明した。&lt;/p&gt;
 &lt;p&gt;チーム内でよく使われるサーバーの種類：CentOS7、CentOS8。CentOS7 のデフォルトの &lt;code&gt;gcc&lt;/code&gt; バージョンは 4.8 であり、CentOS8 のデフォルトの &lt;code&gt;gcc&lt;/code&gt; バージョンは 8.3 である。&lt;code&gt;protobuf&lt;/code&gt; の新機能には &lt;code&gt;gcc&lt;/code&gt; のバージョンが 7.4 以上であることが必要なので、CentOS7 はサポートできない。&lt;/p&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://gcc.gnu.org/bugzilla/show_bug.cgi?id=82461&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Bug 82461 - [7 Regression] Temporary required for brace-initializing (non-literal-type) member variable&lt;/a&gt;。&lt;/p&gt;
 &lt;p&gt;結局、関連サービスのデプロイもコンパイルサーバーも CentOS8 に移すことで問題を解決した。&lt;/p&gt;
-&lt;h2 id=&#34;妥当な列挙&#34;&gt;妥当な列挙
-&lt;/h2&gt;&lt;p&gt;問題全体を振り返ると、よりシンプルで効率的な解決策がある。列挙の定義を調整して、0 ではなく 1 から番号を振るようにすることだ。これでデフォルト値と業務値を明確に区別でき、上記のような一連の問題を回避できる。&lt;/p&gt;
-&lt;h3 id=&#34;なぜ-1-から始める方が妥当なのか&#34;&gt;なぜ 1 から始める方が妥当なのか？
-&lt;/h3&gt;&lt;p&gt;&lt;code&gt;protobuf&lt;/code&gt; において、列挙型のデフォルト値は固定で 0 に設定されている。もし意味のある業務値を 0（例えば「市場中」）と定義した場合、差分配信時に業務側は受け取った 0 が業務値なのか、未設定のデフォルト値なのか判断できない。一方、列挙を 1 から定義すれば、0 は無意味なデフォルト値あるいは「未知」の状態として残せるので、問題はあっさり解決する。&lt;/p&gt;
+&lt;h2 id=&#34;妥当な列挙&#34;&gt;妥当な列挙&lt;/h2&gt;
+&lt;p&gt;問題全体を振り返ると、よりシンプルで効率的な解決策がある。列挙の定義を調整して、0 ではなく 1 から番号を振るようにすることだ。これでデフォルト値と業務値を明確に区別でき、上記のような一連の問題を回避できる。&lt;/p&gt;
+&lt;h3 id=&#34;なぜ-1-から始める方が妥当なのか&#34;&gt;なぜ 1 から始める方が妥当なのか？&lt;wbr&gt;&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;protobuf&lt;/code&gt; において、列挙型のデフォルト値は固定で 0 に設定されている。もし意味のある業務値を 0（例えば「市場中」）と定義した場合、差分配信時に業務側は受け取った 0 が業務値なのか、未設定のデフォルト値なのか判断できない。一方、列挙を 1 から定義すれば、0 は無意味なデフォルト値あるいは「未知」の状態として残せるので、問題はあっさり解決する。&lt;/p&gt;
 &lt;p&gt;推奨される実践：&lt;/p&gt;
 &lt;p&gt;protobuf の列挙を設計する際には、常に 0 を無意味なデフォルト値（例: &lt;code&gt;UNKNOWN&lt;/code&gt; または &lt;code&gt;RESERVED&lt;/code&gt;）として定義する。
 実際の業務値は 1 から割り当て、デフォルト値 0 と区別できるようにする。&lt;/p&gt;

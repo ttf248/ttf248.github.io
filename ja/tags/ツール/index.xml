@@ -14,14 +14,14 @@
         <guid>https://ttf248.life/ja/p/wrk-vs-jmeter-deep-benchmarking/</guid>
         <description>&lt;p&gt;HTTP サービスに負荷をかけるとき、技術チームがまず手に取る 2 つのツールが &lt;strong&gt;wrk&lt;/strong&gt; と &lt;strong&gt;JMeter&lt;/strong&gt; だ。&lt;/p&gt;
 &lt;p&gt;この 2 つのツールへの印象は、次のような単純な直感的なものだ：&lt;code&gt;wrk&lt;/code&gt; は 1 本のスレッドで大量の接続を担いでエンドポイントを叩きつける傾向があり、&lt;code&gt;JMeter&lt;/code&gt; は短結合のテストで使われることが多い。設定で長結合に直すこともできる。この直感は表面を捉えているだけだが、実際にアーキテクチャを選んだり発圧側のボトルネックを追い込んだりするとき、両者の挙動を左右するのは&lt;strong&gt;根幹の並行モデル&lt;/strong&gt;と&lt;strong&gt;設計目標&lt;/strong&gt;なのだ。&lt;/p&gt;
-&lt;h2 id=&#34;根幹のアーキテクチャイベント駆動の多重化-vs-1-ユーザー-1-スレッド&#34;&gt;根幹のアーキテクチャ：イベント駆動の多重化 vs 1 ユーザー 1 スレッド
-&lt;/h2&gt;&lt;p&gt;なぜ &lt;code&gt;wrk&lt;/code&gt; は 4 本のスレッドで被試験サーバーの NIC を使い切ることができるのに、&lt;code&gt;JMeter&lt;/code&gt; は数千の同時ユーザーを回すと発圧機側の CPU が先に跳ね上がり、ときにはメモリが溢れて OOM になるのか。根源にあるのは並行モデルの違いだ。&lt;/p&gt;
+&lt;h2 id=&#34;根幹のアーキテクチャイベント駆動の多重化-vs-1-ユーザー-1-スレッド&#34;&gt;根幹のアーキテクチャ：&lt;wbr&gt;イベント駆動の多重化 vs 1 ユーザー 1 スレッド&lt;/h2&gt;
+&lt;p&gt;なぜ &lt;code&gt;wrk&lt;/code&gt; は 4 本のスレッドで被試験サーバーの NIC を使い切ることができるのに、&lt;code&gt;JMeter&lt;/code&gt; は数千の同時ユーザーを回すと発圧機側の CPU が先に跳ね上がり、ときにはメモリが溢れて OOM になるのか。根源にあるのは並行モデルの違いだ。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;wrk（C + LuaJIT + イベント駆動）&lt;/strong&gt;：Nginx に似た非ブロッキング I/O の多重化（Linux では &lt;code&gt;epoll&lt;/code&gt;、macOS/BSD では &lt;code&gt;kqueue&lt;/code&gt;）を採用している。CPU コア数と同程度の少数のスレッドを起動するだけで、各スレッドがイベントループを通じて数百から数千本の TCP ソケットを同時に管理する。スレッドのコンテキストスイッチのオーバーヘッドはほとんどなく、発圧機の計算力をすべてパケットの送受信に集中させられる。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;JMeter（Java + 従来のマルチスレッドモデル）&lt;/strong&gt;：「1 仮想ユーザー = 1 JVM スレッド」というブロッキング型のモデルを採用している。2000 人の同時ユーザーを再現するなら、2000 本の OS スレッドを生成する必要がある。スレッドスタックは大量のメモリを占め、高頻度のコンテキストスイッチに JVM の GC 停止が重なって、単機の発圧機のスループット上限は &lt;code&gt;wrk&lt;/code&gt; よりずっと低くなる。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;長結合と短結合まずよくある誤解を解く&#34;&gt;長結合と短結合：まずよくある誤解を解く
-&lt;/h2&gt;&lt;p&gt;厳密に言えば、&lt;strong&gt;JMeter がデフォルトで短結合を強制しているわけではない&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id=&#34;長結合と短結合まずよくある誤解を解く&#34;&gt;長結合と短結合：&lt;wbr&gt;まずよくある誤解を解く&lt;/h2&gt;
+&lt;p&gt;厳密に言えば、&lt;strong&gt;JMeter がデフォルトで短結合を強制しているわけではない&lt;/strong&gt;。&lt;/p&gt;
 &lt;p&gt;JMeter の &lt;code&gt;HTTP Request&lt;/code&gt; サンプラーでは、&lt;strong&gt;&lt;code&gt;Use KeepAlive&lt;/code&gt; はデフォルトでオンになっている&lt;/strong&gt;。サーバーが自分から切断しない限り、同じスレッドがリクエストを連続で回すときにも、デフォルトでは接続が再利用される。&lt;/p&gt;
 &lt;p&gt;実運用で「JMeter は短結合で動いているように見える」と感じるのは、通常次の 3 つの事情から来る。&lt;/p&gt;
 &lt;ol&gt;
@@ -30,8 +30,8 @@
 &lt;li&gt;&lt;strong&gt;発圧機のポート枯渇&lt;/strong&gt;：高頻度の短結合負荷に切り替えると、Linux クライアントの一時ポートは大量の &lt;code&gt;TIME_WAIT&lt;/code&gt; 接続で埋まる。サーバーが限界を迎える前に、発圧機側が先にエラーを出す。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;一方 &lt;code&gt;wrk&lt;/code&gt; は、そもそも &lt;strong&gt;HTTP/1.1 の Keep-Alive を極限まで長結合で再利用するためのもの&lt;/strong&gt;として設計されている。起動時に &lt;code&gt;-c&lt;/code&gt; 本の接続を張って以降ずっと使い切り続けるので、理想的な接続状態で被試験エンドポイントが処理できる天井をそのまま押し出す。&lt;/p&gt;
-&lt;h2 id=&#34;中核となる比較軸&#34;&gt;中核となる比較軸
-&lt;/h2&gt;&lt;table&gt;
+&lt;h2 id=&#34;中核となる比較軸&#34;&gt;中核となる比較軸&lt;/h2&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;比較軸&lt;/th&gt;
@@ -72,8 +72,8 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id=&#34;選定の落としどころ2-つのツールがそれぞれ担う役割&#34;&gt;選定の落としどころ：2 つのツールがそれぞれ担う役割
-&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;h2 id=&#34;選定の落としどころ2-つのツールがそれぞれ担う役割&#34;&gt;選定の落としどころ：&lt;wbr&gt;2 つのツールがそれぞれ担う役割&lt;/h2&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
     &lt;strong class=&#34;rich-card__title&#34;&gt;wrk を優先すべきシーン&lt;/strong&gt;
     &lt;ul&gt;
@@ -96,8 +96,8 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;負荷試験で最も踏みやすい-2-つの落とし穴&#34;&gt;負荷試験で最も踏みやすい 2 つの落とし穴
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;負荷試験で最も踏みやすい-2-つの落とし穴&#34;&gt;負荷試験で最も踏みやすい 2 つの落とし穴&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;発圧機のボトルネックをサーバーの上限と取り違える&lt;/strong&gt;：QPS が上がらないときは、まず発圧機自身の CPU、メモリ、NIC、&lt;code&gt;TIME_WAIT&lt;/code&gt; の状態を確認する。JMeter で正式に発圧するときは、必ず&lt;strong&gt;非 GUI のコマンドラインモード（&lt;code&gt;-n -t ... -l ...&lt;/code&gt;）&lt;/strong&gt; に切り替えること。GUI を開いたまま発圧すると、ローカルリソースを大量に消費してしまう。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;「協調的省略（Coordinated Omission）」を無視する&lt;/strong&gt;：元の &lt;code&gt;wrk&lt;/code&gt; は、サーバーが急に引っかかったとき（Full GC の発生やロック待ちなど）、発圧スレッドが前のリクエストの応答を待ってから次を投げるため、レポートの P99 レイテンシが実際のユーザーの体感よりずっと楽観的になる。ロングテールのレイテンシに高度に敏感な場合は、恒定スループットで発圧する &lt;code&gt;wrk2&lt;/code&gt; や &lt;code&gt;k6&lt;/code&gt; に変更することを検討したい。&lt;/li&gt;
 &lt;/ul&gt;
@@ -105,8 +105,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;執筆メモ&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;元の背景とプロンプト&#34;&gt;元の背景とプロンプト&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;元のプロンプト：
 &lt;blockquote&gt;
 &lt;p&gt;中心的な考え方を整理し、解説記事を書いて：http 負荷テストツール、wrk と Jmeter はどう違うのか。私が知っているのは、wrk は 1 スレッドで複数の connect を使ってテストする傾向があり、Jmeter はより短結合モード寄りで、設定によって長結合に調整できるということだ&lt;/p&gt;
@@ -130,8 +130,8 @@
 &lt;li&gt;GLM4.6 は画像認識がいまいちだが、応答速度は十分速い。そのまままねをする能力は高くなく、既存 API の模倣能力も弱い。一方 M2 は画像認識はまあまあで、指示の遵守は強くないものの、そのまままねをする能力は高い。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;update: Google 側が自力で修復したのか、港区を切り替えてクレジットカードを紐付けたせいで、またアカウントが使えるようになったのかは分からない。&lt;/p&gt;
-&lt;h2 id=&#34;整理&#34;&gt;整理
-&lt;/h2&gt;&lt;blockquote&gt;
+&lt;h2 id=&#34;整理&#34;&gt;整理&lt;/h2&gt;
+&lt;blockquote&gt;
 &lt;p&gt;現在、Google Cloud プロジェクトをご利用設定されていますが、Gemini Code Assist ライセンスをお持ちになっていません。ライセンスの申請には、管理者にご連絡ください。（#3501）&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;p&gt;昼間はログインして使用できるが、夜帰宅すると使えなくなる。当初はアップデートによるバグだと思ったが、旧バージョンに切り替えても改善されず、Github に Issue を提起したところ、自動的に多数の類似の問題が割り当てられた。&lt;/p&gt;
@@ -140,10 +140,10 @@
 &lt;p&gt;関連情報を確認したところ、不具合が見つかった。gemini cli の公式サイトが更新されておらず、Github 上のドキュメントでは、ログイン時に Google Cloud ID が必要な場合、企業アカウントとして認識されていると記載されていた。つまり、&lt;strong&gt;個人開発者ではない&lt;/strong&gt;ということだ。国内からのログインは科学上网（検問回避のための接続）をとおすため、ログイン時の IP 情報はデータセンターのアドレスばかりになり、識別されるのも当然だ。Google も中国大陸での随意な利用を想定しているわけではない。そもそも科学上网が必要になる場所自体そんなに多くないので、大部分の地域では直接アクセスできる。&lt;/p&gt;
 &lt;p&gt;さらに調査を行ったところ、コミュニティにも同様の問題が多数報告されていた。&lt;a class=&#34;link&#34; href=&#34;https://discuss.google.dev/t/is-gemini-code-assist-incorrectly-identifying-my-personal-account-as-an-enterprise-account/287654/2&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://discuss.google.dev/t/is-gemini-code-assist-incorrectly-identifying-my-personal-account-as-an-enterprise-account/287654/2&lt;/a&gt; こちらも、使用しているうちに使えなくなるという報告が多数見られた。&lt;/p&gt;
-&lt;h2 id=&#34;対策&#34;&gt;対策
-&lt;/h2&gt;&lt;p&gt;M2 はこの半月だけでも更新内容が多く、&lt;strong&gt;MCP&lt;/strong&gt; 経由でウェブ検索や画像認識に対応している。まずは試してみることにし、使えなくなったら、Google に課金して基本的な有料版に切り替える方法を考える。手にしている米ドル建てのクレジットカードで課金できるとも限らず、前回 ChatGPT の課金を試したときも失敗した。&lt;/p&gt;
-&lt;h2 id=&#34;あとがき&#34;&gt;あとがき
-&lt;/h2&gt;&lt;p&gt;昨日のタスクを巻き戻して M2 で一からやり直したところ、問題が盛りだくさんだった。Gemini 側なら一度で片付いたものが、こちらでは何度もやり直す羽目になり、プロンプトの精度が要求され、曖昧な表現が許されない。プロジェクト全体の把握が浅く、可能な限り小さなタスクに分解して実行する必要がある。&lt;/p&gt;
+&lt;h2 id=&#34;対策&#34;&gt;対策&lt;/h2&gt;
+&lt;p&gt;M2 はこの半月だけでも更新内容が多く、&lt;strong&gt;MCP&lt;/strong&gt; 経由でウェブ検索や画像認識に対応している。まずは試してみることにし、使えなくなったら、Google に課金して基本的な有料版に切り替える方法を考える。手にしている米ドル建てのクレジットカードで課金できるとも限らず、前回 ChatGPT の課金を試したときも失敗した。&lt;/p&gt;
+&lt;h2 id=&#34;あとがき&#34;&gt;あとがき&lt;/h2&gt;
+&lt;p&gt;昨日のタスクを巻き戻して M2 で一からやり直したところ、問題が盛りだくさんだった。Gemini 側なら一度で片付いたものが、こちらでは何度もやり直す羽目になり、プロンプトの精度が要求され、曖昧な表現が許されない。プロジェクト全体の把握が浅く、可能な限り小さなタスクに分解して実行する必要がある。&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;上で挙げた問題はいずれも些細なものだ。minimaxi から与えられる枠は見た目には不少だが、実測するとプロジェクト開発中の消費は思ったより早い。&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;Google の自社開発チップは、コスト面でそこまで有利なのか。市面の主流なモードは Tokens のポイント制なのに、Google は今も利用回数ベースの課金だ。普通に使うなら minimaxi の第二プランの年額 500 で足りる。Google の pro 版と比べれば確かに安い。Google は月額 20 ドルで、年払いでも特に安くはならない。とはいえ新しいモードの使用に制限がないので、現在のリリースペースなら新モデルが公開されるたびにそのまま使える。実際の開発体験を踏まえると、国産モデルのコストパフォーマンスもそこまで割が合うとは言えない。&lt;/p&gt;
 &lt;p&gt;自分を慰めるにはどうすればいいだろう。モデルが少しだけ愚鈍になって、人間側の介入が増えても、悪いことではないのかもしれない。&lt;/p&gt;

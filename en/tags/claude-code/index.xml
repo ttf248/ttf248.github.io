@@ -16,8 +16,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Goal paused · the request was rate limited · send a message to retry
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;According to the reset time of the account I was on at that moment, the next attempt would be possible at midnight Beijing time. If the terminal were still open, I wanted it to pick the work back up by itself after midnight, and to tell me in the window whether it had actually made the schedule. So this time I added a user-level hook to Claude Code 2.1.337 on Windows. When the native retries run out and the current turn finally reports MiniMax&amp;rsquo;s &lt;code&gt;2056&lt;/code&gt;, the hook takes over the waiting. Only one process per session is responsible for timing and for waking it up.&lt;/p&gt;
-&lt;h2 id=&#34;after-the-ten-retries-run-out&#34;&gt;After the Ten Retries Run Out
-&lt;/h2&gt;&lt;p&gt;The first thing I thought of was turning the retry count up. But ordinary rate limiting and exhausted plan quota run on two different time scales. When the server is merely busy for a moment, waiting a little and trying again makes sense. When the plan has hit its cap, I already know roughly when the next attempt can be made. Adding more attempts would only repeat requests between the two windows. Claude Code&amp;rsquo;s native retries still have to handle the other errors as usual, so I attached the fixed-time wait to &lt;code&gt;StopFailure&lt;/code&gt;. This event fires after a turn has finally ended with an API error. The script checks MiniMax&amp;rsquo;s service address, &lt;code&gt;rate_limit&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; at the end of the error body; only when all three match does it schedule the wait. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;after-the-ten-retries-run-out&#34;&gt;After the Ten Retries Run Out&lt;/h2&gt;
+&lt;p&gt;The first thing I thought of was turning the retry count up. But ordinary rate limiting and exhausted plan quota run on two different time scales. When the server is merely busy for a moment, waiting a little and trying again makes sense. When the plan has hit its cap, I already know roughly when the next attempt can be made. Adding more attempts would only repeat requests between the two windows. Claude Code&amp;rsquo;s native retries still have to handle the other errors as usual, so I attached the fixed-time wait to &lt;code&gt;StopFailure&lt;/code&gt;. This event fires after a turn has finally ended with an API error. The script checks MiniMax&amp;rsquo;s service address, &lt;code&gt;rate_limit&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; at the end of the error body; only when all three match does it schedule the wait. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code automatic retry notes&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;StopFailure hook&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;My schedule is Beijing time &lt;strong&gt;00:00, 05:00, 10:00, 15:00, 20:00&lt;/strong&gt;, with an extra ten seconds at each point. A failure at 19:59 waits until 20:00:10. A failure at 21:30 waits until 00:00:10 the next day. The script picks the next reset time of the day directly; eight in the evening to midnight is only four hours apart.&lt;/p&gt;
@@ -30,14 +30,14 @@
 
 &lt;p&gt;Once the time comes, the timer process exits with code 2 and writes a prompt to resume the task to standard error output. Claude Code&amp;rsquo;s &lt;code&gt;asyncRewake&lt;/code&gt; hands that prompt back to the same, still-open interactive session and starts a new round of requests. That round can make use of the existing conversation and tool results, while the actual execution still goes through the session&amp;rsquo;s permission flow. Closing the window ends the wait. In practice &lt;code&gt;claude -p&lt;/code&gt; exits right after the error, so the applicable scenario is the ordinary interactive terminal. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code async hooks&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;what-the-wait-is-bound-to&#34;&gt;What the Wait Is Bound To
-&lt;/h2&gt;&lt;p&gt;The hook is registered only once, in &lt;code&gt;~/.claude/settings.json&lt;/code&gt;. Every time Claude Code enters a final failure, it can call the script once. The script uses two identifiers. &lt;code&gt;session_id&lt;/code&gt; decides which session this wait belongs to, and it is also the scope of the timing lock. &lt;code&gt;prompt_id&lt;/code&gt; records which turn of that session is to be resumed. Each timing plan records the process id, the request identifier, the retry time, and the wake-up flag.&lt;/p&gt;
+&lt;h2 id=&#34;what-the-wait-is-bound-to&#34;&gt;What the Wait Is Bound To&lt;/h2&gt;
+&lt;p&gt;The hook is registered only once, in &lt;code&gt;~/.claude/settings.json&lt;/code&gt;. Every time Claude Code enters a final failure, it can call the script once. The script uses two identifiers. &lt;code&gt;session_id&lt;/code&gt; decides which session this wait belongs to, and it is also the scope of the timing lock. &lt;code&gt;prompt_id&lt;/code&gt; records which turn of that session is to be resumed. Each timing plan records the process id, the request identifier, the retry time, and the wake-up flag.&lt;/p&gt;
 &lt;p&gt;The first version wrote its state per process, evicting stale jobs by comparing the newest prompt. If I retried manually once and hit &lt;code&gt;2056&lt;/code&gt; again, a new timer could pop up before the old one had exited. Now a short lock serializes the plan updates, and a timing lock is held by the single waiting process. Repeat events for the same request return immediately. If I sent a new request myself and it also ended with the quota exhausted while the original plan was still waiting, the new failure updates the request id to be resumed and keeps the already scheduled wake-up time. When the original timer has already exited, the new event takes over. A request that was really woken up leaves a flag behind, so a late repeat event won&amp;rsquo;t start another round. Different sessions each take their own lock.&lt;/p&gt;
 &lt;p&gt;When upgrading, I kept the old process that was already waiting for midnight. When the new version recognizes that leftover record, it lets the old process finish the wait it has already scheduled. After the change, I can still read the time of that wait from the status line.&lt;/p&gt;
-&lt;h2 id=&#34;seeing-in-the-window-that-it-really-is-waiting&#34;&gt;Seeing in the Window That It Really Is Waiting
-&lt;/h2&gt;&lt;p&gt;The first hands-on verification is the easiest one to misjudge. The terminal shows &lt;code&gt;Goal paused&lt;/code&gt; and the cursor returns to the input box, which looks like both retry mechanisms have stopped. Only after checking the processes did I see that &lt;code&gt;StopFailure&lt;/code&gt; had already started a Python timer. Now the scheduled time and a countdown show below the input box, refreshing every five seconds.&lt;/p&gt;
-&lt;h3 id=&#34;terminal-status-line-preview&#34;&gt;Terminal Status Line Preview
-&lt;/h3&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
+&lt;h2 id=&#34;seeing-in-the-window-that-it-really-is-waiting&#34;&gt;Seeing in the Window That It Really Is Waiting&lt;/h2&gt;
+&lt;p&gt;The first hands-on verification is the easiest one to misjudge. The terminal shows &lt;code&gt;Goal paused&lt;/code&gt; and the cursor returns to the input box, which looks like both retry mechanisms have stopped. Only after checking the processes did I see that &lt;code&gt;StopFailure&lt;/code&gt; had already started a Python timer. Now the scheduled time and a countdown show below the input box, refreshing every five seconds.&lt;/p&gt;
+&lt;h3 id=&#34;terminal-status-line-preview&#34;&gt;Terminal Status Line Preview&lt;/h3&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
 	width=&#34;1280&#34;
 	height=&#34;646&#34;
 	
@@ -57,8 +57,8 @@
     &gt;Claude Code status line&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;At first I thought I had to reopen Claude Code. Later I took an already-open session specifically for the verification: first let it report an error, then replaced the user settings from outside. The log shows the session loaded the new configuration. The original window sent the next round of requests and, after receiving &lt;code&gt;2056&lt;/code&gt; once more, the hook picked up the same session on time. The failure rounds that had already ended before the install were not triggered retroactively. So once the configuration has loaded, you can simply type &amp;ldquo;keep going with the task from before&amp;rdquo; in the original window and let the new request enter this flow. &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/settings#when-edits-take-effect&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code settings hot reload&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;how-i-verified-it&#34;&gt;How I Verified It
-&lt;/h2&gt;&lt;p&gt;I stood up an Anthropic-compatible mock interface listening only on &lt;code&gt;127.0.0.1&lt;/code&gt;, and started a real Claude Code with a separate &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;, a placeholder token, and a test working directory. The mock interface returns &lt;code&gt;429&lt;/code&gt;, &lt;code&gt;rate_limit_error&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; error verbatim. During the test stage I used &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; and the mock response&amp;rsquo;s &lt;code&gt;X-Should-Retry: false&lt;/code&gt; to reach the final failure early. The production configuration keeps the native retries.&lt;/p&gt;
+&lt;h2 id=&#34;how-i-verified-it&#34;&gt;How I Verified It&lt;/h2&gt;
+&lt;p&gt;I stood up an Anthropic-compatible mock interface listening only on &lt;code&gt;127.0.0.1&lt;/code&gt;, and started a real Claude Code with a separate &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;, a placeholder token, and a test working directory. The mock interface returns &lt;code&gt;429&lt;/code&gt;, &lt;code&gt;rate_limit_error&lt;/code&gt;, and the &lt;code&gt;(2056)&lt;/code&gt; error verbatim. During the test stage I used &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; and the mock response&amp;rsquo;s &lt;code&gt;X-Should-Retry: false&lt;/code&gt; to reach the final failure early. The production configuration keeps the native retries.&lt;/p&gt;
 &lt;p&gt;The test launcher only shortens the script&amp;rsquo;s retry time, while all of the CLI&amp;rsquo;s model requests go through the local mock interface. The first integration test used 3 seconds to verify the wake-up; the final version stretched it to 13 seconds, so the terminal has time to display and refresh the countdown. The mock service only returns a success stream for requests that contain the &lt;code&gt;[MiniMax 2056]&lt;/code&gt; resume marker, and that stream contains a fixed &lt;code&gt;MOCK-RECOVERY-OK&lt;/code&gt;. I watched the terminal, the Claude Code debug log, and the server-side HTTP status at the same time.&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -113,8 +113,8 @@
 &lt;/details&gt;
 
 &lt;p&gt;What this test verifies is that the client does send the request again when the time comes. Whether the real plan has recovered still depends on the quota status MiniMax returns.&lt;/p&gt;
-&lt;h2 id=&#34;configuration-and-script-attachments&#34;&gt;Configuration and Script Attachments
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;configuration-and-script-attachments&#34;&gt;Configuration and Script Attachments&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a href=&#34;settings.json&#34; download=&#34;settings.json&#34;&gt;Download settings.json&lt;/a&gt;. Contains the MiniMax integration, the model mapping, the status line, and the hook; the keys have been replaced with placeholders.&lt;/li&gt;
 &lt;li&gt;&lt;a href=&#34;minimax-retry.py&#34; download=&#34;minimax-retry.py&#34;&gt;Download minimax-retry.py&lt;/a&gt;. Contains the fixed-time wait, the per-session ownership, the context ratios, and the retry receipt.&lt;/li&gt;
 &lt;/ul&gt;
@@ -123,8 +123,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;How do I change the retry logic of local claude code? Right now I use the Minimax plan, which resets the quota automatically every five hours — midnight, 5 a.m., 10 a.m., 3 p.m. and 8 p.m. every day all reset the quota. I want to add fixed-time retry logic on top of the original claude code retry mechanism: when I hit the error that says the quota is gone, the next time slot should automatically start the retry logic again: &lt;code&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/code&gt;&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;blockquote&gt;
@@ -169,8 +169,8 @@
         <description>&lt;p&gt;&lt;code&gt;/goal&lt;/code&gt; is easily misinterpreted as a command to &amp;ldquo;let the agent work for a bit longer.&amp;rdquo;&lt;/p&gt;
 &lt;p&gt;This, of course, is merely its surface manifestation. If you give Codex a goal, it can continuously progress around that objective, instead of stopping after a single round of answers. But what is truly noteworthy is not how long it &amp;ldquo;runs,&amp;rdquo; but rather that it converts &amp;ldquo;what constitutes completion&amp;rdquo; from a temporary reminder into an intrinsic part of the task itself.&lt;/p&gt;
 &lt;p&gt;A standard prompt describes what needs to happen next. A &lt;code&gt;goal&lt;/code&gt;, however, is more like attaching a checklist/acceptance form to an agent: What is the objective? Where are the boundaries? Which validations must pass? What conditions must be met for it to be considered complete?&lt;/p&gt;
-&lt;h2 id=&#34;goal-is-not-the-continue-button&#34;&gt;goal is not the continue button
-&lt;/h2&gt;&lt;p&gt;If we only look at its command form, &lt;code&gt;/goal&lt;/code&gt; resembles an enhanced version of &amp;ldquo;continue until complete.&amp;rdquo; However, this shifts the focus.&lt;/p&gt;
+&lt;h2 id=&#34;goal-is-not-the-continue-button&#34;&gt;goal is not the continue button&lt;/h2&gt;
+&lt;p&gt;If we only look at its command form, &lt;code&gt;/goal&lt;/code&gt; resembles an enhanced version of &amp;ldquo;continue until complete.&amp;rdquo; However, this shifts the focus.&lt;/p&gt;
 &lt;p&gt;The hardest part of long tasks isn&amp;rsquo;t whether the model wants to continue, but who decides whether or not to proceed after each round.&lt;/p&gt;
 &lt;p&gt;When you ask an agent to migrate a frontend project, it might stop simply after adjusting the routes, believing the job is done; when you ask it to fix a test, it might just make the current failing use case pass and quit; and when you ask it to rewrite a batch of articles, it might think it&amp;rsquo;s handled all the critical parts by only tweaking a few high-risk drafts.&lt;/p&gt;
 &lt;p&gt;These stopping points may not be incorrect, but they often differ from human acceptance criteria (or: human standards/judgments).&lt;/p&gt;
@@ -212,16 +212,16 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;These four things are what raise the &lt;code&gt;goal&lt;/code&gt;.&lt;/p&gt;
-&lt;h2 id=&#34;why-does-it-run-for-a-long-time&#34;&gt;Why Does It Run For A Long Time?
-&lt;/h2&gt;&lt;p&gt;Codex can continue to make progress on the goal, not because a single answer was elongated.&lt;/p&gt;
+&lt;h2 id=&#34;why-does-it-run-for-a-long-time&#34;&gt;Why Does It Run For A Long Time?&lt;/h2&gt;
+&lt;p&gt;Codex can continue to make progress on the goal, not because a single answer was elongated.&lt;/p&gt;
 &lt;p&gt;The actual workflow resembles a loop: plan, execute, observe tool results, revise, and then decide whether or not to continue. Build failures, test failures, screenshot inconsistencies, lint errors, or failed evaluation samples will all send the task back to the next iteration.&lt;/p&gt;
 &lt;p&gt;If the goal specifies a verification method, the agent cannot simply declare it &amp;ldquo;should be fine&amp;rdquo; based on intuition. It must obtain evidence. If the evidence hasn&amp;rsquo;t returned, further investigation continues; if the evidence fails, remediation is required; only when all evidence passes can the work be signed off.&lt;/p&gt;
 &lt;p&gt;This is why &lt;code&gt;goal&lt;/code&gt; is suitable for tasks such as transfer, refactoring, batch revision, prompt eval, and troubleshooting long pipelines. Their common characteristic is that they cannot be completed in a single pass, and their completion cannot rely solely on subjective judgment.&lt;/p&gt;
 &lt;p&gt;Conversely, such a goal is very dangerous:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;/goal Think of a more advanced product solution
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;It lacks boundaries, validation, or a stopping condition. The agent might run for a long time, but running for a long time does not equate to usefulness. At a minimum, you must clearly state how many sets of solutions are produced, what constraints are covered, what criteria are used for filtering, and when it should stop.&lt;/p&gt;
-&lt;h2 id=&#34;claude-code-is-also-handling-the-same-thing&#34;&gt;Claude Code is also handling the same thing
-&lt;/h2&gt;&lt;p&gt;Claude Code also has &lt;code&gt;/goal&lt;/code&gt;. The official documentation explains it more directly: The user sets a completion condition, and Claude will continue working across turns until the condition is met.&lt;/p&gt;
+&lt;h2 id=&#34;claude-code-is-also-handling-the-same-thing&#34;&gt;Claude Code is also handling the same thing&lt;/h2&gt;
+&lt;p&gt;Claude Code also has &lt;code&gt;/goal&lt;/code&gt;. The official documentation explains it more directly: The user sets a completion condition, and Claude will continue working across turns until the condition is met.&lt;/p&gt;
 &lt;p&gt;The Claude Code documentation also mentions that at the end of each round, it checks whether the completion condition is met; if not, it proceeds to the next round. This point is critical because it externalizes the action of &amp;ldquo;proceeding&amp;rdquo; from the model&amp;rsquo;s own subjective conclusion and turns it into an additional conditional judgment.&lt;/p&gt;
 &lt;p&gt;The specific implementation details of the two companies do not need to be forced to be equivalent, but their direction is consistent: the terminal agent is moving from &amp;ldquo;executing the next instruction&amp;rdquo; towards &amp;ldquo;continuously progressing around verifiable goals.&amp;rdquo;&lt;/p&gt;
 &lt;p&gt;We can simply categorize it as:&lt;/p&gt;
@@ -262,8 +262,8 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;In this table, the position of &lt;code&gt;goal&lt;/code&gt; is very clear: it neither replaces hooks nor replaces memory. It manages &amp;ldquo;what level constitutes completion for this task.&amp;rdquo;&lt;/p&gt;
-&lt;h2 id=&#34;goals-should-be-written-like-acceptance-criteria&#34;&gt;Goals should be written like acceptance criteria
-&lt;/h2&gt;&lt;p&gt;I will now write a goal out in four lines:&lt;/p&gt;
+&lt;h2 id=&#34;goals-should-be-written-like-acceptance-criteria&#34;&gt;Goals should be written like acceptance criteria&lt;/h2&gt;
+&lt;p&gt;I will now write a goal out in four lines:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Objective: What final user-visible result must appear.
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Boundaries: Which files, interfaces, data, visual elements, or behaviors cannot be modified/tampered with.
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Verification: What commands, tests, screenshots, evaluations, or manual checks serve as evidence.
@@ -274,8 +274,8 @@
 &lt;p&gt;The less you focus on monitoring the process, the more rigorous the validation documentation must be.&lt;/p&gt;
 &lt;p&gt;The more you don&amp;rsquo;t want it to deviate, the clearer you must write the boundaries.&lt;/p&gt;
 &lt;p&gt;This is where &lt;code&gt;goal&lt;/code&gt; truly deserves attention. It&amp;rsquo;s not about adding more commands, nor is it how long it can run; rather, it&amp;rsquo;s that the terminal agent is beginning to bring &amp;ldquo;who determines completion&amp;rdquo; into focus.&lt;/p&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://developers.openai.com/codex/use-cases/follow-goals&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Follow a goal | Codex use cases&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://developers.openai.com/codex/cli/slash-commands&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -288,8 +288,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;$blog-writer Detail Codex&amp;rsquo;s newly released goal command: what is its working principle, why does it run for such a long time, and what are the official examples? Does Claude Code have similar naming/commands? Additionally, compile the useful and popular new features recently released by two terminal tools into a table.&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;

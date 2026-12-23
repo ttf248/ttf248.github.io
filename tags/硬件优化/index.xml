@@ -36,12 +36,12 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;一为什么会疯狂读写-ssd&#34;&gt;一、为什么会疯狂读写 SSD？
-&lt;/h2&gt;&lt;p&gt;查下来原因很具体：&lt;strong&gt;启动预设回退&lt;/strong&gt;和&lt;strong&gt;内存容量不足&lt;/strong&gt;撞在了一起。&lt;/p&gt;
-&lt;h3 id=&#34;1-以为跑的是-balanced-128k其实静默回退到了-ud-q4_k_xl&#34;&gt;1. 以为跑的是 &lt;code&gt;Balanced 128K&lt;/code&gt;，其实静默回退到了 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;
-&lt;/h3&gt;&lt;p&gt;我原本打算跑 &lt;code&gt;Balanced 128K&lt;/code&gt;，但启动脚本读取的是同目录下的 &lt;code&gt;strata-preset.txt&lt;/code&gt;。目录里实际放着的是改过名字的 &lt;code&gt;strata-preset-Balanced 128K.txt&lt;/code&gt;，找不到默认文件名，启动器就回退成无预设参数启动，顺手沿用了上次选中的 &lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;（对应主引擎 &lt;code&gt;strata.exe&lt;/code&gt;）。&lt;/p&gt;
-&lt;h3 id=&#34;2-40gb-内存装不下专家-arena被迫退回硬盘直读&#34;&gt;2. 40GB 内存装不下专家 Arena，被迫退回硬盘直读
-&lt;/h3&gt;&lt;p&gt;翻开 &lt;code&gt;ud-q4_k_xl-128k.engine.log&lt;/code&gt;，整个退化链路写得明明白白：&lt;/p&gt;
+&lt;h2 id=&#34;一为什么会疯狂读写-ssd&#34;&gt;一、&lt;wbr&gt;为什么会疯狂读写 SSD？&lt;wbr&gt;&lt;/h2&gt;
+&lt;p&gt;查下来原因很具体：&lt;strong&gt;启动预设回退&lt;/strong&gt;和&lt;strong&gt;内存容量不足&lt;/strong&gt;撞在了一起。&lt;/p&gt;
+&lt;h3 id=&#34;1-以为跑的是-balanced-128k其实静默回退到了-ud-q4_k_xl&#34;&gt;1. 以为跑的是 &lt;code&gt;Balanced 128K&lt;/code&gt;，&lt;wbr&gt;其实静默回退到了 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;&lt;/h3&gt;
+&lt;p&gt;我原本打算跑 &lt;code&gt;Balanced 128K&lt;/code&gt;，但启动脚本读取的是同目录下的 &lt;code&gt;strata-preset.txt&lt;/code&gt;。目录里实际放着的是改过名字的 &lt;code&gt;strata-preset-Balanced 128K.txt&lt;/code&gt;，找不到默认文件名，启动器就回退成无预设参数启动，顺手沿用了上次选中的 &lt;strong&gt;&lt;code&gt;UD-Q4_K_XL 128K&lt;/code&gt;&lt;/strong&gt;（对应主引擎 &lt;code&gt;strata.exe&lt;/code&gt;）。&lt;/p&gt;
+&lt;h3 id=&#34;2-40gb-内存装不下专家-arena被迫退回硬盘直读&#34;&gt;2. 40GB 内存装不下专家 Arena，&lt;wbr&gt;被迫退回硬盘直读&lt;/h3&gt;
+&lt;p&gt;翻开 &lt;code&gt;ud-q4_k_xl-128k.engine.log&lt;/code&gt;，整个退化链路写得明明白白：&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;专家权重退回 &lt;code&gt;FileExpertSource&lt;/code&gt;&lt;/strong&gt;：&lt;code&gt;UD-Q4_K_XL&lt;/code&gt; 的全部专家权重需要 &lt;strong&gt;27.92 GiB&lt;/strong&gt; 内存，加上 Windows 保护余量（&lt;code&gt;--ram-keep-gib 8.00&lt;/code&gt;），至少要约 36 GiB 空闲内存（官方建议 64 GB）。但我启动时系统加上浏览器、IDE、微信已经占掉了 &lt;strong&gt;20.9 GiB&lt;/strong&gt;，只剩 &lt;strong&gt;14.91 ~ 16.06 GiB&lt;/strong&gt; 可用。专家 Arena 分配直接差了十几 GiB，引擎只好退回硬盘直读模式：
 &lt;ul&gt;
@@ -54,8 +54,8 @@
 &lt;li&gt;&lt;strong&gt;系统虚拟内存被挤到见底&lt;/strong&gt;：运行期间进程虚拟提交内存（&lt;code&gt;PageFileUsage&lt;/code&gt;）冲到约 &lt;code&gt;22.9 GB&lt;/code&gt;，Windows &lt;code&gt;Memory Compression&lt;/code&gt; 占了 &lt;code&gt;4.9 GB&lt;/code&gt;，系统可用虚拟内存一度跌到 &lt;code&gt;1.78 GB&lt;/code&gt;。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;说白了，Strata 的“显存 + 内存 + SSD”三级分层，在内存够用时 SSD 只承担冷启动加载和极轻量查表；一旦内存兜不住专家库，它为了不直接 OOM 崩溃，就会把 SSD 当慢速内存狂刷，这就是单次会话读出 3.35 TB 的由来。&lt;/p&gt;
-&lt;h2 id=&#34;二本地三档模型实测对比怎么做到推理期零读盘&#34;&gt;二、本地三档模型实测对比：怎么做到推理期零读盘？
-&lt;/h2&gt;&lt;p&gt;既然 &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; 的三个档位我都下在本地了，直接把它们在同一台机器（RTX 3060 12GB + 40GB 内存）上的真实运行日志拉出来横向对比。先看 12GB 显存里能直接驻留多少专家：&lt;/p&gt;
+&lt;h2 id=&#34;二本地三档模型实测对比怎么做到推理期零读盘&#34;&gt;二、&lt;wbr&gt;本地三档模型实测对比：&lt;wbr&gt;怎么做到推理期零读盘？&lt;wbr&gt;&lt;/h2&gt;
+&lt;p&gt;既然 &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; 的三个档位我都下在本地了，直接把它们在同一台机器（RTX 3060 12GB + 40GB 内存）上的真实运行日志拉出来横向对比。先看 12GB 显存里能直接驻留多少专家：&lt;/p&gt;
 &lt;figure class=&#34;rich-chart&#34;&gt;
     &lt;figcaption id=&#34;chart-81b42211d645f191ac1b50a4f3a637b8-1-caption&#34;&gt;&lt;strong&gt;RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例&lt;/strong&gt; &lt;span&gt;（%）&lt;/span&gt;&lt;/figcaption&gt;&lt;p class=&#34;rich-chart__range&#34;&gt;数据范围为 25.5 至 82.5 %&lt;/p&gt;&lt;div class=&#34;rich-chart__bars&#34; role=&#34;group&#34; aria-labelledby=&#34;chart-81b42211d645f191ac1b50a4f3a637b8-1-caption&#34;&gt;&lt;div class=&#34;rich-chart__row&#34;&gt;
             &lt;span class=&#34;rich-chart__label&#34;&gt;Compact 128K（8453 / 10240）&lt;/span&gt;
@@ -128,8 +128,8 @@
 &lt;p&gt;在 &lt;code&gt;compact-128k.engine.log&lt;/code&gt; 里可以看到，&lt;code&gt;strata-q4-lite.exe&lt;/code&gt; 启动时会把 &lt;code&gt;10.7 GiB&lt;/code&gt; PLE 词表和全部溢出专家（仅 &lt;code&gt;1.31 GiB&lt;/code&gt;，含池开销约 &lt;code&gt;2.5 GiB&lt;/code&gt;）一次性锁进内存（&lt;code&gt;locked in RAM&lt;/code&gt;），剩下的热点专家几乎全部在 RTX 3060 显存里命中（&lt;code&gt;99.4% ~ 99.9%&lt;/code&gt;）。日志直接打出：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;推理期间真正做到 &lt;strong&gt;0 字节读 SSD&lt;/strong&gt;，而且内存只吃约 14.5 GiB，日常开着代码编辑器和一堆网页标签也完全不卡。&lt;/p&gt;
-&lt;h3 id=&#34;切换与调优步骤&#34;&gt;切换与调优步骤
-&lt;/h3&gt;&lt;ol&gt;
+&lt;h3 id=&#34;切换与调优步骤&#34;&gt;切换与调优步骤&lt;/h3&gt;
+&lt;ol&gt;
 &lt;li&gt;先停止当前正在运行的 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; 服务（运行目录里的 &lt;code&gt;Stop-Strata.bat&lt;/code&gt;）。&lt;/li&gt;
 &lt;li&gt;在 Strata 工作根目录新建 &lt;code&gt;strata-preset.txt&lt;/code&gt;，只写一行预设名称：
 &lt;ul&gt;
@@ -143,8 +143,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-powershell&#34; data-lang=&#34;powershell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nv&#34;&gt;$env:STRATA_COMPONENTS_DIR&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;Join-Path&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;$PWD&lt;/span&gt; &lt;span class=&#34;s1&#34;&gt;&amp;#39;components&amp;#39;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;.\&lt;/span&gt;&lt;span class=&#34;nb&#34;&gt;strata-control&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;bin&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;\&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;strata&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;py&#34;&gt;cmd&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;launch&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-preset&lt;/span&gt; &lt;span class=&#34;s2&#34;&gt;&amp;#34;Compact 128K&amp;#34;&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;-&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;-tune&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;quick&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;确认长期只用某一个档位后，可以把同目录下另外两套几十 GB 的旧权重清理掉，省下不少 SSD 空间。&lt;/p&gt;
-&lt;h2 id=&#34;三顺手查了内存硬件混插通道频率和时序影响有多大&#34;&gt;三、顺手查了内存硬件：混插、通道、频率和时序影响有多大？
-&lt;/h2&gt;&lt;p&gt;排障过程中我顺手用 &lt;code&gt;Win32_PhysicalMemory&lt;/code&gt; 查了一下自己这 40GB 内存到底是怎么组成的，结果发现也是个历史遗留的“缝合怪”——Z490 主板 4 个 DDR4 槽（最大支持 64 GB），插了 3 根：&lt;/p&gt;
+&lt;h2 id=&#34;三顺手查了内存硬件混插通道频率和时序影响有多大&#34;&gt;三、&lt;wbr&gt;顺手查了内存硬件：&lt;wbr&gt;混插、&lt;wbr&gt;通道、&lt;wbr&gt;频率和时序影响有多大？&lt;wbr&gt;&lt;/h2&gt;
+&lt;p&gt;排障过程中我顺手用 &lt;code&gt;Win32_PhysicalMemory&lt;/code&gt; 查了一下自己这 40GB 内存到底是怎么组成的，结果发现也是个历史遗留的“缝合怪”——Z490 主板 4 个 DDR4 槽（最大支持 64 GB），插了 3 根：&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -208,10 +208,10 @@
 &lt;/aside&gt;
 
 &lt;p&gt;如果确定以后只跑 &lt;code&gt;Compact 128K&lt;/code&gt;，甚至有一个不花钱的折腾法：拔掉那根 8GB 金士顿，把两根 16GB 威刚分插在 A/B 对应双通道槽位（第 2、4 槽）并开 XMP，变成 &lt;strong&gt;32GB 对称双通道 3200 MHz&lt;/strong&gt;（代价是总容量变 32GB，不再适合 &lt;code&gt;Balanced&lt;/code&gt;）。&lt;/p&gt;
-&lt;h2 id=&#34;四如果准备花钱升级先升-64gb-内存还是先换-24gb-显卡&#34;&gt;四、如果准备花钱升级：先升 64GB 内存，还是先换 24GB 显卡？
-&lt;/h2&gt;&lt;p&gt;既然老机器的瓶颈已经量清楚了，顺手推演一下两条最常见的升级路线，免得花冤枉钱。&lt;/p&gt;
-&lt;h3 id=&#34;路线-a只升内存换掉-8gb组成-416-gb--64-gb-ddr4-3200&#34;&gt;路线 A：只升内存（换掉 8GB，组成 4×16 GB = 64 GB DDR4-3200）
-&lt;/h3&gt;&lt;p&gt;开 XMP 后变成全容量对称双通道 DDR4-3200（实际连续带宽约 &lt;code&gt;35 ~ 42 GB/s&lt;/code&gt;，比现在提升约 &lt;code&gt;1.8 ~ 2.2 倍&lt;/code&gt;），扣掉系统和日常软件还能留出 &lt;code&gt;44 ~ 49 GiB&lt;/code&gt; 可用内存。但在 RTX 3060 12GB + PCIe 3.0 x16（实测 H2D 约 &lt;code&gt;11.6 ~ 12.0 GB/s&lt;/code&gt;）的约束下，各档位预估表现如下：&lt;/p&gt;
+&lt;h2 id=&#34;四如果准备花钱升级先升-64gb-内存还是先换-24gb-显卡&#34;&gt;四、&lt;wbr&gt;如果准备花钱升级：&lt;wbr&gt;先升 64GB 内存，&lt;wbr&gt;还是先换 24GB 显卡？&lt;wbr&gt;&lt;/h2&gt;
+&lt;p&gt;既然老机器的瓶颈已经量清楚了，顺手推演一下两条最常见的升级路线，免得花冤枉钱。&lt;/p&gt;
+&lt;h3 id=&#34;路线-a只升内存换掉-8gb组成-416-gb--64-gb-ddr4-3200&#34;&gt;路线 A：&lt;wbr&gt;只升内存（换掉 8GB，&lt;wbr&gt;组成 4×16 GB = 64 GB DDR4-3200）&lt;/h3&gt;
+&lt;p&gt;开 XMP 后变成全容量对称双通道 DDR4-3200（实际连续带宽约 &lt;code&gt;35 ~ 42 GB/s&lt;/code&gt;，比现在提升约 &lt;code&gt;1.8 ~ 2.2 倍&lt;/code&gt;），扣掉系统和日常软件还能留出 &lt;code&gt;44 ~ 49 GiB&lt;/code&gt; 可用内存。但在 RTX 3060 12GB + PCIe 3.0 x16（实测 H2D 约 &lt;code&gt;11.6 ~ 12.0 GB/s&lt;/code&gt;）的约束下，各档位预估表现如下：&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -247,8 +247,8 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;一句话总结路线 A：&lt;strong&gt;升 64GB 内存能彻底治好 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt; 的读盘病和 Prompt 卡顿，但因为 12GB 显存摆在那，高档位 Decode 速度依然被 PCIe 3.0 和内存带宽封顶。&lt;/strong&gt;&lt;/p&gt;
-&lt;h3 id=&#34;路线-b升级-24gb-显存显卡如-rtx-3090--4090&#34;&gt;路线 B：升级 24GB 显存显卡（如 RTX 3090 / 4090）
-&lt;/h3&gt;&lt;p&gt;&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; 的 &lt;strong&gt;&lt;code&gt;Balanced&lt;/code&gt;&lt;/strong&gt;（&lt;code&gt;21.08 GiB&lt;/code&gt;）本来就是 Strata 专门为 &lt;strong&gt;24GB 显存显卡&lt;/strong&gt; 设计的黄金档。一旦显存够把主力专家几乎全装进去，瓶颈立刻从 PCIe 3.0（12 GB/s）和 DDR4 切换到 24GB 显卡自己的显存带宽（RTX 3090 为 &lt;code&gt;936 GB/s&lt;/code&gt;，RTX 4090 为 &lt;code&gt;1008 GB/s&lt;/code&gt;）。&lt;/p&gt;
+&lt;h3 id=&#34;路线-b升级-24gb-显存显卡如-rtx-3090--4090&#34;&gt;路线 B：&lt;wbr&gt;升级 24GB 显存显卡（如 RTX 3090 / 4090）&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; 的 &lt;strong&gt;&lt;code&gt;Balanced&lt;/code&gt;&lt;/strong&gt;（&lt;code&gt;21.08 GiB&lt;/code&gt;）本来就是 Strata 专门为 &lt;strong&gt;24GB 显存显卡&lt;/strong&gt; 设计的黄金档。一旦显存够把主力专家几乎全装进去，瓶颈立刻从 PCIe 3.0（12 GB/s）和 DDR4 切换到 24GB 显卡自己的显存带宽（RTX 3090 为 &lt;code&gt;936 GB/s&lt;/code&gt;，RTX 4090 为 &lt;code&gt;1008 GB/s&lt;/code&gt;）。&lt;/p&gt;
 &lt;p&gt;结合 Strata 本地 &lt;code&gt;qwen4_fit.py&lt;/code&gt; 的实测基线与带宽比例推算：&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -291,8 +291,8 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h3 id=&#34;升级优先级与老平台注意点&#34;&gt;升级优先级与老平台注意点
-&lt;/h3&gt;&lt;p&gt;对比完两条路线，钱该往哪花非常清楚：&lt;strong&gt;预算优先投给 24GB 显存显卡，收益远高于先升 64GB 内存。&lt;/strong&gt; 换上 24GB 卡后，跑 &lt;code&gt;Balanced 128K&lt;/code&gt; 几乎全在显存里，系统内存只需要锁住 &lt;code&gt;10.7 GiB&lt;/code&gt; PLE 和少量缓冲（合计约 &lt;code&gt;12 ~ 14 GiB&lt;/code&gt;），&lt;strong&gt;现有的 40GB 内存直接就能零读盘&lt;/strong&gt;，生成速度还能从 ~25 tok/s 拉到 80 ~ 130 tok/s。只有当你明确要零读盘跑 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;、&lt;code&gt;Ultra 128K&lt;/code&gt;，或者一边跑模型一边开满 IDE、Docker 和浏览器时，64GB 内存才是刚需。&lt;/p&gt;
+&lt;h3 id=&#34;升级优先级与老平台注意点&#34;&gt;升级优先级与老平台注意点&lt;/h3&gt;
+&lt;p&gt;对比完两条路线，钱该往哪花非常清楚：&lt;strong&gt;预算优先投给 24GB 显存显卡，收益远高于先升 64GB 内存。&lt;/strong&gt; 换上 24GB 卡后，跑 &lt;code&gt;Balanced 128K&lt;/code&gt; 几乎全在显存里，系统内存只需要锁住 &lt;code&gt;10.7 GiB&lt;/code&gt; PLE 和少量缓冲（合计约 &lt;code&gt;12 ~ 14 GiB&lt;/code&gt;），&lt;strong&gt;现有的 40GB 内存直接就能零读盘&lt;/strong&gt;，生成速度还能从 ~25 tok/s 拉到 80 ~ 130 tok/s。只有当你明确要零读盘跑 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;、&lt;code&gt;Ultra 128K&lt;/code&gt;，或者一边跑模型一边开满 IDE、Docker 和浏览器时，64GB 内存才是刚需。&lt;/p&gt;
 &lt;aside class=&#34;rich-callout rich-callout--warning&#34;&gt;
     &lt;strong&gt;i7-10700K &amp;#43; Z490 老平台换 24GB 显卡的三点注意&lt;/strong&gt;
     &lt;ul&gt;
@@ -303,13 +303,13 @@
 
 &lt;/aside&gt;
 
-&lt;h2 id=&#34;小结&#34;&gt;小结
-&lt;/h2&gt;&lt;p&gt;这趟排障最大的收获其实就两条：第一，在 Strata 里跑大模型，启动后&lt;strong&gt;一定要看一眼日志里的 &lt;code&gt;drive reads of experts&lt;/code&gt; 和 &lt;code&gt;PLE table&lt;/code&gt; 状态&lt;/strong&gt;，少一个预设文件就可能悄悄把 SSD 当内存狂刷；第二，在 12GB 显存 + 40GB 内存这种常见消费级机器上，别硬扛 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;，老老实实切回 &lt;code&gt;Compact 128K&lt;/code&gt; 就能零读盘跑出 99%+ 显存命中率，真想往上跨一档画质和速度，把预算留给 24GB 显存比先堆内存划算得多。&lt;/p&gt;
+&lt;h2 id=&#34;小结&#34;&gt;小结&lt;/h2&gt;
+&lt;p&gt;这趟排障最大的收获其实就两条：第一，在 Strata 里跑大模型，启动后&lt;strong&gt;一定要看一眼日志里的 &lt;code&gt;drive reads of experts&lt;/code&gt; 和 &lt;code&gt;PLE table&lt;/code&gt; 状态&lt;/strong&gt;，少一个预设文件就可能悄悄把 SSD 当内存狂刷；第二，在 12GB 显存 + 40GB 内存这种常见消费级机器上，别硬扛 &lt;code&gt;UD-Q4_K_XL&lt;/code&gt;，老老实实切回 &lt;code&gt;Compact 128K&lt;/code&gt; 就能零读盘跑出 99%+ 显存命中率，真想往上跨一档画质和速度，把预算留给 24GB 显存比先堆内存划算得多。&lt;/p&gt;
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;g:\stratat\Strata-配置优化与硬件分析.md 这里是新的内容，你看怎么处理合适，单独写个文章，关联昨天的，还是昨天的文章追加章节&lt;/p&gt;
 &lt;p&gt;好的，你可以写篇新的文章&lt;/p&gt;
 &lt;/blockquote&gt;

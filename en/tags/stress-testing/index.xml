@@ -14,14 +14,14 @@
         <guid>https://ttf248.life/en/p/wrk-vs-jmeter-deep-benchmarking/</guid>
         <description>&lt;p&gt;When you load test an HTTP service, the two tools engineering teams run into most often are &lt;strong&gt;wrk&lt;/strong&gt; and &lt;strong&gt;JMeter&lt;/strong&gt;.&lt;/p&gt;
 &lt;p&gt;Most people&amp;rsquo;s impression of them is fairly intuitive: &lt;code&gt;wrk&lt;/code&gt; tends to hammer an interface with one thread driving many connections, while &lt;code&gt;JMeter&lt;/code&gt; more often shows up in short-connection testing — though it can be configured to use long connections too. That intuition catches the surface, but once you get to architecture choices and to tracking down where the load generator is bottlenecking, what actually decides the behavioral differences between the two is the &lt;strong&gt;underlying concurrency model&lt;/strong&gt; and the &lt;strong&gt;design goals&lt;/strong&gt;.&lt;/p&gt;
-&lt;h2 id=&#34;underlying-architecture-event-driven-multiplexing-vs-one-thread-per-user&#34;&gt;Underlying Architecture: Event-Driven Multiplexing vs One Thread Per User
-&lt;/h2&gt;&lt;p&gt;Why can &lt;code&gt;wrk&lt;/code&gt; saturate the NIC of the server under test with just 4 threads, while &lt;code&gt;JMeter&lt;/code&gt; with a few thousand concurrent users often drives the load generator&amp;rsquo;s own CPU into the red or even into an out-of-memory? The root cause lies in the different concurrency models.&lt;/p&gt;
+&lt;h2 id=&#34;underlying-architecture-event-driven-multiplexing-vs-one-thread-per-user&#34;&gt;Underlying Architecture: Event-Driven Multiplexing vs One Thread Per User&lt;/h2&gt;
+&lt;p&gt;Why can &lt;code&gt;wrk&lt;/code&gt; saturate the NIC of the server under test with just 4 threads, while &lt;code&gt;JMeter&lt;/code&gt; with a few thousand concurrent users often drives the load generator&amp;rsquo;s own CPU into the red or even into an out-of-memory? The root cause lies in the different concurrency models.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;wrk (C + LuaJIT + event-driven)&lt;/strong&gt;: it uses non-blocking I/O multiplexing similar to Nginx (&lt;code&gt;epoll&lt;/code&gt; on Linux, &lt;code&gt;kqueue&lt;/code&gt; on macOS/BSD). It only needs a small number of threads, roughly matching the number of CPU cores, and each thread manages hundreds or thousands of TCP sockets simultaneously through an event loop. There is almost no thread context-switching overhead, so the load generator&amp;rsquo;s computing power goes almost entirely into sending and receiving packets.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;JMeter (Java + the traditional multi-threaded model)&lt;/strong&gt;: it uses a blocking model where &amp;ldquo;one virtual user corresponds to one JVM thread.&amp;rdquo; Simulating 2000 concurrent users means creating 2000 operating system threads. Thread stacks eat up a lot of memory, and high-frequency context switching stacked on JVM GC pauses pushes the throughput ceiling of a single load generator far below &lt;code&gt;wrk&lt;/code&gt;&amp;rsquo;s.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;long-connections-or-short-connections-first-break-down-a-common-misunderstanding&#34;&gt;Long Connections or Short Connections? First, Break Down a Common Misunderstanding
-&lt;/h2&gt;&lt;p&gt;Strictly speaking, &lt;strong&gt;JMeter is not forced onto short connections by default&lt;/strong&gt;.&lt;/p&gt;
+&lt;h2 id=&#34;long-connections-or-short-connections-first-break-down-a-common-misunderstanding&#34;&gt;Long Connections or Short Connections? First, Break Down a Common Misunderstanding&lt;/h2&gt;
+&lt;p&gt;Strictly speaking, &lt;strong&gt;JMeter is not forced onto short connections by default&lt;/strong&gt;.&lt;/p&gt;
 &lt;p&gt;In JMeter&amp;rsquo;s &lt;code&gt;HTTP Request&lt;/code&gt; sampler, &lt;strong&gt;&lt;code&gt;Use KeepAlive&lt;/code&gt; is checked by default&lt;/strong&gt;. As long as the server doesn&amp;rsquo;t disconnect on its own, the same thread will reuse the connection by default when it loops through requests.&lt;/p&gt;
 &lt;p&gt;The reason many people feel in practice that &amp;ldquo;JMeter runs like short connections&amp;rdquo; usually comes down to three situations:&lt;/p&gt;
 &lt;ol&gt;
@@ -30,8 +30,8 @@
 &lt;li&gt;&lt;strong&gt;The load generator runs out of ports&lt;/strong&gt;: once you move into high-frequency short-connection testing, the Linux client&amp;rsquo;s ephemeral ports are quickly filled up by a large number of &lt;code&gt;TIME_WAIT&lt;/code&gt; connections, and before the server even buckles, the load generator starts throwing errors itself.&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;&lt;code&gt;wrk&lt;/code&gt;, by contrast, was born to be &lt;strong&gt;a machine for extreme HTTP/1.1 Keep-Alive connection reuse&lt;/strong&gt;: it opens &lt;code&gt;-c&lt;/code&gt; connections at startup and reuses them rigidly for the whole run, which measures the pure processing ceiling of the interface under test in an ideal connection state.&lt;/p&gt;
-&lt;h2 id=&#34;the-core-dimension-comparison&#34;&gt;The Core Dimension Comparison
-&lt;/h2&gt;&lt;table&gt;
+&lt;h2 id=&#34;the-core-dimension-comparison&#34;&gt;The Core Dimension Comparison&lt;/h2&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;Dimension&lt;/th&gt;
@@ -72,8 +72,8 @@
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id=&#34;how-to-make-the-choice-each-tool-has-its-own-job&#34;&gt;How to Make the Choice: Each Tool Has Its Own Job
-&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;h2 id=&#34;how-to-make-the-choice-each-tool-has-its-own-job&#34;&gt;How to Make the Choice: Each Tool Has Its Own Job&lt;/h2&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
     &lt;strong class=&#34;rich-card__title&#34;&gt;Scenarios where you should reach for wrk&lt;/strong&gt;
     &lt;ul&gt;
@@ -96,8 +96,8 @@
 
 &lt;/div&gt;
 
-&lt;h2 id=&#34;the-two-pitfalls-you-are-most-likely-to-fall-into-when-load-testing&#34;&gt;The Two Pitfalls You Are Most Likely to Fall Into When Load Testing
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;the-two-pitfalls-you-are-most-likely-to-fall-into-when-load-testing&#34;&gt;The Two Pitfalls You Are Most Likely to Fall Into When Load Testing&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Mistaking the load generator&amp;rsquo;s bottleneck for the server&amp;rsquo;s ceiling&lt;/strong&gt;: when QPS won&amp;rsquo;t go up, first check the load generator&amp;rsquo;s own CPU, memory, NIC and &lt;code&gt;TIME_WAIT&lt;/code&gt; state. When generating load formally with JMeter, always switch to &lt;strong&gt;non-GUI command-line mode (&lt;code&gt;-n -t ... -l ...&lt;/code&gt;)&lt;/strong&gt; — running a load test with the GUI open burns a lot of the machine&amp;rsquo;s own resources.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Ignoring &amp;ldquo;coordinated omission&amp;rdquo;&lt;/strong&gt;: when the server suddenly stalls (a Full GC or lock wait, for example), the original &lt;code&gt;wrk&lt;/code&gt; thread waits for the previous request to return before sending the next one, so the P99 latency in the report is far more optimistic than what real users feel. If you are highly sensitive to long-tail latency, use &lt;code&gt;wrk2&lt;/code&gt; or &lt;code&gt;k6&lt;/code&gt;, which generate load at a constant throughput rate.&lt;/li&gt;
 &lt;/ul&gt;
@@ -105,8 +105,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt-and-rewriting-notes&#34;&gt;Original Prompt and Rewriting Notes
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;original-prompt-and-rewriting-notes&#34;&gt;Original Prompt and Rewriting Notes&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;Original prompt:
 &lt;blockquote&gt;
 &lt;p&gt;Organize the core ideas and write an explainer article: http stress-testing tools, what&amp;rsquo;s the difference between wrk and Jmeter? From what I know, wrk tends to use one thread with multiple connects for testing, while Jmeter relies more on short-connection mode, and can be adjusted to long connections through configuration.&lt;/p&gt;
@@ -124,8 +124,8 @@
         
         <guid>https://ttf248.life/en/p/linux-setup-jmeter-testing-environment/</guid>
         <description>&lt;p&gt;The author has a strong interest in hardware and used JMeter to conduct load testing, documenting the process of deploying JMeter, InfluxDB, and Grafana on CentOS 7. They shared installation and command usage for JMeter, InfluxDB’s features and Docker installation method, as well as a simple deployment and configuration for Grafana. They summarized experience and references related to high-performance programming patterns.&lt;/p&gt;
-&lt;h2 id=&#34;background&#34;&gt;Background
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;As is widely known&lt;/code&gt; I have a very strong interest in hardware. By chance, the test team was using &lt;code&gt;JMeter&lt;/code&gt; to perform load tests and discovered that performance wasn&amp;rsquo;t improving. As a curious individual, I decisively took action to see how the company conducted its testing. There’s also a small story: at some point in the distant past, I read a post on OpenChina about how to create more impressive-looking performance test graphs – after watching the &lt;code&gt;Windows&lt;/code&gt; version run the test and achieving visualized &lt;code&gt;TPS&lt;/code&gt; data display, what&amp;rsquo;s the use of configuring a web panel?&lt;/p&gt;
+&lt;h2 id=&#34;background&#34;&gt;Background&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;As is widely known&lt;/code&gt; I have a very strong interest in hardware. By chance, the test team was using &lt;code&gt;JMeter&lt;/code&gt; to perform load tests and discovered that performance wasn&amp;rsquo;t improving. As a curious individual, I decisively took action to see how the company conducted its testing. There’s also a small story: at some point in the distant past, I read a post on OpenChina about how to create more impressive-looking performance test graphs – after watching the &lt;code&gt;Windows&lt;/code&gt; version run the test and achieving visualized &lt;code&gt;TPS&lt;/code&gt; data display, what&amp;rsquo;s the use of configuring a web panel?&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;Thinking is all well and good, but you have to try it yourself to understand.
 Don’t use GUI mode for load testing! only for Test creation and Test debugging.&lt;/p&gt;
@@ -135,25 +135,25 @@ Don’t use GUI mode for load testing! only for Test creation and Test debugging
 &lt;p&gt;Regarding &lt;code&gt;docker&lt;/code&gt; installation and deployment, this will not be elaborated on here; please refer to previous articles for recommendations.&lt;/p&gt;
 &lt;hr&gt;
 &lt;p&gt;The following content focuses on two main areas: setting up the basic test environment components and a simple explanation of each component.&lt;/p&gt;
-&lt;h2 id=&#34;jmeter&#34;&gt;JMeter
-&lt;/h2&gt;&lt;p&gt;Apache JMeter is a Java-based load testing tool developed by the Apache Software Foundation. It’s used to perform stress tests on software, initially designed for web application testing but later expanded to other testing domains. It can be used to test static and dynamic resources, such as static files, Java microservices, CGI scripts, Java objects, databases, FTP servers, etc. JMeter can simulate massive loads from various stress categories to test the strength of servers, networks, or objects and analyze overall performance. Furthermore, JMeter can perform functional/regression testing on applications by creating scripts with assertions to verify that your program returns the expected results. To maximize flexibility, JMeter allows using regular expressions to create assertions.&lt;/p&gt;
+&lt;h2 id=&#34;jmeter&#34;&gt;JMeter&lt;/h2&gt;
+&lt;p&gt;Apache JMeter is a Java-based load testing tool developed by the Apache Software Foundation. It’s used to perform stress tests on software, initially designed for web application testing but later expanded to other testing domains. It can be used to test static and dynamic resources, such as static files, Java microservices, CGI scripts, Java objects, databases, FTP servers, etc. JMeter can simulate massive loads from various stress categories to test the strength of servers, networks, or objects and analyze overall performance. Furthermore, JMeter can perform functional/regression testing on applications by creating scripts with assertions to verify that your program returns the expected results. To maximize flexibility, JMeter allows using regular expressions to create assertions.&lt;/p&gt;
 &lt;p&gt;Apache jmeter can be used to perform performance tests on static and dynamic resources (files, Servlets, Perl scripts, Java objects, databases and queries, FTP servers, etc.). It can be used to simulate heavy loads on servers, networks, or objects to test their strength or analyze overall performance under different stress types. You can use it for performance graphing or large concurrent load testing of your server/script/object.&lt;/p&gt;
-&lt;h3 id=&#34;jmeter-deployment-on-centos7&#34;&gt;Jmeter Deployment on CentOS7
-&lt;/h3&gt;&lt;p&gt;Install the &lt;code&gt;JDK&lt;/code&gt; runtime environment, download the &lt;code&gt;Jmeter&lt;/code&gt; installation package:&lt;/p&gt;
+&lt;h3 id=&#34;jmeter-deployment-on-centos7&#34;&gt;Jmeter Deployment on CentOS7&lt;/h3&gt;
+&lt;p&gt;Install the &lt;code&gt;JDK&lt;/code&gt; runtime environment, download the &lt;code&gt;Jmeter&lt;/code&gt; installation package:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;yum install java-1.8.0-openjdk -y &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;se&#34;&gt;\
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;wget https://mirrors.bfsu.edu.cn/apache//jmeter/binaries/apache-jmeter-5.4.tgz &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; tar -xf apache-jmeter-5.4.tgz
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Configure environment variables:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;export&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;JMETER_HOME&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;=&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$HOME&lt;/span&gt;/jmeter/apache-jmeter-5.4
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;export&lt;/span&gt; &lt;span class=&#34;nv&#34;&gt;PATH&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;=&lt;/span&gt;&lt;span class=&#34;nv&#34;&gt;$JMETER_HOME&lt;/span&gt;/bin:&lt;span class=&#34;nv&#34;&gt;$PATH&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;jmeter-commands&#34;&gt;JMeter Commands
-&lt;/h3&gt;&lt;p&gt;Finally, it will be connected to the &lt;code&gt;Grafana&lt;/code&gt; dashboard, and you don&amp;rsquo;t need to input the &lt;code&gt;-l&lt;/code&gt; parameter to observe data in the &lt;code&gt;web&lt;/code&gt; console.&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;jmeter-commands&#34;&gt;JMeter Commands&lt;/h3&gt;
+&lt;p&gt;Finally, it will be connected to the &lt;code&gt;Grafana&lt;/code&gt; dashboard, and you don&amp;rsquo;t need to input the &lt;code&gt;-l&lt;/code&gt; parameter to observe data in the &lt;code&gt;web&lt;/code&gt; console.&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;jmeter -n -t /tmp/order-500-10s.jmx -l /tmp/jmeter-order-report-20200109/order-500-10s.jtl
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# Generally, don&amp;#39;t use test results and test reports to simplify the command&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;jmeter -n -t /tmp/order-500-10s.jmx
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;influxdb&#34;&gt;InfluxDB
-&lt;/h2&gt;&lt;p&gt;InfluxDB is an open-source distributed time series database written in Go. It requires no external dependencies. The database is now primarily used for storing large volumes of timestamped data such as DevOps monitoring data, app metrics, IoT sensor data, and real-time analytics data.&lt;/p&gt;
-&lt;h3 id=&#34;influxdb-features&#34;&gt;InfluxDB Features
-&lt;/h3&gt;&lt;p&gt;InfluxDB’s features can be summarized into the following 9 aspects:&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;influxdb&#34;&gt;InfluxDB&lt;/h2&gt;
+&lt;p&gt;InfluxDB is an open-source distributed time series database written in Go. It requires no external dependencies. The database is now primarily used for storing large volumes of timestamped data such as DevOps monitoring data, app metrics, IoT sensor data, and real-time analytics data.&lt;/p&gt;
+&lt;h3 id=&#34;influxdb-features&#34;&gt;InfluxDB Features&lt;/h3&gt;
+&lt;p&gt;InfluxDB’s features can be summarized into the following 9 aspects:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Schema-less (Schemaless):&lt;/strong&gt; Can contain an arbitrary number of columns;&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Metric Retention Time Setting:&lt;/strong&gt;  Allows setting the retention time for metrics;&lt;/li&gt;
@@ -165,16 +165,16 @@ Don’t use GUI mode for load testing! only for Test creation and Test debugging
 &lt;li&gt;&lt;strong&gt;Support for Setting Data Replica Count in Clusters:&lt;/strong&gt; Allows setting the number of replicas for data within clusters;&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Support for Periodic Sampling of Data:&lt;/strong&gt;  Writes data to another measurement, facilitating granular data storage.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;influxdb-docker-installation&#34;&gt;InfluxDB Docker Installation
-&lt;/h3&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;mkdir influxdb &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; influxdb &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;se&#34;&gt;\
+&lt;h3 id=&#34;influxdb-docker-installation&#34;&gt;InfluxDB Docker Installation&lt;/h3&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;mkdir influxdb &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; influxdb &lt;span class=&#34;o&#34;&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class=&#34;se&#34;&gt;\
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;docker run -p 8086:8086 -d --name influxdb -v &lt;span class=&#34;nv&#34;&gt;$PWD&lt;/span&gt;:/var/lib/influxdb influxdb:1.7
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;&lt;code&gt;docker exec -it influxdb /bin/bash&lt;/code&gt; enters the container, executes commands, and manually creates a database&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;root@bce0a55bbc72:/# influx
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Connected to http://localhost:8086 version 1.7.10
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;InfluxDB shell version: 1.7.10
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&amp;gt; Execute commands in the interactive shell
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;influxdb-database-and-user-creation&#34;&gt;InfluxDB Database and User Creation
-&lt;/h3&gt;&lt;p&gt;Create database: &lt;code&gt;create database jmeter_t2&lt;/code&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id=&#34;influxdb-database-and-user-creation&#34;&gt;InfluxDB Database and User Creation&lt;/h3&gt;
+&lt;p&gt;Create database: &lt;code&gt;create database jmeter_t2&lt;/code&gt;
 View databases: &lt;code&gt;show databases&lt;/code&gt;
 Switch to database: &lt;code&gt;use jmeter_t2&lt;/code&gt;
 Create user: &lt;code&gt;create user &amp;quot;admin&amp;quot; with password &#39;admin&#39; with all privileges&lt;/code&gt;
@@ -184,8 +184,8 @@ View users: &lt;code&gt;show users&lt;/code&gt;&lt;/p&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----  -----
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;admin &lt;span class=&#34;nb&#34;&gt;true&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;If the user permissions for &lt;code&gt;admin&lt;/code&gt; are displayed as &lt;code&gt;true&lt;/code&gt;, the database setup is complete.&lt;/p&gt;
-&lt;h2 id=&#34;grafana&#34;&gt;Grafana
-&lt;/h2&gt;&lt;p&gt;When writing test cases, it was found that the chart visualization effect is not very necessary; the &lt;code&gt;tps&lt;/code&gt; data from the interface can be observed when executed in the command line, and more importantly, we wanted to know the internal timing of the program.&lt;/p&gt;
+&lt;h2 id=&#34;grafana&#34;&gt;Grafana&lt;/h2&gt;
+&lt;p&gt;When writing test cases, it was found that the chart visualization effect is not very necessary; the &lt;code&gt;tps&lt;/code&gt; data from the interface can be observed when executed in the command line, and more importantly, we wanted to know the internal timing of the program.&lt;/p&gt;
 &lt;p&gt;A simple deployment of the &lt;code&gt;grafana&lt;/code&gt; console panel, importing a configuration file to connect with &lt;code&gt;InfluxDB&lt;/code&gt;.&lt;/p&gt;
 &lt;p&gt;The console supports filtering test results through tags; generally, only one &lt;code&gt;InfluxDB&lt;/code&gt; database needs to be configured:&lt;/p&gt;
 &lt;ul&gt;
@@ -210,13 +210,13 @@ View users: &lt;code&gt;show users&lt;/code&gt;&lt;/p&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Due to the sampling interval in the web version, the calculated &lt;code&gt;TPS&lt;/code&gt; and related values do not match the aggregated report from &lt;code&gt;JMeter&lt;/code&gt;.  Refer to this link for reference: &lt;a class=&#34;link&#34; href=&#34;https://www.vinsguru.com/jmeter-real-time-results-influxdb-grafana/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://www.vinsguru.com/jmeter-real-time-results-influxdb-grafana/&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;The documentation also describes how to customize the &lt;code&gt;listener&lt;/code&gt;.&lt;/p&gt;
-&lt;h2 id=&#34;epilogue&#34;&gt;Epilogue
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;epilogue&#34;&gt;Epilogue&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;High-performance program patterns invariably are one-loop thread; any locks, enqueueing, and dequeueing will cause unnecessary performance loss.&lt;/li&gt;
 &lt;li&gt;The time spent on core business logic is greater than the time spent introducing other code, concurrency can effectively improve efficiency; if the core latency is sufficient, be cautious about introducing other code.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://my.oschina.net/u/4617935/blog/4680856&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;JMeter Series - JMeter + Grafana + InfluxDB Real-time Monitoring&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://hub.docker.com/_/influxdb&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;

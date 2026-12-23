@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/en/p/standard-library-container-memory-allocator/'>
 
-<link rel="stylesheet" href="/scss/style.min.d3a6e97b53fdcbccd959613ea7ef2ccf6da804658861bb3c5771c0fcb717d78f.css"><meta property='og:title' content="The Memory Allocator of Standard Library Containers: allocator">
+<link rel="stylesheet" href="/scss/style.min.278b48ac7ce776bc739c0dc5906380e1132cce60c422ea47b2586dd034fb493a.css"><meta property='og:title' content="The Memory Allocator of Standard Library Containers: allocator">
 <meta property='og:description' content="A custom allocator can improve performance, increase memory utilization efficiency, and address the issue of frequent, small memory allocations.\n">
 <meta property='og:url' content='https://ttf248.life/en/p/standard-library-container-memory-allocator/'>
 <meta property='og:site_name' content='Uncle Xiang&#39;s Notebook'>
@@ -28,7 +28,7 @@
           gtag('js', new Date());
           gtag('config', 'G-73CVP7MPC8');
         }
-      </script><link rel="stylesheet" href="/scss/rich-content.min.2ff3319a1cb173cc6972dcd707b8edc0d27341086faa4d85bc851ad5cff9ab68.css" integrity="sha256-L/Mxmhyxc8xpctzXB7jtwNJzQQhvqk2FvIUa1c/5q2g=">
+      </script><link rel="stylesheet" href="/scss/rich-content.min.6b59761dd421d3977892a8759e6d4467fc76b53a24e88d961b8357a3e810d378.css" integrity="sha256-a1l2HdQh05d4kqh1nm1EZ/x2tTok6I2WG4NXo&#43;gQ03g=">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/en/","name":"Uncle Xiang's Notebook","position":1},{"@type":"ListItem","item":"https://ttf248.life/en/p/standard-library-container-memory-allocator/","name":"The Memory Allocator of Standard Library Containers: allocator","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2026-12-09T10:19:53+08:00","datePublished":"2019-12-30T13:26:19+08:00","headline":"The Memory Allocator of Standard Library Containers: allocator","inLanguage":"en","mainEntityOfPage":"https://ttf248.life/en/p/standard-library-container-memory-allocator/"}</script></head>
 <body class="
     article-page">
@@ -620,19 +620,19 @@
     <section class="article-content">
     
     
-    <h4 id="antecedent">Antecedent
-</h4><p>Recently I&rsquo;ve been working on network data packet development, which requires frequently allocating and releasing small blocks of memory. I had originally planned to use a memory pool, so I looked through a few existing ones and came across this:</p>
+    <h4 id="antecedent">Antecedent</h4>
+<p>Recently I&rsquo;ve been working on network data packet development, which requires frequently allocating and releasing small blocks of memory. I had originally planned to use a memory pool, so I looked through a few existing ones and came across this:</p>
 <p><a class="link" href="https://github.com/cacay/MemoryPool"  target="_blank" rel="noopener"
     >https://github.com/cacay/MemoryPool</a></p>
 <p>Looking at the interface, I was rather puzzled — this memory pool&rsquo;s implementation seems a bit odd. The logic behind <code>MemoryPool</code> is that it allocates memory space in fixed-size blocks. Having looked at Boost&rsquo;s memory pool interface, it instead provides a template that you instantiate when you use it. As it happens, that library already has an article introducing it, and that article mentions the concept of an <code>allocator</code>.</p>
 <h4 id="wiki"><a class="link" href="https://zh.wikipedia.org/wiki/%E5%88%86%E9%85%8D%E5%99%A8_%28C%2B%2B%29"  target="_blank" rel="noopener"
-    >wiki</a>
-</h4><p>In C++ programming, an allocator is an important part of the C++ standard library. The C++ library defines a number of data structures collectively called &ldquo;containers&rdquo; (linked lists, sets, and so on), and one of their common traits is that their size can change while the program is running; to make that possible, dynamic memory allocation becomes especially necessary, and that is where the allocator comes in — it handles the containers&rsquo; requests for allocating and releasing memory. In other words, the allocator encapsulates the low-level details of memory management for Standard Template Library (STL) containers. By default the C++ standard library uses its own general-purpose allocator, but depending on what is actually needed, programmers can also customize an allocator to replace it.</p>
+    >wiki</a></h4>
+<p>In C++ programming, an allocator is an important part of the C++ standard library. The C++ library defines a number of data structures collectively called &ldquo;containers&rdquo; (linked lists, sets, and so on), and one of their common traits is that their size can change while the program is running; to make that possible, dynamic memory allocation becomes especially necessary, and that is where the allocator comes in — it handles the containers&rsquo; requests for allocating and releasing memory. In other words, the allocator encapsulates the low-level details of memory management for Standard Template Library (STL) containers. By default the C++ standard library uses its own general-purpose allocator, but depending on what is actually needed, programmers can also customize an allocator to replace it.</p>
 <p>The allocator was originally invented by Alexander Stepanov as part of the C++ Standard Template Library (STL), with the initial intention of creating something that could &ldquo;make the library more flexible, and independent of the underlying data model,&rdquo; and that would let programmers use custom pointer and reference types inside the library; but when the Standard Template Library was folded into the C++ standard, the C++ standards committee realized that fully abstracting away the data model would bring unacceptable performance overhead, so as a compromise the restrictions the standard places on allocators became stricter, and for that reason the degree of customizability that the current standard describes has been greatly curtailed compared with Stepanov&rsquo;s original idea.</p>
 <p>Although customizing allocators is restricted, you still need custom allocators in many situations, and that is generally either to encapsulate the way you access different kinds of memory space (such as shared memory and reclaimed memory), or to improve performance when you allocate memory with a memory pool. Besides that, from the point of view of memory footprint and runtime, programs that frequently allocate small amounts of memory can also benefit a great deal from an allocator tailored specifically for them.</p>
 <h4 id="usage-requirements"><a class="link" href="https://zh.wikipedia.org/wiki/%E5%88%86%E9%85%8D%E5%99%A8_%28C%2B%2B%29"  target="_blank" rel="noopener"
-    >Usage Requirements</a>
-</h4><p>One of the main reasons to define a custom allocator is to improve performance. A dedicated custom allocator can raise a program&rsquo;s performance, or improve memory usage efficiency, or both [4][8]. The default allocator uses the <code>new</code> operator to allocate storage [Ref 5], and this is often implemented on top of the C language heap allocation function (<code>malloc()</code>) [9]. Since heap allocation functions tend to be optimized for occasional large allocations, the default allocator is generally efficient when allocating memory for containers that need one big allocation at a time (such as vectors and deques) [8]. However, for containers like associative containers and doubly linked lists that need to allocate small amounts of memory frequently, allocating with the default allocator is usually very inefficient [4][9]. On top of that, the <code>malloc()</code>-based default allocator has quite a few other problems, such as poor reference locality [4], and possible memory fragmentation [4][9].</p>
+    >Usage Requirements</a></h4>
+<p>One of the main reasons to define a custom allocator is to improve performance. A dedicated custom allocator can raise a program&rsquo;s performance, or improve memory usage efficiency, or both [4][8]. The default allocator uses the <code>new</code> operator to allocate storage [Ref 5], and this is often implemented on top of the C language heap allocation function (<code>malloc()</code>) [9]. Since heap allocation functions tend to be optimized for occasional large allocations, the default allocator is generally efficient when allocating memory for containers that need one big allocation at a time (such as vectors and deques) [8]. However, for containers like associative containers and doubly linked lists that need to allocate small amounts of memory frequently, allocating with the default allocator is usually very inefficient [4][9]. On top of that, the <code>malloc()</code>-based default allocator has quite a few other problems, such as poor reference locality [4], and possible memory fragmentation [4][9].</p>
 <p>In short, this passage (…) (so to speak) is this standard&rsquo;s &ldquo;I Have a Dream&rdquo; speech on allocators. Before that dream comes true, programmers who care about portability will confine themselves to stateless (custom) allocators.
 — Scott Meyers, <em>Effective STL</em>
 Given all this, in this situation people often use memory pool-based allocators to solve the problem of frequent small allocations [8]. Unlike the default &ldquo;allocate on demand&rdquo; approach, a memory pool-based allocator has the program pre-allocate a large block of memory (the &ldquo;memory pool&rdquo;) up front, and then, when memory is needed, the custom allocator only has to hand the requester a pointer to memory inside the pool; and when an object is destroyed the memory is not actually deallocated — that is deferred until the lifetime of the memory pool ends [Note 1][8].</p>
@@ -692,7 +692,7 @@ Given all this, in this situation people often use memory pool-based allocators 
         <small data-article-reading-remaining data-template="About #MINUTES min left">About 6 min left</small>
     </div>
 </dialog>
-<script src="/ts/article-tools.c7384004c5910930100a9abe87871348a9f1b32c5446117131b03ccaaef28eff.js" integrity="sha256-xzhABMWRCTAQCpq&#43;h4cTSKnxsyxURhFxMbA8yq7yjv8=" defer></script>
+<script src="/ts/article-tools.7030a63ded2a90a87ff8a121dfaeea8e92f426285c90efcc291ee1f799f8f162.js" integrity="sha256-cDCmPe0qkKh/&#43;KEh367qjpL0JihckO/MKR7h95n48WI=" defer></script>
 <script src="/ts/table-fit.7a901fe93e400b4cdb34903e3a095f07e2dcabf8a41a6a7f94edd799e604a4c5.js" integrity="sha256-epAf6T5AC0zbNJA&#43;OglfB&#43;Lcq/ikGmp/lO3XmeYEpMU=" defer></script>
 <template data-ui-icon="copy"><svg class="ui-icon ui-icon--copy" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"></path><path d="M5 15H4V4h11v1"></path></svg>
 </template>
@@ -875,17 +875,7 @@ Given all this, in this situation people often use memory pool-based allocators 
                 crossorigin="anonymous"
                 
             ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
-<script>
-    (function () {
-        const customFont = document.createElement('link');
-        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
 
-        customFont.type = "text/css";
-        customFont.rel = "stylesheet";
-
-        document.head.appendChild(customFont);
-    }());
-</script>
-<script src="/ts/site-shell.118df86421b33277b2f467e303f31c04ea785bb8013b747d39b2e0ffa29b3830.js" integrity="sha256-EY34ZCGzMney9GfjA/McBOp4W7gBO3R9ObLg/6KbODA=" defer></script>
+<script src="/ts/site-shell.04d8df92142d18755c953c87915dda520d3bf02e2f4842b0dd71e6cc4707eacb.js" integrity="sha256-BNjfkhQtGHVclTyHkV3aUg078C4vSEKw3XHmzEcH6ss=" defer></script>
 </body>
 </html>

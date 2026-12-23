@@ -15,8 +15,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-text&#34; data-lang=&#34;text&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Goal paused · the request was rate limited · send a message to retry
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;按我当时这个账户的重置时刻，下一次能试的是北京时间零点。要是终端还开着，我希望它零点后自己接着做，顺便在窗口里告诉我到底有没有排上。这次我在 Windows 的 Claude Code 2.1.337 上加了一条用户级钩子。原生重试耗尽、当前轮次最终报出 MiniMax 的 &lt;code&gt;2056&lt;/code&gt; 时，钩子接手等待。每个会话只有一个进程负责计时和唤醒。&lt;/p&gt;
-&lt;h2 id=&#34;十次重试走完之后&#34;&gt;十次重试走完之后
-&lt;/h2&gt;&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;十次重试走完之后&#34;&gt;十次重试走完之后&lt;/h2&gt;
+&lt;p&gt;最开始我想到的是把重试次数往上调。可普通限流和套餐额度耗尽有两个不同的时间尺度。服务器暂时忙，隔一小会儿再试有意义。套餐到上限时，我已经知道下一次可以试的大致时刻。继续加次数，只会在两个窗口之间重复请求。Claude Code 的原生重试还要照常处理别的错误，所以我把定点等待接在 &lt;code&gt;StopFailure&lt;/code&gt;。这个事件在一轮请求最终因 API 错误结束后触发。脚本检查 MiniMax 的服务地址、&lt;code&gt;rate_limit&lt;/code&gt; 和错误正文末尾的 &lt;code&gt;(2056)&lt;/code&gt;，三项都对上才安排等待。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/errors#automatic-retries&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 自动重试说明&lt;/a&gt; · &lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#stopfailure&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;StopFailure 钩子&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;我的时刻表是北京时间 &lt;strong&gt;00:00、05:00、10:00、15:00、20:00&lt;/strong&gt;，每个点额外等 10 秒。比如 19:59 失败，会等到 20:00:10。21:30 失败，会等到次日 00:00:10。脚本直接找下一个当日重置时刻，晚上八点到零点也只隔四小时。&lt;/p&gt;
@@ -29,14 +29,14 @@
 
 &lt;p&gt;到点后，计时进程用退出码 2 结束，把一条继续任务的提示写到标准错误流。Claude Code 的 &lt;code&gt;asyncRewake&lt;/code&gt; 会把提示交回同一个仍然打开的交互会话，发起新一轮请求。这一轮能用上既有对话与工具结果，实际执行仍走会话的权限流程。关闭窗口会结束等待。实测 &lt;code&gt;claude -p&lt;/code&gt; 在报错后就退出，适用场景是普通交互终端。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/hooks#run-hooks-in-the-background&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 异步钩子&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿
-&lt;/h2&gt;&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;
+&lt;h2 id=&#34;等待绑定到哪儿&#34;&gt;等待绑定到哪儿&lt;/h2&gt;
+&lt;p&gt;钩子只在 &lt;code&gt;~/.claude/settings.json&lt;/code&gt; 注册一次。每次进入最终失败，Claude Code 可以调用一次脚本。脚本用到两个标识。&lt;code&gt;session_id&lt;/code&gt; 决定这次等待归属哪个会话，也是计时锁的范围。&lt;code&gt;prompt_id&lt;/code&gt; 记下要续跑的是该会话里的哪一轮。每份计时计划记录进程号、请求标识、重试时间和唤醒标记。&lt;/p&gt;
 &lt;p&gt;第一版按进程写状态，靠比对最新提示来淘汰旧任务。要是我手动重试了一次，又撞上 &lt;code&gt;2056&lt;/code&gt;，老计时器退出之前就可能再冒出一个计时器。现在一把短锁串行更新计划，一把计时锁由唯一的等待进程持有。相同请求的重复事件会马上返回。假如我自己发了新请求，它也以额度耗尽结束，并且原计划还在等，新失败会更新要续跑的请求 ID，沿用已排定的唤醒时间。原计时已经退出时，由新事件接管。真正唤醒过的请求会留下标记，迟到的重复事件也就不会再启动一轮。不同会话各自拿自己的锁。&lt;/p&gt;
 &lt;p&gt;升级时我保留了已在等零点的旧进程。新版识别到这条遗留记录时，会让旧进程先完成它已经排定的等待。改完之后，我仍能从状态栏读到那一次等待的时间。&lt;/p&gt;
-&lt;h2 id=&#34;在窗口里看到它确实在等&#34;&gt;在窗口里看到它确实在等
-&lt;/h2&gt;&lt;p&gt;第一次实机验证最容易误判。终端显示 &lt;code&gt;Goal paused&lt;/code&gt;，光标回到输入框，看起来像两套重试都停了。查进程才看到，&lt;code&gt;StopFailure&lt;/code&gt; 已经启动了 Python 计时器。现在输入框下方会显示预定时间和倒计时，每五秒刷新。&lt;/p&gt;
-&lt;h3 id=&#34;终端状态栏预览&#34;&gt;终端状态栏预览
-&lt;/h3&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
+&lt;h2 id=&#34;在窗口里看到它确实在等&#34;&gt;在窗口里看到它确实在等&lt;/h2&gt;
+&lt;p&gt;第一次实机验证最容易误判。终端显示 &lt;code&gt;Goal paused&lt;/code&gt;，光标回到输入框，看起来像两套重试都停了。查进程才看到，&lt;code&gt;StopFailure&lt;/code&gt; 已经启动了 Python 计时器。现在输入框下方会显示预定时间和倒计时，每五秒刷新。&lt;/p&gt;
+&lt;h3 id=&#34;终端状态栏预览&#34;&gt;终端状态栏预览&lt;/h3&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/claude-code-minimax-quota-retry/statusline-preview.webp&#34;
 	width=&#34;1280&#34;
 	height=&#34;646&#34;
 	
@@ -56,8 +56,8 @@
     &gt;Claude Code 状态栏&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;我一开始还以为需要重新打开 Claude Code。后来专门拿一个已开着的会话做验证，先让它报错，再从外部替换用户设置。日志显示会话加载了新配置。原窗口发出下一轮请求，再次收到 &lt;code&gt;2056&lt;/code&gt; 后，钩子按时接上了同一个会话。安装前已经结束的失败轮次没有补触发。所以配置加载后，可以直接在原窗口发一句「继续刚才的任务」，让新的请求进入这套流程。&lt;a class=&#34;link&#34; href=&#34;https://code.claude.com/docs/en/settings#when-edits-take-effect&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Claude Code 设置热加载&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;怎么验收&#34;&gt;怎么验收
-&lt;/h2&gt;&lt;p&gt;我起了一个只监听 &lt;code&gt;127.0.0.1&lt;/code&gt; 的 Anthropic 兼容模拟接口，用单独的 &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt; 和原样的 &lt;code&gt;(2056)&lt;/code&gt; 错误。测试阶段用 &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; 和模拟响应的 &lt;code&gt;X-Should-Retry: false&lt;/code&gt; 提前走到最终失败。正式配置沿用原生重试。&lt;/p&gt;
+&lt;h2 id=&#34;怎么验收&#34;&gt;怎么验收&lt;/h2&gt;
+&lt;p&gt;我起了一个只监听 &lt;code&gt;127.0.0.1&lt;/code&gt; 的 Anthropic 兼容模拟接口，用单独的 &lt;code&gt;CLAUDE_CONFIG_DIR&lt;/code&gt;、占位 Token 和测试用工作目录启动真实 Claude Code。模拟接口放回 &lt;code&gt;429&lt;/code&gt;、&lt;code&gt;rate_limit_error&lt;/code&gt; 和原样的 &lt;code&gt;(2056)&lt;/code&gt; 错误。测试阶段用 &lt;code&gt;CLAUDE_CODE_MAX_RETRIES=0&lt;/code&gt; 和模拟响应的 &lt;code&gt;X-Should-Retry: false&lt;/code&gt; 提前走到最终失败。正式配置沿用原生重试。&lt;/p&gt;
 &lt;p&gt;测试启动器只把脚本的重试时间缩短，CLI 的所有模型请求走本机模拟接口。第一版集成测试用 3 秒验证唤醒，最终版拉到 13 秒，让终端有时间显示并刷新倒计时。模拟服务只对包含 &lt;code&gt;[MiniMax 2056]&lt;/code&gt; 续跑标记的请求返回成功流，流里有固定的 &lt;code&gt;MOCK-RECOVERY-OK&lt;/code&gt;。我同时看终端、Claude Code 调试日志和服务端 HTTP 状态。&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -112,8 +112,8 @@
 &lt;/details&gt;
 
 &lt;p&gt;这个测试验证的是客户端到点会重新发请求。真实套餐是否恢复，用的仍是 MiniMax 返回的额度状态。&lt;/p&gt;
-&lt;h2 id=&#34;配置与脚本附件&#34;&gt;配置与脚本附件
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;配置与脚本附件&#34;&gt;配置与脚本附件&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a href=&#34;settings.json&#34; download=&#34;settings.json&#34;&gt;下载 settings.json&lt;/a&gt;。包含 MiniMax 接入、模型映射、状态栏和钩子，密钥已用占位符代替。&lt;/li&gt;
 &lt;li&gt;&lt;a href=&#34;minimax-retry.py&#34; download=&#34;minimax-retry.py&#34;&gt;下载 minimax-retry.py&lt;/a&gt;。包含定点等待、会话独占、上下文比例和重试回执。&lt;/li&gt;
 &lt;/ul&gt;
@@ -122,8 +122,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;原始提示词&#34;&gt;原始提示词&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;怎么修改本地 claude code 重试逻辑，现在用的是 Minimax 套餐，每五小时自动重置额度，每天的零点、凌晨五点、上午十点、下午三点、晚上八点，都会重置额度，我想要在原来 claude code 重试机制上面，追加定点重试逻辑，遇到额度没有的报错，到了下个时间段，自动开启重试逻辑：API Error: Request rejected (429) · 已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;blockquote&gt;
@@ -167,12 +167,12 @@
         <guid>https://ttf248.life/p/gpt-6-price-vs-claude/</guid>
         <description>&lt;p&gt;2026 年用了一整年各家大模型 API，我最大的体感变化，是从春天满世界找“便宜中转站”，到秋天对着 OpenAI 和 Anthropic 的官方价目表重新算总账。&lt;/p&gt;
 &lt;p&gt;把上半年踩过坑的低价中转站经历，和 9 月底 GPT-6 降价、Claude 大砍缓存费的新格局放在一起看，其实是在回答同一个问题：&lt;strong&gt;当官方低价模型已经打到和国产模型贴身肉搏，我们为大模型付钱到底在买什么？&lt;/strong&gt;&lt;/p&gt;
-&lt;h2 id=&#34;一低价-api-中转站的终局绕不开的不可能三角&#34;&gt;一、低价 API 中转站的终局：绕不开的不可能三角
-&lt;/h2&gt;&lt;p&gt;2026 年 3 月，我曾密集折腾过一批第三方低价 API 中转站——花很少的钱就能把 ChatGPT、Claude、Gemini 全摸一遍。但真放进日常开发工作流里，很快撞上了一个绕不开的&lt;strong&gt;不可能三角：质量、稳定、超低价，三者永远不能同时成立。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;一低价-api-中转站的终局绕不开的不可能三角&#34;&gt;一、&lt;wbr&gt;低价 API 中转站的终局：&lt;wbr&gt;绕不开的不可能三角&lt;/h2&gt;
+&lt;p&gt;2026 年 3 月，我曾密集折腾过一批第三方低价 API 中转站——花很少的钱就能把 ChatGPT、Claude、Gemini 全摸一遍。但真放进日常开发工作流里，很快撞上了一个绕不开的&lt;strong&gt;不可能三角：质量、稳定、超低价，三者永远不能同时成立。&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;中转站常见无非三种底层做法：&lt;strong&gt;API Key 二次切分转售&lt;/strong&gt;、&lt;strong&gt;灰色账号池轮换&lt;/strong&gt;、以及&lt;strong&gt;网页/客户端逆向封装&lt;/strong&gt;。它们的共同命门是寄生在官方条款禁止的灰色缝隙里。2026 年 3 月底 OpenAI 与 Anthropic 集中收紧风控后，大量低价中转一夜之间超时、断流、上下文丢失甚至暗中降级。&lt;/p&gt;
 &lt;p&gt;低价中转最坑的地方，不是它不便宜，而是把本该由官方承担的确定性转嫁给了你的时间——表面省下几十块，却花掉半天排查“今天模型怎么突然变蠢了”。更讽刺的是，半年后官方自己的降价，直接把中转站最后的性价比幻觉也彻底击碎了。&lt;/p&gt;
-&lt;h2 id=&#34;二2026-年-9-月官方价目表openai-下探anthropic-砍缓存&#34;&gt;二、2026 年 9 月官方价目表：OpenAI 下探，Anthropic 砍缓存
-&lt;/h2&gt;&lt;p&gt;9 月 22 日，OpenAI 推出 GPT-6 阵容（Astra / Sol / Luna），Anthropic 同步调整 Claude Opus 5.5 标价与 Fable 5.1 缓存成本。同口径标准文本 API 价（美元/百万 Token，2026-09-23 口径）如下：&lt;/p&gt;
+&lt;h2 id=&#34;二2026-年-9-月官方价目表openai-下探anthropic-砍缓存&#34;&gt;二、&lt;wbr&gt;2026 年 9 月官方价目表：&lt;wbr&gt;OpenAI 下探，&lt;wbr&gt;Anthropic 砍缓存&lt;/h2&gt;
+&lt;p&gt;9 月 22 日，OpenAI 推出 GPT-6 阵容（Astra / Sol / Luna），Anthropic 同步调整 Claude Opus 5.5 标价与 Fable 5.1 缓存成本。同口径标准文本 API 价（美元/百万 Token，2026-09-23 口径）如下：&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
@@ -236,8 +236,8 @@
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;按 1 美元约 6.75 元粗算，GPT-6 Luna 输入约 ¥0.68、输出约 ¥3.38——已经低于阿里云北京区 Qwen3.7 Plus（¥2 / ¥8），只高于 Qwen3.7 Flash（¥0.20 / ¥0.80）。“OpenAI 只卖贵、国产模型只卷便宜”的旧格局已经被打破。&lt;/p&gt;
-&lt;h2 id=&#34;三别只看单价算清楚一次交付的总账&#34;&gt;三、别只看单价：算清楚“一次交付的总账”
-&lt;/h2&gt;&lt;p&gt;同一项编码任务，便宜模型做三遍、人工修半小时，和高价模型一次通过，谁更贵？固定假设一次任务消耗 10 万输入 + 1 万输出（不含缓存）：&lt;/p&gt;
+&lt;h2 id=&#34;三别只看单价算清楚一次交付的总账&#34;&gt;三、&lt;wbr&gt;别只看单价：&lt;wbr&gt;算清楚“一次交付的总账”&lt;/h2&gt;
+&lt;p&gt;同一项编码任务，便宜模型做三遍、人工修半小时，和高价模型一次通过，谁更贵？固定假设一次任务消耗 10 万输入 + 1 万输出（不含缓存）：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;code&gt;GPT-6 Luna&lt;/code&gt;：&lt;strong&gt;&lt;code&gt;$0.015&lt;/code&gt;&lt;/strong&gt;&lt;/li&gt;
 &lt;li&gt;&lt;code&gt;GPT-6 Sol&lt;/code&gt; / &lt;code&gt;Claude Sonnet 5&lt;/code&gt;：&lt;strong&gt;&lt;code&gt;$0.30&lt;/code&gt;&lt;/strong&gt;&lt;/li&gt;
@@ -249,8 +249,8 @@
 &lt;li&gt;&lt;strong&gt;Prompt Cache（缓存）改写长 Agent 账单&lt;/strong&gt;：Agent 每次循环都在重复读取同一个代码仓库背景。Fable 5.1 把缓存读取砍掉 75% 降至 &lt;code&gt;$0.25/M&lt;/code&gt;，Opus 5.5 降至 &lt;code&gt;$0.20/M&lt;/code&gt;，让高负载 Agent 实际任务成本骤降 40%～45%。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;人工排错时间远比几十美分值钱&lt;/strong&gt;：一个低价模型省了 &lt;code&gt;$0.50&lt;/code&gt; 的 Token，却悄悄写进一个隐蔽 Bug（精度与量化取舍见&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/is-ai-getting-dumber-uncovering-the-game-between-parameter-precision-and-inference-costs/&#34; &gt;AI 真的变“笨”了吗？&lt;/a&gt;），你花 40 分钟排查，早就亏大了。&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;四给自己的分层选型纪律&#34;&gt;四、给自己的分层选型纪律
-&lt;/h2&gt;&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
+&lt;h2 id=&#34;四给自己的分层选型纪律&#34;&gt;四、&lt;wbr&gt;给自己的分层选型纪律&lt;/h2&gt;
+&lt;div class=&#34;rich-cards rich-cards--columns-2&#34;&gt;
 &lt;section class=&#34;rich-card&#34;&gt;
     &lt;strong class=&#34;rich-card__title&#34;&gt;轻任务 / 批量清洗&lt;/strong&gt;
     &lt;ul&gt;
@@ -281,8 +281,8 @@
 &lt;/div&gt;
 
 &lt;p&gt;Claude 还值不值高价？没有放之四海而皆准的答案——&lt;strong&gt;只要你能明确说出它在哪类任务上少犯了错、帮你省下多少人工时间，这个溢价就值；如果便宜档已经能一次跑通单测，那就没必要为品牌情绪多付钱。&lt;/strong&gt; 而从底层硬件看，随着算力能效持续提升（见&lt;a class=&#34;link&#34; href=&#34;https://ttf248.life/p/vera-rubin-tokens-per-megawatt-ai-price/&#34; &gt;英伟达算力演进与 Vera Rubin 能效账&lt;/a&gt;），这场官方价格战远还没到终点。&lt;/p&gt;
-&lt;h2 id=&#34;参考资料&#34;&gt;参考资料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考资料&#34;&gt;参考资料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://openai.com/index/introducing-gpt-6-sol-and-luna/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;OpenAI：GPT-6 Sol / Luna 发布说明&lt;/a&gt;、&lt;a class=&#34;link&#34; href=&#34;https://openai.com/index/gpt-6-astra/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;GPT-6 Astra&lt;/a&gt;、&lt;a class=&#34;link&#34; href=&#34;https://developers.openai.com/api/docs/pricing&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -300,8 +300,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;写作附记&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;整合说明与原始提示词&#34;&gt;整合说明与原始提示词
-&lt;/h3&gt;&lt;ul&gt;
+        &lt;h3 id=&#34;整合说明与原始提示词&#34;&gt;整合说明与原始提示词&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;本文合并重写了此前三篇大模型 API 价格与渠道旧稿（原 &lt;code&gt;2026/03/30-低价-api-中转站的终局&lt;/code&gt;、&lt;code&gt;2026/07/31-GPT-5.6-降价后国内外大模型-API-到底差多少钱&lt;/code&gt; 及本篇原稿），前两篇过时旧稿已清理删除。&lt;/li&gt;
 &lt;li&gt;原始提示词汇总：
 &lt;blockquote&gt;
@@ -324,11 +324,11 @@
         
         <guid>https://ttf248.life/p/exchange-interface-documentation/</guid>
         <description>&lt;p&gt;金融软件开发的第五个年头，打交道最多的就是各种交易所的接口文档，熟悉的也是港交所的文档，近期处理中华通业务，涉及到了部分中华通业务，顺手查阅了深交所和上交所的资料&lt;/p&gt;
-&lt;h2 id=&#34;港交所&#34;&gt;港交所
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;港交所&#34;&gt;港交所&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;官网链接&lt;/a&gt;&lt;/p&gt;
-&lt;h3 id=&#34;常用&#34;&gt;常用
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;常用&#34;&gt;常用&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Mutual-Market/Stock-Connect/Reference-Materials/Trading-Hour,-Trading-and-Settlement-Calendar?sc_lang=zh-HK&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;交易時間，交易和結算日曆&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://sc.hkex.com.hk/TuniS/www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism?sc_lang=zh-CN&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -360,8 +360,8 @@
 &lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;ListOfSecurities_c.xlsx&#34; &gt;证券名单：基本信息、证券分类 XLSX&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;行情接口文档港股--中华通&#34;&gt;行情接口文档：港股 + 中华通
-&lt;/h3&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Services/Market-Data-Services/Infrastructure/Overview?sc_lang=en&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h3 id=&#34;行情接口文档港股--中华通&#34;&gt;行情接口文档：&lt;wbr&gt;港股 + 中华通&lt;/h3&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Services/Market-Data-Services/Infrastructure/Overview?sc_lang=en&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;行情接口文档汇总链接&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;常见问题答疑、指引开发手册、历史行情接口文档可以通过搜索栏获取下载地址，搜索历史版本号&lt;/p&gt;
 &lt;ul&gt;
@@ -379,8 +379,8 @@
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;OMD_Connectivity_Guide_China_Connect_Securities.pdf&#34; &gt;OMD_Connectivity_Guide_China_Connect_Securities.pdf&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;OMD_Developers_Guide_China_Connect_Securities.pdf&#34; &gt;OMD_Developers_Guide_China_Connect_Securities.pdf&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;报盘接口文档港股--中华通&#34;&gt;报盘接口文档：港股 + 中华通
-&lt;/h3&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Services/Trading/Securities/Infrastructure/Overview?sc_lang=en&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h3 id=&#34;报盘接口文档港股--中华通&#34;&gt;报盘接口文档：&lt;wbr&gt;港股 + 中华通&lt;/h3&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.hkex.com.hk/Services/Trading/Securities/Infrastructure/Overview?sc_lang=en&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;报盘接口文档汇总链接&lt;/a&gt;&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEX_OCG_FIX_Trading_Interface_Specifications_v2_2-%28clean%29.pdf&#34; &gt;港股FIX协议接口文档 PDF&lt;/a&gt;&lt;/li&gt;
@@ -392,25 +392,25 @@
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEx_CCCG_FIX_Trading_Interface_Specifications_v1_3-%28clean%29.pdf&#34; &gt;中华通Fix协议接口文档 PDF&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;HKEx_CCCG_Binary_Trading_Interface_Specifications_v1_3-%28clean%29.pdf&#34; &gt;中华通二进制接口文档 PDF&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;上交所&#34;&gt;上交所
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://www.sse.com.cn/services/tradingservice/tradingtech/technical/data/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;上交所&#34;&gt;上交所&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://www.sse.com.cn/services/tradingservice/tradingtech/technical/data/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;行情报盘接口文档&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;报错接口文档在其他菜单中获取&lt;/p&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;SSE_IS111_ErrorCode_CV3.15.xlsx&#34; &gt;报盘报错接口文档 XLSX&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;深交所&#34;&gt;深交所
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://www.szse.cn/marketServices/technicalservice/interface/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;深交所&#34;&gt;深交所&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://www.szse.cn/marketServices/technicalservice/interface/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;行情报盘接口文档&lt;/a&gt;&lt;/p&gt;
 &lt;p&gt;深交所没有提供单独的报错信息说明，在报盘接口文档的第六章有附加说明&lt;/p&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;P020201229686784934466.pdf&#34; &gt;深圳证券交易所Binary交易数据接口规范（Ver1.18）PDF&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;纳斯达克&#34;&gt;纳斯达克
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;纳斯达克&#34;&gt;纳斯达克&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.nyse.com/markets/hours-calendars&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;假期安排&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://www.nasdaq.com/market-activity/ipos?tab=upcoming&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;新股上市信息&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;收市价&#34;&gt;收市价
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://eoddata.com/stocklist/NASDAQ.htm&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;收市价&#34;&gt;收市价&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;http://eoddata.com/stocklist/NASDAQ.htm&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;全球市场收市价&lt;/a&gt;&lt;/p&gt;</description>
         </item>
         

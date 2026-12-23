@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/'>
 
-<link rel="stylesheet" href="/scss/style.min.d3a6e97b53fdcbccd959613ea7ef2ccf6da804658861bb3c5771c0fcb717d78f.css"><meta property='og:title' content="Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った">
+<link rel="stylesheet" href="/scss/style.min.278b48ac7ce776bc739c0dc5906380e1132cce60c422ea47b2586dd034fb493a.css"><meta property='og:title' content="Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った">
 <meta property='og:description' content="前回のなぜ Strata は HF モデルをそのまま放り込んで動かせないのかを書いたあと、私は Strata を本当にこの古いデスクトップで動かしてみた。構成はごく典型的で、Intel i7-10700K + Z490 マザーボード + RTX 3060 12GB + 40GB DDR4 メモリ。ローカルには Qwen4-35B-A3B の Compact、Balanced、UD-Q4_K_XL の三つの階級を引いてきた。\nインストールすれば安心してローカルモデルを動かせる、と思っていた。ところがエンジンのログをちらりと見て、一気に目が覚めた。あるセッションでは、エキスパートの重みブロックを読むだけで SSD から **3,349,979.7 MB（約 3.35 TB）**を読み込んでいた。しかもこれは PLE テーブルの直接読み込みを含んでいない。別の回はもっとすごく、23 トークンの短いリクエストを一つ処理しただけで、SSD の読み込み量がすでに 9.86 GB まで跳ね上がっていた。\n">
 <meta property='og:url' content='https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/'>
 <meta property='og:site_name' content='向叔の手帳'>
@@ -28,7 +28,7 @@
           gtag('js', new Date());
           gtag('config', 'G-73CVP7MPC8');
         }
-      </script><link rel="stylesheet" href="/scss/rich-content.min.2ff3319a1cb173cc6972dcd707b8edc0d27341086faa4d85bc851ad5cff9ab68.css" integrity="sha256-L/Mxmhyxc8xpctzXB7jtwNJzQQhvqk2FvIUa1c/5q2g=">
+      </script><link rel="stylesheet" href="/scss/rich-content.min.6b59761dd421d3977892a8759e6d4467fc76b53a24e88d961b8357a3e810d378.css" integrity="sha256-a1l2HdQh05d4kqh1nm1EZ/x2tTok6I2WG4NXo&#43;gQ03g=">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/","name":"Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-17T10:23:00+08:00","datePublished":"2026-12-11T18:10:00+08:00","headline":"Strata を一度動かしたら 3.35 TB のディスクを読んだ、まずメモリを調べに行った","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/"}</script></head>
 <body class="
     article-page">
@@ -546,12 +546,12 @@
 
 </div>
 
-<h2 id="一なぜ-ssd-を狂ったように読み書きしていたのか">一、なぜ SSD を狂ったように読み書きしていたのか？
-</h2><p>追ってみると、原因はわりと具体的で、<strong>起動時のプリセットのフォールバック</strong>と<strong>メモリ容量不足</strong>がぶつかったことにあった。</p>
-<h3 id="1-balanced-128k-を動かしているつもりが実は黙って-ud-q4_k_xl-に戻っていた">1. <code>Balanced 128K</code> を動かしているつもりが、実は黙って <code>UD-Q4_K_XL</code> に戻っていた
-</h3><p>もともとは <code>Balanced 128K</code> を動かすつもりだったが、起動スクリプトが読むのは同じディレクトリの <code>strata-preset.txt</code> だ。ディレクトリに実際に置かれていたのは名前を変えた <code>strata-preset-Balanced 128K.txt</code> で、デフォルトのファイル名が見つからないと、ランチャーはプリセット引数なしでの起動にフォールバックし、前回選んでいた <strong><code>UD-Q4_K_XL 128K</code></strong>（メインエンジン <code>strata.exe</code> に対応）をそのまま使い続けた。</p>
-<h3 id="2-40gb-メモリではエキスパート-arena-が収まらずディスク直接読み込みに戻された">2. 40GB メモリではエキスパート Arena が収まらず、ディスク直接読み込みに戻された
-</h3><p><code>ud-q4_k_xl-128k.engine.log</code> を開けば、劣化の連鎖がはっきり書いてある：</p>
+<h2 id="一なぜ-ssd-を狂ったように読み書きしていたのか">一、<wbr>なぜ SSD を狂ったように読み書きしていたのか？<wbr></h2>
+<p>追ってみると、原因はわりと具体的で、<strong>起動時のプリセットのフォールバック</strong>と<strong>メモリ容量不足</strong>がぶつかったことにあった。</p>
+<h3 id="1-balanced-128k-を動かしているつもりが実は黙って-ud-q4_k_xl-に戻っていた">1. <code>Balanced 128K</code> を動かしているつもりが、<wbr>実は黙って <code>UD-Q4_K_XL</code> に戻っていた</h3>
+<p>もともとは <code>Balanced 128K</code> を動かすつもりだったが、起動スクリプトが読むのは同じディレクトリの <code>strata-preset.txt</code> だ。ディレクトリに実際に置かれていたのは名前を変えた <code>strata-preset-Balanced 128K.txt</code> で、デフォルトのファイル名が見つからないと、ランチャーはプリセット引数なしでの起動にフォールバックし、前回選んでいた <strong><code>UD-Q4_K_XL 128K</code></strong>（メインエンジン <code>strata.exe</code> に対応）をそのまま使い続けた。</p>
+<h3 id="2-40gb-メモリではエキスパート-arena-が収まらずディスク直接読み込みに戻された">2. 40GB メモリではエキスパート Arena が収まらず、<wbr>ディスク直接読み込みに戻された</h3>
+<p><code>ud-q4_k_xl-128k.engine.log</code> を開けば、劣化の連鎖がはっきり書いてある：</p>
 <ol>
 <li><strong>エキスパートの重みが <code>FileExpertSource</code> に戻る</strong>：<code>UD-Q4_K_XL</code> の全エキスパート重みには <strong>27.92 GiB</strong> のメモリが必要で、Windows の保護マージン（<code>--ram-keep-gib 8.00</code>）を足すと、最低でも約 36 GiB の空きメモリが要る（公式は 64 GB 推奨）。だが起動時点で、システムに加えてブラウザ、IDE、WeChat がすでに <strong>20.9 GiB</strong> を占めており、空きは <strong>14.91 ~ 16.06 GiB</strong> しかなかった。エキスパート Arena の割り当てが十数 GiB 不足し、エンジンはディスク直接読み込みモードに戻るしかなかった：
 <ul>
@@ -564,8 +564,8 @@
 <li><strong>システムの仮想メモリが底を突いた</strong>：実行中にプロセスの仮想コミットメモリ（<code>PageFileUsage</code>）は約 <code>22.9 GB</code> まで跳ね上がり、Windows の <code>Memory Compression</code> が <code>4.9 GB</code> を占め、利用可能な仮想メモリが一時 <code>1.78 GB</code> まで落ち込んだ。</li>
 </ol>
 <p>要するに、Strata の「VRAM + メモリ + SSD」という三層構造は、メモリが足りているときは SSD がコールドスタート時の読み込みとごく軽いテーブル参照だけを担う。いったんメモリがエキスパートライブラリを抱えきれなくなると、OOM でそのままクラッシュしないために、SSD を遅いメモリとして狂ったように叩く。これが一度のセッションで 3.35 TB を読み出した由来だ。</p>
-<h2 id="二ローカルの三階級モデル実測比較推論中のディスク読み込みゼロをどう実現するか">二、ローカルの三階級モデル実測比較：推論中のディスク読み込みゼロをどう実現するか？
-</h2><p><code>Qwen4-35B-A3B</code> の三つの階級はすでに全部ローカルに落としてあるので、同じマシン（RTX 3060 12GB + 40GB メモリ）での実際の実行ログを引っ張り出して横並びで比べる。まず 12GB の VRAM に直接どれだけのエキスパートを常駐させられるか：</p>
+<h2 id="二ローカルの三階級モデル実測比較推論中のディスク読み込みゼロをどう実現するか">二、<wbr>ローカルの三階級モデル実測比較：<wbr>推論中のディスク読み込みゼロをどう実現するか？<wbr></h2>
+<p><code>Qwen4-35B-A3B</code> の三つの階級はすでに全部ローカルに落としてあるので、同じマシン（RTX 3060 12GB + 40GB メモリ）での実際の実行ログを引っ張り出して横並びで比べる。まず 12GB の VRAM に直接どれだけのエキスパートを常駐させられるか：</p>
 <figure class="rich-chart">
     <figcaption id="chart-9b01bf821b0c19f197b6fdb2ad06e5bf-1-caption"><strong>RTX 3060 12GB 上 Qwen4-35B-A3B 三档预设的初始显存专家驻留比例</strong> <span>（%）</span></figcaption><p class="rich-chart__range">データ範囲は 25.5 〜 82.5 %</p><div class="rich-chart__bars" role="group" aria-labelledby="chart-9b01bf821b0c19f197b6fdb2ad06e5bf-1-caption"><div class="rich-chart__row">
             <span class="rich-chart__label">Compact 128K（8453 / 10240）</span>
@@ -650,8 +650,8 @@
 <p><code>compact-128k.engine.log</code> を見ると、<code>strata-q4-lite.exe</code> は起動時に <code>10.7 GiB</code> の PLE テーブルとすべてのオーバーフローエキスパート（わずか <code>1.31 GiB</code>、プールのオーバーヘッドを含めて約 <code>2.5 GiB</code>）を一括でメモリにロック（<code>locked in RAM</code>）し、残りのホットエキスパートはほぼすべて RTX 3060 の VRAM でヒットする（<code>99.4% ~ 99.9%</code>）。ログには直接こう出力される：</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl">drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
 </span></span></code></pre></div><p>推論中は本当に <strong>SSD 読み込み 0 バイト</strong>を達成し、しかもメモリ消費は約 14.5 GiB だけ。普段からコードエディタと大量のブラウザタブを開いていてもまったく重くならない。</p>
-<h3 id="切り替えとチューニングの手順">切り替えとチューニングの手順
-</h3><ol>
+<h3 id="切り替えとチューニングの手順">切り替えとチューニングの手順</h3>
+<ol>
 <li>まず現在動いている <code>UD-Q4_K_XL</code> サービスを停止する（実行ディレクトリの <code>Stop-Strata.bat</code>）。</li>
 <li>Strata の作業ルートディレクトリに <code>strata-preset.txt</code> を新規作成し、プリセット名を一行だけ書く：
 <ul>
@@ -665,8 +665,8 @@
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="nv">$env:STRATA_COMPONENTS_DIR</span> <span class="p">=</span> <span class="nb">Join-Path</span> <span class="nv">$PWD</span> <span class="s1">&#39;components&#39;</span>
 </span></span><span class="line"><span class="cl"><span class="p">.\</span><span class="nb">strata-control</span><span class="p">\</span><span class="n">bin</span><span class="p">\</span><span class="n">strata</span><span class="p">.</span><span class="py">cmd</span> <span class="n">launch</span> <span class="p">-</span><span class="n">-preset</span> <span class="s2">&#34;Compact 128K&#34;</span> <span class="p">-</span><span class="n">-tune</span> <span class="n">quick</span>
 </span></span></code></pre></div><p>長期で一つの階級だけを使うと確信したら、同じディレクトリにある他の二組の数十 GB の旧ウェイトを整理して、SSD の場所をかなり節約できる。</p>
-<h2 id="三ついでにメモリハードウェアも調べた混挿チャンネル周波数タイミングの影響はどれほどか">三、ついでにメモリハードウェアも調べた：混挿、チャンネル、周波数、タイミングの影響はどれほどか？
-</h2><p>トラブルシューティングの途中で、<code>Win32_PhysicalMemory</code> でこの 40GB メモリがどう構成されているかもついでに調べた。するとこれまた歴史の遺物な「継ぎ接ぎモンスター」で、Z490 マザーボードの DDR4 スロット 4 本（最大 64 GB 対応）に 3 本挿していた：</p>
+<h2 id="三ついでにメモリハードウェアも調べた混挿チャンネル周波数タイミングの影響はどれほどか">三、<wbr>ついでにメモリハードウェアも調べた：<wbr>混挿、<wbr>チャンネル、<wbr>周波数、<wbr>タイミングの影響はどれほどか？<wbr></h2>
+<p>トラブルシューティングの途中で、<code>Win32_PhysicalMemory</code> でこの 40GB メモリがどう構成されているかもついでに調べた。するとこれまた歴史の遺物な「継ぎ接ぎモンスター」で、Z490 マザーボードの DDR4 スロット 4 本（最大 64 GB 対応）に 3 本挿していた：</p>
 <div class="table-wrapper"><table>
     <thead>
         <tr><th scope="col" style="text-align: left">スロット位置</th><th scope="col" style="text-align: left">ブランドと型番</th><th scope="col" style="text-align: left">容量</th><th scope="col" style="text-align: left">現在の周波数</th><th scope="col" style="text-align: left">電圧 / Rank</th><th scope="col" style="text-align: left">チャンネルインターリーブ状態（SMBIOS）</th>
@@ -748,10 +748,10 @@
 </aside>
 
 <p>今後ずっと <code>Compact 128K</code> だけを動かすと決めているなら、お金をかけない弄り方もある。あの 8GB キングストンを抜き、16GB ADATA 二本を A/B の対応するデュアルチャンネルスロット（2 番目と 4 番目）に挿し分けて XMP を有効にすれば、<strong>32GB の対称デュアルチャンネル 3200 MHz</strong>になる（代わりに総容量が 32GB になり、<code>Balanced</code> には向かなくなる）。</p>
-<h2 id="四お金をかけてアップグレードするなら先に-64gb-メモリかそれとも先に-24gb-グラフィックスカードか">四、お金をかけてアップグレードするなら：先に 64GB メモリか、それとも先に 24GB グラフィックスカードか？
-</h2><p>古いマシンのボトルネックはもうはっきり測れているので、ついでに一番よくある二つのアップグレードルートも試算しておく。無駄遣いを避けるためだ。</p>
-<h3 id="ルート-aメモリだけ増やす8gb-を交換し416-gb--64-gb-ddr4-3200-にする">ルート A：メモリだけ増やす（8GB を交換し、4×16 GB = 64 GB DDR4-3200 にする）
-</h3><p>XMP を有効にすると、全容量の対称デュアルチャンネル DDR4-3200 になる（実際の連続帯域は約 <code>35 ~ 42 GB/s</code>、今の約 <code>1.8 ~ 2.2 倍</code>）。システムと日常ソフトを差し引いても <code>44 ~ 49 GiB</code> の空きメモリを残せる。ただし RTX 3060 12GB + PCIe 3.0 x16（実測 H2D は約 <code>11.6 ~ 12.0 GB/s</code>）という制約の下では、各階級の推定パフォーマンスは次のとおりだ：</p>
+<h2 id="四お金をかけてアップグレードするなら先に-64gb-メモリかそれとも先に-24gb-グラフィックスカードか">四、<wbr>お金をかけてアップグレードするなら：<wbr>先に 64GB メモリか、<wbr>それとも先に 24GB グラフィックスカードか？<wbr></h2>
+<p>古いマシンのボトルネックはもうはっきり測れているので、ついでに一番よくある二つのアップグレードルートも試算しておく。無駄遣いを避けるためだ。</p>
+<h3 id="ルート-aメモリだけ増やす8gb-を交換し416-gb--64-gb-ddr4-3200-にする">ルート A：<wbr>メモリだけ増やす（8GB を交換し、<wbr>4×16 GB = 64 GB DDR4-3200 にする）</h3>
+<p>XMP を有効にすると、全容量の対称デュアルチャンネル DDR4-3200 になる（実際の連続帯域は約 <code>35 ~ 42 GB/s</code>、今の約 <code>1.8 ~ 2.2 倍</code>）。システムと日常ソフトを差し引いても <code>44 ~ 49 GiB</code> の空きメモリを残せる。ただし RTX 3060 12GB + PCIe 3.0 x16（実測 H2D は約 <code>11.6 ~ 12.0 GB/s</code>）という制約の下では、各階級の推定パフォーマンスは次のとおりだ：</p>
 <div class="table-wrapper"><table>
     <thead>
         <tr><th scope="col" style="text-align: left">モデルプリセット</th><th scope="col" style="text-align: left">アップグレード前の状態</th><th scope="col" style="text-align: left">64GB 3200 に上げた後の Decode 推定</th><th scope="col" style="text-align: left">Prompt プリフィルの変化</th><th scope="col" style="text-align: left">主なボトルネック</th>
@@ -797,8 +797,8 @@
     </tbody>
 </table></div>
 <p>一言でまとめるとルート A：<strong>64GB メモリに上げれば <code>UD-Q4_K_XL</code> の読み込み病と Prompt のカクつきは完全に治るが、12GB の VRAM がそこにある以上、上位階級の Decode 速度は依然 PCIe 3.0 とメモリ帯域に頭打ちにされる。</strong></p>
-<h3 id="ルート-b24gb-vram-のグラフィックスカードにアップグレードrtx-3090--4090-など">ルート B：24GB VRAM のグラフィックスカードにアップグレード（RTX 3090 / 4090 など）
-</h3><p><code>Qwen4-35B-A3B</code> の <strong><code>Balanced</code></strong>（<code>21.08 GiB</code>）はもともと Strata が <strong>24GB VRAM のグラフィックスカード</strong>向けに設計した黄金の階級だ。VRAM が主力エキスパートをほぼ全部収めるだけの容量になれば、ボトルネックはすぐに PCIe 3.0（12 GB/s）と DDR4 から、24GB カード自身の VRAM 帯域（RTX 3090 は <code>936 GB/s</code>、RTX 4090 は <code>1008 GB/s</code>）に移る。</p>
+<h3 id="ルート-b24gb-vram-のグラフィックスカードにアップグレードrtx-3090--4090-など">ルート B：<wbr>24GB VRAM のグラフィックスカードにアップグレード（RTX 3090 / 4090 など）</h3>
+<p><code>Qwen4-35B-A3B</code> の <strong><code>Balanced</code></strong>（<code>21.08 GiB</code>）はもともと Strata が <strong>24GB VRAM のグラフィックスカード</strong>向けに設計した黄金の階級だ。VRAM が主力エキスパートをほぼ全部収めるだけの容量になれば、ボトルネックはすぐに PCIe 3.0（12 GB/s）と DDR4 から、24GB カード自身の VRAM 帯域（RTX 3090 は <code>936 GB/s</code>、RTX 4090 は <code>1008 GB/s</code>）に移る。</p>
 <p>Strata ローカルの <code>qwen4_fit.py</code> の実測ベースラインと帯域比による推算を組み合わせると：</p>
 <div class="table-wrapper"><table>
     <thead>
@@ -856,8 +856,8 @@
         </tr>
     </tbody>
 </table></div>
-<h3 id="アップグレードの優先順位と旧世代プラットフォームの注意点">アップグレードの優先順位と旧世代プラットフォームの注意点
-</h3><p>二つのルートを比べれば、お金をどこに使うべきかは非常にはっきりしている：<strong>予算は優先的に 24GB VRAM のグラフィックスカードに振る。その見返りは先に 64GB メモリを積むよりはるかに高い。</strong> 24GB カードに替えたあとは、<code>Balanced 128K</code> がほぼ全部 VRAM で動き、システムメモリは <code>10.7 GiB</code> の PLE と少量のバッファ（合わせて約 <code>12 ~ 14 GiB</code>）をロックするだけで済む。<strong>今ある 40GB メモリのままで直接読み込み 0 を実現でき</strong>、生成速度も ~25 tok/s から 80 ~ 130 tok/s まで引き上がる。読み込み 0 で <code>UD-Q4_K_XL</code> や <code>Ultra 128K</code> を動かすことを明確に求める場合、あるいはモデルを動かしながら IDE、Docker、ブラウザを全部開けておく場合にだけ、64GB メモリが必須になる。</p>
+<h3 id="アップグレードの優先順位と旧世代プラットフォームの注意点">アップグレードの優先順位と旧世代プラットフォームの注意点</h3>
+<p>二つのルートを比べれば、お金をどこに使うべきかは非常にはっきりしている：<strong>予算は優先的に 24GB VRAM のグラフィックスカードに振る。その見返りは先に 64GB メモリを積むよりはるかに高い。</strong> 24GB カードに替えたあとは、<code>Balanced 128K</code> がほぼ全部 VRAM で動き、システムメモリは <code>10.7 GiB</code> の PLE と少量のバッファ（合わせて約 <code>12 ~ 14 GiB</code>）をロックするだけで済む。<strong>今ある 40GB メモリのままで直接読み込み 0 を実現でき</strong>、生成速度も ~25 tok/s から 80 ~ 130 tok/s まで引き上がる。読み込み 0 で <code>UD-Q4_K_XL</code> や <code>Ultra 128K</code> を動かすことを明確に求める場合、あるいはモデルを動かしながら IDE、Docker、ブラウザを全部開けておく場合にだけ、64GB メモリが必須になる。</p>
 <aside class="rich-callout rich-callout--warning">
     <strong>i7-10700K &#43; Z490 の旧プラットフォームに 24GB カードを挿す際の三点注意</strong>
     <ul>
@@ -868,13 +868,13 @@
 
 </aside>
 
-<h2 id="まとめ">まとめ
-</h2><p>このトラブルシューティングでいちばんの収穫は実は二つだけだ。第一に、Strata で大規模モデルを動かすときは、起動後に<strong>必ずログの <code>drive reads of experts</code> と <code>PLE table</code> の状態を一目見る</strong>こと。プリセットファイルが一つ足りないだけで、SSD をメモリ代わりに黙って叩き続けることがある。第二に、12GB VRAM + 40GB メモリというありふれた民生用マシンでは、<code>UD-Q4_K_XL</code> を無理に使わず、素直に <code>Compact 128K</code> に切り替えれば読み込み 0 で 99%+ の VRAM ヒット率を出せる。本当に品質と速度をもう一段上げたいなら、予算は先にメモリを積むより 24GB の VRAM に回すほうが割に合う。</p>
+<h2 id="まとめ">まとめ</h2>
+<p>このトラブルシューティングでいちばんの収穫は実は二つだけだ。第一に、Strata で大規模モデルを動かすときは、起動後に<strong>必ずログの <code>drive reads of experts</code> と <code>PLE table</code> の状態を一目見る</strong>こと。プリセットファイルが一つ足りないだけで、SSD をメモリ代わりに黙って叩き続けることがある。第二に、12GB VRAM + 40GB メモリというありふれた民生用マシンでは、<code>UD-Q4_K_XL</code> を無理に使わず、素直に <code>Compact 128K</code> に切り替えれば読み込み 0 で 99%+ の VRAM ヒット率を出せる。本当に品質と速度をもう一段上げたいなら、予算は先にメモリを積むより 24GB の VRAM に回すほうが割に合う。</p>
 <details class="article-notes">
     <summary>執筆メモ</summary>
     <div class="article-notes__content">
-        <h3 id="元のプロンプト">元のプロンプト
-</h3><blockquote>
+        <h3 id="元のプロンプト">元のプロンプト</h3>
+<blockquote>
 <p><code>g:\stratat\Strata-配置优化与硬件分析.md</code> ここは新しい内容だ。どう扱うのが適切か、別の記事として書くか、昨日の記事に関連付けるか、それとも昨日の記事に章を追記するか</p>
 <p>よし、新しい記事を書いてもいい</p>
 </blockquote>
@@ -937,7 +937,7 @@
         <small data-article-reading-remaining data-template="残り約 #MINUTES 分">残り約 15 分</small>
     </div>
 </dialog>
-<script src="/ts/article-tools.c7384004c5910930100a9abe87871348a9f1b32c5446117131b03ccaaef28eff.js" integrity="sha256-xzhABMWRCTAQCpq&#43;h4cTSKnxsyxURhFxMbA8yq7yjv8=" defer></script>
+<script src="/ts/article-tools.7030a63ded2a90a87ff8a121dfaeea8e92f426285c90efcc291ee1f799f8f162.js" integrity="sha256-cDCmPe0qkKh/&#43;KEh367qjpL0JihckO/MKR7h95n48WI=" defer></script>
 <script src="/ts/table-fit.7a901fe93e400b4cdb34903e3a095f07e2dcabf8a41a6a7f94edd799e604a4c5.js" integrity="sha256-epAf6T5AC0zbNJA&#43;OglfB&#43;Lcq/ikGmp/lO3XmeYEpMU=" defer></script>
 <template data-ui-icon="copy"><svg class="ui-icon ui-icon--copy" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"></path><path d="M5 15H4V4h11v1"></path></svg>
 </template>
@@ -1080,17 +1080,7 @@
                 crossorigin="anonymous"
                 
             ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
-<script>
-    (function () {
-        const customFont = document.createElement('link');
-        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
 
-        customFont.type = "text/css";
-        customFont.rel = "stylesheet";
-
-        document.head.appendChild(customFont);
-    }());
-</script>
-<script src="/ts/site-shell.118df86421b33277b2f467e303f31c04ea785bb8013b747d39b2e0ffa29b3830.js" integrity="sha256-EY34ZCGzMney9GfjA/McBOp4W7gBO3R9ObLg/6KbODA=" defer></script>
+<script src="/ts/site-shell.04d8df92142d18755c953c87915dda520d3bf02e2f4842b0dd71e6cc4707eacb.js" integrity="sha256-BNjfkhQtGHVclTyHkV3aUg078C4vSEKw3XHmzEcH6ss=" defer></script>
 </body>
 </html>

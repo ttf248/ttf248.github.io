@@ -15,8 +15,8 @@
         <description>&lt;p&gt;There is one kind of C++ problem that is especially good at leading people astray: &lt;code&gt;unordered_map::find&lt;/code&gt; plainly hits, &lt;code&gt;it-&amp;gt;first&lt;/code&gt; is right too, but then you look at the fields inside &lt;code&gt;it-&amp;gt;second&lt;/code&gt; and they look like the data of a completely different key — a symptom that usually makes people suspect the container itself first.&lt;/p&gt;
 &lt;p&gt;The first reaction is normally to think the map is broken, or that a hash collision scrambled the data. But &lt;code&gt;unordered_map&lt;/code&gt; is not that mysterious. Once the lookup hits and the key and the value still do not match, the more common cause is not a failing container but that you were already writing to the wrong place while updating the value.&lt;/p&gt;
 &lt;p&gt;The trap recorded in this post is that a &lt;code&gt;static lambda&lt;/code&gt; inside a function, on its very first initialization, captured through &lt;code&gt;[&amp;amp;]&lt;/code&gt; the object referenced by &lt;code&gt;current_input&lt;/code&gt;. The closure gets reused by later calls, but the captures are never rebound; if a later call passes a different input object, it still reads the object from the first call. While that object is still alive you get writes of stale data; only accessing it after it has been destroyed forms a dangling reference and triggers undefined behavior.&lt;/p&gt;
-&lt;h2 id=&#34;start-with-the-little-move-that-looks-like-an-optimization&#34;&gt;Start With the Little Move That Looks Like an Optimization
-&lt;/h2&gt;&lt;p&gt;The problematic code looks something like this:&lt;/p&gt;
+&lt;h2 id=&#34;start-with-the-little-move-that-looks-like-an-optimization&#34;&gt;Start With the Little Move That Looks Like an Optimization&lt;/h2&gt;
+&lt;p&gt;The problematic code looks something like this:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;static&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
@@ -37,8 +37,8 @@
 &lt;p&gt;On the first call to &lt;code&gt;UpdateCache&lt;/code&gt;, &lt;code&gt;patch&lt;/code&gt; gets initialized. Under C++&amp;rsquo;s rules for reference captures, the &lt;code&gt;current_input&lt;/code&gt; inside the closure points at the &lt;code&gt;Tick&lt;/code&gt; object that the parameter referenced on the first call — it does not store the reference variable of the function parameter itself into the closure — and later calls do not rebind it.&lt;/p&gt;
 &lt;p&gt;After the function returns, whether the &lt;code&gt;Tick&lt;/code&gt; object passed in the first time is still alive depends on the object lifetime on the caller&amp;rsquo;s side. On the second call, &lt;code&gt;patch&lt;/code&gt; still reads the object that was passed in the first time: if it is still alive, the update uses expired input; if it has already been destroyed, then accessing it is undefined behavior. The C++ working draft states explicitly that when a reference captured by reference is odr-used, the expression refers to the entity that reference is bound to. &lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;C++ working draft: Lambda captures&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;why-the-symptom-looks-like-the-map-looked-up-the-wrong-key&#34;&gt;Why the Symptom Looks Like the Map Looked Up the Wrong Key
-&lt;/h2&gt;&lt;p&gt;What makes this bug confusing is that &lt;code&gt;find&lt;/code&gt; may always have been right.&lt;/p&gt;
+&lt;h2 id=&#34;why-the-symptom-looks-like-the-map-looked-up-the-wrong-key&#34;&gt;Why the Symptom Looks Like the Map Looked Up the Wrong Key&lt;/h2&gt;
+&lt;p&gt;What makes this bug confusing is that &lt;code&gt;find&lt;/code&gt; may always have been right.&lt;/p&gt;
 &lt;p&gt;You look up the map with the &lt;code&gt;symbol&lt;/code&gt; of the current input and you get the correct iterator. At this point the container is not wrong. The wrongness happens inside the update function that follows: the &lt;code&gt;current_input.price&lt;/code&gt; and &lt;code&gt;current_input.volume&lt;/code&gt; it reads still come from the object of the first call; if that object&amp;rsquo;s lifetime has already ended, the read itself triggers undefined behavior.&lt;/p&gt;
 &lt;p&gt;If that dead stack memory happens to be reused, the symptom you observe gets very strange:&lt;/p&gt;
 &lt;ul&gt;
@@ -49,8 +49,8 @@
 &lt;/ul&gt;
 &lt;p&gt;That easily leads people to misdiagnose it as &amp;ldquo;the map&amp;rsquo;s cache got polluted.&amp;rdquo; The problem is not produced by the map itself but by update logic that keeps reading the object from the first call; only continuing to read after the object has expired turns it into a dangling-reference problem.&lt;/p&gt;
 &lt;p&gt;Worse, this kind of problem does not necessarily crash right away. It may just get the field wrong once in a while, get the price wrong once in a while, or become more obvious under heavy concurrency or a different compiler optimization. The less it looks like a crash, the more easily it gets treated as a business data problem.&lt;/p&gt;
-&lt;h2 id=&#34;do-not-let-a-static-closure-capture-the-data-of-the-current-call&#34;&gt;Do Not Let a Static Closure Capture the Data of the Current Call
-&lt;/h2&gt;&lt;p&gt;This lesson can be stated very directly: do not store a lambda with reference captures that depends on the input of the current call as &lt;code&gt;static&lt;/code&gt;. If you want to reuse the update logic, keep the closure stateless and pass the dependencies in through parameters.&lt;/p&gt;
+&lt;h2 id=&#34;do-not-let-a-static-closure-capture-the-data-of-the-current-call&#34;&gt;Do Not Let a Static Closure Capture the Data of the Current Call&lt;/h2&gt;
+&lt;p&gt;This lesson can be stated very directly: do not store a lambda with reference captures that depends on the input of the current call as &lt;code&gt;static&lt;/code&gt;. If you want to reuse the update logic, keep the closure stateless and pass the dependencies in through parameters.&lt;/p&gt;
 &lt;p&gt;The safe form is to make the lambda stateless and hand every dependency over through arguments:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
@@ -69,8 +69,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;The key point is not that the word &lt;code&gt;static&lt;/code&gt; must never appear, but that it must not quietly smuggle a short-lived object into a long-lived closure.&lt;/p&gt;
-&lt;h2 id=&#34;when-debugging-first-prove-that-the-key-and-the-value-are-the-same-thing&#34;&gt;When Debugging, First Prove That the Key and the Value Are the Same Thing
-&lt;/h2&gt;&lt;p&gt;When I run into a &amp;ldquo;found it, but the value is wrong&amp;rdquo; problem these days, I first add a few dumb but effective checks.&lt;/p&gt;
+&lt;h2 id=&#34;when-debugging-first-prove-that-the-key-and-the-value-are-the-same-thing&#34;&gt;When Debugging, First Prove That the Key and the Value Are the Same Thing&lt;/h2&gt;
+&lt;p&gt;When I run into a &amp;ldquo;found it, but the value is wrong&amp;rdquo; problem these days, I first add a few dumb but effective checks.&lt;/p&gt;
 &lt;p&gt;For instance, confirm the identity both before and after the update:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;find&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;assert&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;!=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;end&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;());&lt;/span&gt;
@@ -87,15 +87,15 @@
 &lt;li&gt;And if threads are involved, add &lt;code&gt;ThreadSanitizer&lt;/code&gt; on top.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;If the sanitizer reports use-after-scope or something like it the moment you switch it on, stop circling around hash, bucket, and rehash. The container is usually just the scene of the crime, not necessarily the culprit.&lt;/p&gt;
-&lt;h2 id=&#34;the-real-lesson&#34;&gt;The Real Lesson
-&lt;/h2&gt;&lt;p&gt;The lesson of this kind of problem is not just &amp;ldquo;don&amp;rsquo;t write static lambdas.&amp;rdquo;&lt;/p&gt;
+&lt;h2 id=&#34;the-real-lesson&#34;&gt;The Real Lesson&lt;/h2&gt;
+&lt;p&gt;The lesson of this kind of problem is not just &amp;ldquo;don&amp;rsquo;t write static lambdas.&amp;rdquo;&lt;/p&gt;
 &lt;p&gt;More precisely, it is not to let a long-lived object quietly depend on per-call data. &lt;code&gt;static&lt;/code&gt;, global callbacks, cached function objects, and async tasks all amplify this problem.&lt;/p&gt;
 &lt;p&gt;Many baffling phenomena in C++ are not essentially about syntax being hard, but about lifetime boundaries never being written down. The code may look like a small optimization on the surface, while it actually pins the input object of the first call into a process-level closure.&lt;/p&gt;
 &lt;p&gt;So the next time I meet an &lt;code&gt;unordered_map&lt;/code&gt; that found the key but whose value looks like it carries the wrong number, the first thing I ask is:&lt;/p&gt;
 &lt;p&gt;Did somebody, while updating the value, reach for a reference that should no longer exist?&lt;/p&gt;
 &lt;p&gt;That is far more reliable than suspecting the container itself.&lt;/p&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://en.cppreference.com/w/cpp/language/lambda&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;cppreference: Lambda expressions&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -110,8 +110,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;Writing Notes&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;original-prompt&#34;&gt;Original Prompt&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;The original prompt was not kept; this post was compiled from the surviving problem description, the sample code, and the direction of the fix.&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;
@@ -125,8 +125,8 @@
         <guid>https://ttf248.life/en/p/local-development-pain-why-cant-you-delete-nul-files-a-solution-to-the-composite-file-system-problem/</guid>
         <description>&lt;p&gt;In the daily work of software development, we often encounter tricky “minor issues” that seem simple but can consume us hours of valuable time. One such “disaster zone” is deleting specific files – particularly those generated unexpectedly by toolchains.&lt;/p&gt;
 &lt;p&gt;I encountered a “level-boss” problem: during local development, a file named &lt;code&gt;nul&lt;/code&gt; inexplicably appeared in my project. I tried Windows Explorer, the CMD command line, but the system displayed &amp;ldquo;File not found&amp;rdquo; or &amp;ldquo;Cannot delete.&amp;rdquo; This file was like a ghost, stubbornly residing in my project directory.&lt;/p&gt;
-&lt;h2 id=&#34;phase-one-routine-attempts-and-the-ineffective-standard-solutions&#34;&gt;Phase One: Routine Attempts and the Ineffective “Standard” Solutions
-&lt;/h2&gt;&lt;p&gt;When I run into this problem, my first reaction is: “a &lt;code&gt;nul&lt;/code&gt; file.”&lt;/p&gt;
+&lt;h2 id=&#34;phase-one-routine-attempts-and-the-ineffective-standard-solutions&#34;&gt;Phase One: Routine Attempts and the Ineffective “Standard” Solutions&lt;/h2&gt;
+&lt;p&gt;When I run into this problem, my first reaction is: “a &lt;code&gt;nul&lt;/code&gt; file.”&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;Why is &lt;code&gt;nul&lt;/code&gt; special?&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;Developers familiar with Windows history may know that &lt;code&gt;nul&lt;/code&gt; is a &amp;ldquo;trap.&amp;rdquo; In Windows (and earlier DOS) systems, &lt;code&gt;NUL&lt;/code&gt;, &lt;code&gt;CON&lt;/code&gt;, &lt;code&gt;PRN&lt;/code&gt;, &lt;code&gt;AUX&lt;/code&gt;, etc., are reserved device names. &lt;code&gt;NUL&lt;/code&gt; represents the “null device” (similar to Unix/Linux’s &lt;code&gt;/dev/null&lt;/code&gt;).&lt;/p&gt;
 &lt;p&gt;When the Windows file system API sees you trying to operate a “file” named &lt;code&gt;nul&lt;/code&gt;, it treats it as an operation on this “null device,” rather than a filename with the same name. Therefore, all standard file operations (such as deleting or renaming) fail.&lt;/p&gt;
@@ -148,8 +148,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;rm /mnt/c/your/project/path/nul
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;However, &lt;strong&gt;none of these methods worked for me!&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;Whether it was WSL or Git Bash, when I tried &lt;code&gt;rm nul&lt;/code&gt;, the system reported a &amp;ldquo;No such file or directory&amp;rdquo; error. This left me thinking: the problem seems more complicated than I had imagined.&lt;/p&gt;
-&lt;h2 id=&#34;phase-two-a-flash-of-insight--is-it-multiple-problems-stacking-up&#34;&gt;Phase Two: A Flash of Insight – Is It “Multiple Problems Stacking Up”?
-&lt;/h2&gt;&lt;p&gt;If the &lt;code&gt;nul&lt;/code&gt; file really does exist, why do even the Unix tools say they “cannot find” it?&lt;/p&gt;
+&lt;h2 id=&#34;phase-two-a-flash-of-insight--is-it-multiple-problems-stacking-up&#34;&gt;Phase Two: A Flash of Insight – Is It “Multiple Problems Stacking Up”?&lt;/h2&gt;
+&lt;p&gt;If the &lt;code&gt;nul&lt;/code&gt; file really does exist, why do even the Unix tools say they “cannot find” it?&lt;/p&gt;
 &lt;p&gt;I began to suspect that &lt;strong&gt;the problem isn’t only with the &lt;code&gt;nul&lt;/code&gt; file itself, but also with its “habitat” – the directory where it lives?&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;I immediately opened Git Bash (this was key, because Windows Explorer might not display the anomaly), navigated to the &lt;strong&gt;parent directory&lt;/strong&gt; of the &lt;code&gt;nul&lt;/code&gt; file, and then executed &lt;code&gt;ls -la&lt;/code&gt; (list all files, including hidden ones, and show detailed information).&lt;/p&gt;
 &lt;p&gt;That’s when I finally spotted the “blind spot”:&lt;/p&gt;
@@ -164,8 +164,8 @@
 &lt;li&gt;&lt;strong&gt;Problem B:&lt;/strong&gt; I have an “illegal” directory named &lt;code&gt;&amp;quot;my-app &amp;quot;&lt;/code&gt;.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;When I try &lt;code&gt;rm /path/to/&amp;quot;my-app &amp;quot;/nul&lt;/code&gt;, both the Windows system and the Unix tools are “confused.” The Windows API cannot correctly parse this path containing illegal characters; and while Git Bash or WSL might “see” this illegal directory, they may fail when they try to reach the &lt;code&gt;nul&lt;/code&gt; file inside it, because of the compounded path-parsing problem.&lt;/p&gt;
-&lt;h2 id=&#34;phase-three-cutting-off-the-root--targeting-the-path-eliminating-everything-in-one-go&#34;&gt;Phase Three: Cutting Off the Root – Targeting the Path, Eliminating Everything in One Go
-&lt;/h2&gt;&lt;p&gt;Now that we’ve confirmed it is a double problem of “file path” and “file name,” the solution became clear: &lt;strong&gt;don’t try to delete that &lt;code&gt;nul&lt;/code&gt; file; instead, directly delete that “illegal” parent directory!&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;phase-three-cutting-off-the-root--targeting-the-path-eliminating-everything-in-one-go&#34;&gt;Phase Three: Cutting Off the Root – Targeting the Path, Eliminating Everything in One Go&lt;/h2&gt;
+&lt;p&gt;Now that we’ve confirmed it is a double problem of “file path” and “file name,” the solution became clear: &lt;strong&gt;don’t try to delete that &lt;code&gt;nul&lt;/code&gt; file; instead, directly delete that “illegal” parent directory!&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;My final resolution steps were as follows:&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;Open Git Bash:&lt;/strong&gt; This is the only tool capable of correctly “seeing” and handling these illegal names.&lt;/li&gt;
@@ -220,8 +220,8 @@
         
         <guid>https://ttf248.life/en/p/desktop-boot-loader-failure/</guid>
         <description>&lt;p&gt;In July, on a whim, with nothing better to do over the weekend, I decided to clean out the dust from my desktop PC – it hadn’t been cleaned in four or five years, and there was definitely quite a lot of dust accumulated. After cleaning it, I restarted the system, and everything worked perfectly fine. The computer wasn&amp;rsquo;t turned off regularly; it was left running constantly, with just the monitor switched off. Luckily, my wife came to stay, and she noticed various light sources at night, so she casually turned the computer off.&lt;/p&gt;
-&lt;h2 id=&#34;heatsink&#34;&gt;Heatsink
-&lt;/h2&gt;&lt;p&gt;Originally, I should have been writing articles all day, mixed with reinstalling systems and various things, I forgot about it. The human brain is sometimes so magical. Suddenly remembered today.
+&lt;h2 id=&#34;heatsink&#34;&gt;Heatsink&lt;/h2&gt;
+&lt;p&gt;Originally, I should have been writing articles all day, mixed with reinstalling systems and various things, I forgot about it. The human brain is sometimes so magical. Suddenly remembered today.
 &lt;img src=&#34;https://example.com/weixin_pic_20250717180011_438_45.jpg&#34;
 	
 	
@@ -233,8 +233,8 @@
 	
 &gt;&lt;/p&gt;
 &lt;p&gt;(Note:  I&amp;rsquo;ve replaced the placeholder image URL with a generic example. You should replace this with the actual URL of the image.)&lt;/p&gt;
-&lt;h2 id=&#34;boot-failure&#34;&gt;Boot Failure
-&lt;/h2&gt;&lt;p&gt;Every other day I’d attempt to boot the system, and it would crash with a blue screen, with the error messages changing several times until ultimately it wouldn&amp;rsquo;t boot at all. Thinking it might be a dust issue or that the hard drive installation wasn’t fixed properly, causing it to drop and lose the system boot files, leading to a boot failure. The error message clearly indicated a failed boot loading process. Fortunately, a USB drive could successfully enter the PE system, so I didn&amp;rsquo;t panic and proceeded with a series of operations:&lt;/p&gt;
+&lt;h2 id=&#34;boot-failure&#34;&gt;Boot Failure&lt;/h2&gt;
+&lt;p&gt;Every other day I’d attempt to boot the system, and it would crash with a blue screen, with the error messages changing several times until ultimately it wouldn&amp;rsquo;t boot at all. Thinking it might be a dust issue or that the hard drive installation wasn’t fixed properly, causing it to drop and lose the system boot files, leading to a boot failure. The error message clearly indicated a failed boot loading process. Fortunately, a USB drive could successfully enter the PE system, so I didn&amp;rsquo;t panic and proceeded with a series of operations:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;Replugging the hard drive cables – many drives, primarily the boot drive.&lt;/li&gt;
 &lt;li&gt;Escalating the situation by formatting the system partition and reinstalling.&lt;/li&gt;
@@ -270,8 +270,8 @@ When I purchased the ASUS motherboard, it defaulted to UEFI mode. Over the many 
         <description>&lt;p&gt;The host unexpectedly crashed with a blue screen, preventing it from booting. It’s using UEFI boot format and the system consistently fails to load properly. Switching to an MBR boot format (the older one) allows the system to start normally.&lt;/p&gt;
 &lt;p&gt;Following standard troubleshooting steps, we enabled remote desktop access, and another machine tested successfully – all network components were functioning correctly. Users log in as usual with their Microsoft accounts.&lt;/p&gt;
 &lt;p&gt;However, when attempting to log in via remote desktop, the error message &amp;ldquo;&lt;strong&gt;Login Failed&lt;/strong&gt;&amp;rdquo; appears without any further information.&lt;/p&gt;
-&lt;h2 id=&#34;solution&#34;&gt;Solution
-&lt;/h2&gt;&lt;p&gt;Because this is a system logged in with a Microsoft account, when using Remote Desktop login, it defaults to using the Microsoft account&amp;rsquo;s email address as the username. The system recommends enabling &lt;strong&gt;PIN&lt;/strong&gt; code login.&lt;/p&gt;
+&lt;h2 id=&#34;solution&#34;&gt;Solution&lt;/h2&gt;
+&lt;p&gt;Because this is a system logged in with a Microsoft account, when using Remote Desktop login, it defaults to using the Microsoft account&amp;rsquo;s email address as the username. The system recommends enabling &lt;strong&gt;PIN&lt;/strong&gt; code login.&lt;/p&gt;
 &lt;p&gt;Referring to information found online, the first step is to disable security settings, specifically the &lt;code&gt;To improve security, only allow this device to use Windows Hello sign-in (recommended)&lt;/code&gt; option within the Sign-in Settings.  Disable it.&lt;/p&gt;
 &lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/win11-pro-professional-remote-desktop-login-error-login-failed/20250721235800.png&#34;
 	width=&#34;470&#34;
@@ -288,8 +288,8 @@ When I purchased the ASUS motherboard, it defaulted to UEFI mode. Over the many 
 	
 &gt;&lt;/p&gt;
 &lt;p&gt;The key second step is to restart the system. At this point, you will see the login interface with PIN code login removed and an additional &lt;code&gt;Microsoft Account&lt;/code&gt; option. Select account login and manually enter your username and password.  Now, when attempting remote desktop login again, it works normally.&lt;/p&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://learn.microsoft.com/zh-cn/answers/questions/2191955/question-2191955&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://learn.microsoft.com/zh-cn/answers/questions/2191955/question-2191955&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://learn.microsoft.com/zh-cn/answers/questions/2191955/question-2191955&lt;/a&gt;&lt;/p&gt;</description>
         </item>
         <item>
@@ -300,13 +300,13 @@ When I purchased the ASUS motherboard, it defaulted to UEFI mode. Over the many 
         <guid>https://ttf248.life/en/p/wechat-backup-tool-local-network-recognition-failed/</guid>
         <description>&lt;p&gt;Every once in a while I clear out the data on my phone — photos and WeChat chat logs all get backed up to my computer, and only the chat records I still need are kept on the phone.&lt;/p&gt;
 &lt;p&gt;It used to work fine: I could easily detect that the phone and the desktop were on the same local network and back up the chat logs straight to the computer. Today, everything just fails.&lt;/p&gt;
-&lt;h2 id=&#34;solutions-i-have-tried&#34;&gt;Solutions I Have Tried
-&lt;/h2&gt;&lt;ol&gt;
+&lt;h2 id=&#34;solutions-i-have-tried&#34;&gt;Solutions I Have Tried&lt;/h2&gt;
+&lt;ol&gt;
 &lt;li&gt;The computer connects to WIFI and the phone connects to WIFI; both sit on the same local network, and it still cannot be recognized.&lt;/li&gt;
 &lt;li&gt;The phone turns on a hotspot and the computer connects to the phone&amp;rsquo;s hotspot, and it still cannot be recognized.&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;the-actual-fix&#34;&gt;The Actual Fix
-&lt;/h2&gt;&lt;blockquote&gt;
+&lt;h2 id=&#34;the-actual-fix&#34;&gt;The Actual Fix&lt;/h2&gt;
+&lt;blockquote&gt;
 &lt;p&gt;The desktop is on a wired network while the phone is on a wireless one, and when WeChat backs up and restores, it fails to recognize that this is a local network. I have tested this — the desktop can indeed reach the phone&amp;rsquo;s IP address.&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;p&gt;I figured this was a Tencent product, so I asked Hunyuan whether it had any ideas; what came back wasn&amp;rsquo;t much help. I tossed the question over to Doubao on a whim, and &lt;strong&gt;there was a pleasant surprise&lt;/strong&gt;: it suggested that I might have a lot of virtual networks or a multi-NIC environment locally.&lt;/p&gt;
@@ -320,8 +320,8 @@ When I purchased the ASUS motherboard, it defaulted to UEFI mode. Over the many 
         
         <guid>https://ttf248.life/en/p/102435268-also-belongs-to-the-local-area-network/</guid>
         <description>&lt;p&gt;Continuing from the previous discussion, today we&amp;rsquo;ll be talking about local area network IP addresses. Last time, in order to synchronize code, the server configured a proxy, and the server and the desktop computer in the house were able to connect to the network. Within a local area network, the proxy program was deployed on the desktop, and the server accessed the internet through the proxy. Code synchronization was very slow, so it was abandoned. Half a month later, when verifying the code on the server, the &lt;code&gt;Git&lt;/code&gt; code synchronization failed with a network error. Without much thought, I examined the error message.&lt;/p&gt;
-&lt;h2 id=&#34;incident-scene&#34;&gt;Incident Scene
-&lt;/h2&gt;&lt;blockquote&gt;
+&lt;h2 id=&#34;incident-scene&#34;&gt;Incident Scene&lt;/h2&gt;
+&lt;blockquote&gt;
 &lt;p&gt;fatal: unable to access &amp;lsquo;&lt;a class=&#34;link&#34; href=&#34;https://cnb.cool/ttf248/learn/cpp.git/%27&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://cnb.cool/ttf248/learn/cpp.git/&#39;&lt;/a&gt;: Failed to connect to 10.243.52.68 port 7897 after 7 ms: Couldn&amp;rsquo;t connect to server&lt;/p&gt;
 &lt;/blockquote&gt;
@@ -330,8 +330,8 @@ When I purchased the ASUS motherboard, it defaulted to UEFI mode. Over the many 
 &lt;p&gt;Mental habit: 192.168.x.x is a local area network address.&lt;/p&gt;
 &lt;hr&gt;
 &lt;p&gt;In computer networking, a &lt;strong&gt;Local Area Network (LAN) IP address&lt;/strong&gt; refers to a private IP address used within a local network. These addresses are not directly exposed on the public internet and are primarily used for internal device communication. The &lt;code&gt;10.243.52.68&lt;/code&gt; and &lt;code&gt;192.168.x.x&lt;/code&gt; you mentioned both belong to &lt;strong&gt;private IP address ranges&lt;/strong&gt;, but they belong to different address ranges, and their application scenarios and logical planning also differ. Here&amp;rsquo;s a detailed comparison:&lt;/p&gt;
-&lt;h2 id=&#34;private-ip-address-classification-and-ranges&#34;&gt;&lt;strong&gt;Private IP Address Classification and Ranges&lt;/strong&gt;
-&lt;/h2&gt;&lt;p&gt;According to &lt;a class=&#34;link&#34; href=&#34;https://datatracker.ietf.org/doc/rfc1918/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;private-ip-address-classification-and-ranges&#34;&gt;&lt;strong&gt;Private IP Address Classification and Ranges&lt;/strong&gt;&lt;/h2&gt;
+&lt;p&gt;According to &lt;a class=&#34;link&#34; href=&#34;https://datatracker.ietf.org/doc/rfc1918/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;RFC 1918&lt;/a&gt;, private IP addresses are divided into three major ranges, each suitable for local area networks of different sizes:&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -363,30 +363,30 @@ When I purchased the ASUS motherboard, it defaulted to UEFI mode. Over the many 
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h3 id=&#34;ip-address-resolution-in-your-query&#34;&gt;&lt;strong&gt;IP Address Resolution in Your Query:&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;ip-address-resolution-in-your-query&#34;&gt;&lt;strong&gt;IP Address Resolution in Your Query:&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;10.243.52.68&lt;/code&gt;&lt;/strong&gt;&lt;br&gt;
 Belongs to the &lt;strong&gt;&lt;code&gt;10.0.0.0/8&lt;/code&gt;&lt;/strong&gt; range, a typical address for large private networks, often used in enterprise local area networks or wide area networks (such as internal networks across multiple branches).&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;192.168.x.x&lt;/code&gt;&lt;/strong&gt;&lt;br&gt;
 Belongs to the &lt;strong&gt;&lt;code&gt;192.168.0.0/16&lt;/code&gt;&lt;/strong&gt; range, the most common address for small private networks, widely used in home routers, small offices and similar scenarios.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;key-differences&#34;&gt;&lt;strong&gt;Key Differences&lt;/strong&gt;
-&lt;/h2&gt;&lt;h3 id=&#34;address-space-size&#34;&gt;&lt;strong&gt;Address Space Size&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h2 id=&#34;key-differences&#34;&gt;&lt;strong&gt;Key Differences&lt;/strong&gt;&lt;/h2&gt;
+&lt;h3 id=&#34;address-space-size&#34;&gt;&lt;strong&gt;Address Space Size&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;10.0.0.0/8&lt;/code&gt;&lt;/strong&gt;:&lt;br&gt;
 The address range of this segment is &lt;code&gt;10.0.0.0 ~ 10.255.255.255&lt;/code&gt;, containing &lt;strong&gt;16,777,216 available IP addresses&lt;/strong&gt;, suitable for large networks that need a lot of IP addresses (such as enterprises, schools and data centers).&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;192.168.0.0/16&lt;/code&gt;&lt;/strong&gt;:&lt;br&gt;
 The address range is &lt;code&gt;192.168.0.0 ~ 192.168.255.255&lt;/code&gt;, containing only &lt;strong&gt;65,536 available IP addresses&lt;/strong&gt;, suitable for small networks with fewer devices (a home network, for instance, typically has only a few dozen devices).&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;subnetting-flexibility&#34;&gt;&lt;strong&gt;Subnetting Flexibility&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;subnetting-flexibility&#34;&gt;&lt;strong&gt;Subnetting Flexibility&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;10.0.0.0/8&lt;/code&gt;&lt;/strong&gt;:&lt;br&gt;
 Due to the large address space, it can be further divided into multiple subnets (such as &lt;code&gt;10.1.0.0/16&lt;/code&gt;, &lt;code&gt;10.2.0.0/16&lt;/code&gt;, etc.) through &lt;strong&gt;subnet masks&lt;/strong&gt;, which makes layered management and traffic isolation easy in large networks.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;192.168.0.0/16&lt;/code&gt;&lt;/strong&gt;:&lt;br&gt;
 It typically uses the default subnet mask &lt;code&gt;255.255.0.0&lt;/code&gt;; the need to split subnets is rare, which suits simple, flat network structures.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;common-use-cases&#34;&gt;&lt;strong&gt;Common Use Cases&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;common-use-cases&#34;&gt;&lt;strong&gt;Common Use Cases&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;10.xxx.xxx.xxx&lt;/code&gt;&lt;/strong&gt;:
 &lt;ul&gt;
 &lt;li&gt;Enterprise internal networks: for example, when multiple branches of a multinational company are connected over VPN, each branch can be assigned its own subnet (such as &lt;code&gt;10.1.1.0/24&lt;/code&gt;, &lt;code&gt;10.1.2.0/24&lt;/code&gt;).&lt;/li&gt;
@@ -401,14 +401,14 @@ It typically uses the default subnet mask &lt;code&gt;255.255.0.0&lt;/code&gt;; 
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;isolation-from-the-public-internet&#34;&gt;&lt;strong&gt;Isolation from the Public Internet&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;Both are private addresses and &lt;strong&gt;cannot be accessed directly from the public internet&lt;/strong&gt;; they need &lt;strong&gt;NAT (Network Address Translation)&lt;/strong&gt; or &lt;strong&gt;VPN&lt;/strong&gt; to reach the public internet. But in actual use:&lt;/p&gt;
+&lt;h3 id=&#34;isolation-from-the-public-internet&#34;&gt;&lt;strong&gt;Isolation from the Public Internet&lt;/strong&gt;&lt;/h3&gt;
+&lt;p&gt;Both are private addresses and &lt;strong&gt;cannot be accessed directly from the public internet&lt;/strong&gt;; they need &lt;strong&gt;NAT (Network Address Translation)&lt;/strong&gt; or &lt;strong&gt;VPN&lt;/strong&gt; to reach the public internet. But in actual use:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;The &lt;code&gt;10.&lt;/code&gt; segment is often used in scenarios that require a more complex network architecture (such as multiple subnets and VLAN segmentation).&lt;/li&gt;
 &lt;li&gt;The &lt;code&gt;192.168.&lt;/code&gt; segment, because of its smaller address space, is more suitable for simple plug-and-play networks.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;why-are-you-seeing-addresses-in-the&#34;&gt;&lt;strong&gt;Why are you seeing addresses in the &lt;code&gt;10.&lt;/code&gt; segment?&lt;/strong&gt;
-&lt;/h2&gt;&lt;p&gt;If you find addresses like &lt;code&gt;10.243.52.68&lt;/code&gt; on your local network, the possible reasons include:&lt;/p&gt;
+&lt;h2 id=&#34;why-are-you-seeing-addresses-in-the&#34;&gt;&lt;strong&gt;Why are you seeing addresses in the &lt;code&gt;10.&lt;/code&gt; segment?&lt;/strong&gt;&lt;/h2&gt;
+&lt;p&gt;If you find addresses like &lt;code&gt;10.243.52.68&lt;/code&gt; on your local network, the possible reasons include:&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;An enterprise network environment&lt;/strong&gt;:&lt;br&gt;
 Your company or organization uses the &lt;code&gt;10.&lt;/code&gt; segment as internal IP addresses, to distinguish between different departments or devices (such as servers and office computers).&lt;/li&gt;
@@ -417,8 +417,8 @@ Cloud computing platforms (such as VMware and Docker) often default to using &lt
 &lt;li&gt;&lt;strong&gt;Default configuration of special devices&lt;/strong&gt;:&lt;br&gt;
 Some network devices (such as industrial switches and firewalls) may come with &lt;code&gt;10.&lt;/code&gt; addresses preset by the manufacturer.&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;summary-how-to-choose&#34;&gt;&lt;strong&gt;Summary: How to Choose?&lt;/strong&gt;
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;summary-how-to-choose&#34;&gt;&lt;strong&gt;Summary: How to Choose?&lt;/strong&gt;&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Small networks (home/office)&lt;/strong&gt;: prefer &lt;code&gt;192.168.x.x&lt;/code&gt;, the configuration is simple and sufficient.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Medium and large networks (enterprise/campus)&lt;/strong&gt;: use &lt;code&gt;10.x.x.x&lt;/code&gt; or &lt;code&gt;172.16.x.x&lt;/code&gt;, which makes it easier to split subnets and manage a large number of devices.&lt;/li&gt;
 &lt;/ul&gt;
@@ -431,8 +431,8 @@ Some network devices (such as industrial switches and firewalls) may come with &
         
         <guid>https://ttf248.life/en/p/git-submodule-merge-history-lost/</guid>
         <description>&lt;p&gt;There’s a Git repository locally where submodules were in temporary branches during the initial pull. I made commits on that temporary branch, and then switched back to the &lt;code&gt;main&lt;/code&gt; branch. However, those committed changes seem to be lost and cannot be found within the &lt;code&gt;main&lt;/code&gt; branch. I also can&amp;rsquo;t find any record of that temporary branch.&lt;/p&gt;
-&lt;h2 id=&#34;solutions&#34;&gt;Solutions
-&lt;/h2&gt;&lt;p&gt;After committing to a temporary branch within the Git submodule and switching back to the &lt;code&gt;main&lt;/code&gt; branch, these commits are no longer found. This situation can be resolved by following the steps below:&lt;/p&gt;
+&lt;h2 id=&#34;solutions&#34;&gt;Solutions&lt;/h2&gt;
+&lt;p&gt;After committing to a temporary branch within the Git submodule and switching back to the &lt;code&gt;main&lt;/code&gt; branch, these commits are no longer found. This situation can be resolved by following the steps below:&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;Verify Commit History&lt;/strong&gt;: Navigate to the submodule directory and use &lt;code&gt;reflog&lt;/code&gt; to find the lost commits.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Create a New Branch to Save Commits&lt;/strong&gt;: Create a new branch based on the lost commit.&lt;/li&gt;
@@ -469,8 +469,8 @@ Some network devices (such as industrial switches and firewalls) may come with &
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; ..
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git add path/to/your/submodule
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git commit -m &lt;span class=&#34;s2&#34;&gt;&amp;#34;Update submodule to include new changes&amp;#34;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;key-operational-instructions&#34;&gt;Key Operational Instructions
-&lt;/h2&gt;&lt;ol&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;key-operational-instructions&#34;&gt;Key Operational Instructions&lt;/h2&gt;
+&lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;git reflog&lt;/strong&gt;: Displays the entire history of HEAD, including commits not associated with any branch.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;git checkout -b&lt;/strong&gt;: Creates a new branch from any commit and saves your work.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;git merge/cherry-pick&lt;/strong&gt;: Integrates saved commits into the target branch.&lt;/li&gt;
@@ -489,24 +489,24 @@ Some network devices (such as industrial switches and firewalls) may come with &
 &lt;p&gt;Why not use the optimal solution? This involves multiple project teams, some of which have been live for many years. As we’re a new integration, we can only strive for compatibility.&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;!-- more --&gt;
-&lt;h2 id=&#34;a-series-of-issues&#34;&gt;A Series of Issues
-&lt;/h2&gt;&lt;p&gt;Just from the summary, it might seem like there aren&amp;rsquo;t any problems, but once the system architecture is brought in, a series of issues arise. Immediately after resolving the previous issue, a new one emerged – this problem was caused by the prior one.&lt;/p&gt;
-&lt;h3 id=&#34;unable-to-identify-trading-intervals&#34;&gt;Unable to Identify Trading Intervals
-&lt;/h3&gt;&lt;p&gt;The market phase is defined in &lt;code&gt;protobuf&lt;/code&gt; as 0, but due to incremental push data delivery, the business side cannot effectively identify whether this &amp;lsquo;0&amp;rsquo; represents the default value or a genuine business value.&lt;/p&gt;
+&lt;h2 id=&#34;a-series-of-issues&#34;&gt;A Series of Issues&lt;/h2&gt;
+&lt;p&gt;Just from the summary, it might seem like there aren&amp;rsquo;t any problems, but once the system architecture is brought in, a series of issues arise. Immediately after resolving the previous issue, a new one emerged – this problem was caused by the prior one.&lt;/p&gt;
+&lt;h3 id=&#34;unable-to-identify-trading-intervals&#34;&gt;Unable to Identify Trading Intervals&lt;/h3&gt;
+&lt;p&gt;The market phase is defined in &lt;code&gt;protobuf&lt;/code&gt; as 0, but due to incremental push data delivery, the business side cannot effectively identify whether this &amp;lsquo;0&amp;rsquo; represents the default value or a genuine business value.&lt;/p&gt;
 &lt;p&gt;In simpler terms: Each time a &amp;lsquo;0&amp;rsquo; is received, it’s impossible to determine if it’s the new market phase setting or the &lt;code&gt;protobuf&lt;/code&gt; default value.&lt;/p&gt;
-&lt;h3 id=&#34;introducing-optional&#34;&gt;Introducing Optional
-&lt;/h3&gt;&lt;p&gt;Since protobuf release 3.15, proto3 supports using the optional keyword (just as in proto2) to provide presence information for a scalar field.&lt;/p&gt;
+&lt;h3 id=&#34;introducing-optional&#34;&gt;Introducing Optional&lt;/h3&gt;
+&lt;p&gt;Since protobuf release 3.15, proto3 supports using the optional keyword (just as in proto2) to provide presence information for a scalar field.&lt;/p&gt;
 &lt;p&gt;The group’s communication protocol is based on &lt;code&gt;protobuf&lt;/code&gt;, but due to historical reasons, the version selected was older and did not support the &lt;code&gt;optional&lt;/code&gt; keyword. As you know, because we introduced &lt;code&gt;protobuf&lt;/code&gt; from the ground up, publishing the project as a static library, this resulted in needing to upgrade the entire build chain, which was a very high cost.&lt;/p&gt;
-&lt;h3 id=&#34;gcc-version-issues&#34;&gt;GCC Version Issues
-&lt;/h3&gt;&lt;p&gt;After painstakingly devising a solution, we planned to release two different underlying versions to control the propagation of dependencies for the new &lt;code&gt;protobuf&lt;/code&gt; version as much as possible. However, during compilation, we discovered that the &lt;code&gt;gcc&lt;/code&gt; version was too low and did not support the new features of &lt;code&gt;protobuf&lt;/code&gt;.&lt;/p&gt;
+&lt;h3 id=&#34;gcc-version-issues&#34;&gt;GCC Version Issues&lt;/h3&gt;
+&lt;p&gt;After painstakingly devising a solution, we planned to release two different underlying versions to control the propagation of dependencies for the new &lt;code&gt;protobuf&lt;/code&gt; version as much as possible. However, during compilation, we discovered that the &lt;code&gt;gcc&lt;/code&gt; version was too low and did not support the new features of &lt;code&gt;protobuf&lt;/code&gt;.&lt;/p&gt;
 &lt;p&gt;The commonly used server types in our team are CentOS7 and CentOS8. The default &lt;code&gt;gcc&lt;/code&gt; version on CentOS7 is 4.8, while the default &lt;code&gt;gcc&lt;/code&gt; version on CentOS8 is 8.3. Since the new features of &lt;code&gt;protobuf&lt;/code&gt; require a &lt;code&gt;gcc&lt;/code&gt; version of 7.4 or higher, CentOS7 could not support it.&lt;/p&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://gcc.gnu.org/bugzilla/show_bug.cgi?id=82461&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Bug 82461 - [7 Regression] Temporary required for brace-initializing (non-literal-type) member variable&lt;/a&gt;.&lt;/p&gt;
 &lt;p&gt;Ultimately, after a lot of troubleshooting, we moved the deployments of related services and the compilation server to CentOS8, resolving this issue.&lt;/p&gt;
-&lt;h2 id=&#34;reasonable-enumeration&#34;&gt;Reasonable Enumeration
-&lt;/h2&gt;&lt;p&gt;Reviewing the entire problem, there’s a simpler and more efficient solution: adjust the enumeration definition to start numbering from 1 instead of 0. This effectively distinguishes between default values and business values, avoiding all the aforementioned issues.&lt;/p&gt;
-&lt;h3 id=&#34;why-starting-from-1-is-more-reasonable&#34;&gt;Why Starting from 1 is More Reasonable?
-&lt;/h3&gt;&lt;p&gt;In &lt;code&gt;protobuf&lt;/code&gt;, enum types have a default value fixed to 0. If we define meaningful business values as 0 (e.g., &amp;ldquo;Market Open&amp;rdquo;), in incremental pushes, the business side cannot determine whether the received 0 is a business value or an unset default value. However, if the enum starts from 1, 0 can be reserved for a meaningless default value or “Unknown” state, solving the problem directly.&lt;/p&gt;
+&lt;h2 id=&#34;reasonable-enumeration&#34;&gt;Reasonable Enumeration&lt;/h2&gt;
+&lt;p&gt;Reviewing the entire problem, there’s a simpler and more efficient solution: adjust the enumeration definition to start numbering from 1 instead of 0. This effectively distinguishes between default values and business values, avoiding all the aforementioned issues.&lt;/p&gt;
+&lt;h3 id=&#34;why-starting-from-1-is-more-reasonable&#34;&gt;Why Starting from 1 is More Reasonable?&lt;/h3&gt;
+&lt;p&gt;In &lt;code&gt;protobuf&lt;/code&gt;, enum types have a default value fixed to 0. If we define meaningful business values as 0 (e.g., &amp;ldquo;Market Open&amp;rdquo;), in incremental pushes, the business side cannot determine whether the received 0 is a business value or an unset default value. However, if the enum starts from 1, 0 can be reserved for a meaningless default value or “Unknown” state, solving the problem directly.&lt;/p&gt;
 &lt;p&gt;Recommended Practice:
 When designing &lt;code&gt;protobuf&lt;/code&gt; enums, always define 0 as a meaningless default value (e.g., &lt;code&gt;UNKNOWN&lt;/code&gt; or &lt;code&gt;RESERVED&lt;/code&gt;).
 Assign actual business values starting from 1 to ensure they are distinguished from the default value of 0.&lt;/p&gt;
@@ -521,16 +521,16 @@ Assign actual business values starting from 1 to ensure they are distinguished f
         <guid>https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/</guid>
         <description>&lt;p&gt;Business model: the backend service establishes a connection with the group&amp;rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.&lt;/p&gt;
 &lt;p&gt;Then one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.&lt;/p&gt;
-&lt;h2 id=&#34;field-summary&#34;&gt;Field Summary
-&lt;/h2&gt;&lt;p&gt;I was working late at the office pushing the project along when an alert suddenly popped up in the work group. At first glance I assumed it was the same old problem — most likely a network timeout made the heartbeat fail to send, which then broke the connection. But after digging carefully through the logs, the actual situation turned out to be something else. The backend had sent its authorization login message, yet never received a reply; at the same time the heartbeat packets kept going out, and the other end never answered with a single heartbeat. Digging into the logs surfaced the following key problems:&lt;/p&gt;
+&lt;h2 id=&#34;field-summary&#34;&gt;Field Summary&lt;/h2&gt;
+&lt;p&gt;I was working late at the office pushing the project along when an alert suddenly popped up in the work group. At first glance I assumed it was the same old problem — most likely a network timeout made the heartbeat fail to send, which then broke the connection. But after digging carefully through the logs, the actual situation turned out to be something else. The backend had sent its authorization login message, yet never received a reply; at the same time the heartbeat packets kept going out, and the other end never answered with a single heartbeat. Digging into the logs surfaced the following key problems:&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;No reply to the authorization message:&lt;/strong&gt; most likely the other system was restarting, so the authorization message never got processed in time.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Heartbeat data sent without a successful authorization:&lt;/strong&gt; digging into this, it turned out to be a hole in the program&amp;rsquo;s logic. The check inside the heartbeat function is defective: it only validates the connection state and misses the check on the authorization state.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;The service did not disconnect:&lt;/strong&gt; if it could have disconnected, that would have triggered the reconnection mechanism and the authorization message would have been sent again.&lt;/li&gt;
 &lt;/ol&gt;
 &lt;p&gt;For now, one last pressing question remains — why the service didn&amp;rsquo;t disconnect. Settling it calls for deeper and more painstaking troubleshooting.&lt;/p&gt;
-&lt;h2 id=&#34;analyzing-network-packets&#34;&gt;Analyzing Network Packets
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;tcpdump&lt;/code&gt; is a very powerful packet capture tool and can be used to capture network packets. By analyzing the packets, we can understand the details of the network communication far more directly. Here we can use &lt;code&gt;tcpdump&lt;/code&gt; to capture the packets so that we can analyze them further.&lt;/p&gt;
+&lt;h2 id=&#34;analyzing-network-packets&#34;&gt;Analyzing Network Packets&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;tcpdump&lt;/code&gt; is a very powerful packet capture tool and can be used to capture network packets. By analyzing the packets, we can understand the details of the network communication far more directly. Here we can use &lt;code&gt;tcpdump&lt;/code&gt; to capture the packets so that we can analyze them further.&lt;/p&gt;
 &lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/backend-service-tcp-communication-troubleshooting/20250220151952.png&#34;
 	width=&#34;1126&#34;
 	height=&#34;202&#34;
@@ -546,11 +546,11 @@ Assign actual business values starting from 1 to ensure they are distinguished f
 	
 &gt;&lt;/p&gt;
 &lt;p&gt;Looking at the data in the image, I can see the heartbeat is being sent normally all along; the server on the other side isn&amp;rsquo;t replying with any data, but it does send an &lt;code&gt;ACK&lt;/code&gt;, and that is what keeps the connection from tearing itself down.&lt;/p&gt;
-&lt;h2 id=&#34;common-flag-bit-explanations&#34;&gt;Common Flag Bit Explanations
-&lt;/h2&gt;&lt;p&gt;In the TCP protocol, &lt;code&gt;PSH&lt;/code&gt; (Push) and &lt;code&gt;ACK&lt;/code&gt; (Acknowledgment) are two important flag bits, used to control data transmission and flow acknowledgment respectively. Their roles are as follows:&lt;/p&gt;
+&lt;h2 id=&#34;common-flag-bit-explanations&#34;&gt;Common Flag Bit Explanations&lt;/h2&gt;
+&lt;p&gt;In the TCP protocol, &lt;code&gt;PSH&lt;/code&gt; (Push) and &lt;code&gt;ACK&lt;/code&gt; (Acknowledgment) are two important flag bits, used to control data transmission and flow acknowledgment respectively. Their roles are as follows:&lt;/p&gt;
 &lt;hr&gt;
-&lt;h3 id=&#34;1-psh-push-flag&#34;&gt;&lt;strong&gt;1. PSH (Push Flag)&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;1-psh-push-flag&#34;&gt;&lt;strong&gt;1. PSH (Push Flag)&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;Function:&lt;/strong&gt;&lt;br&gt;
 The &lt;code&gt;PSH&lt;/code&gt; flag is there to &lt;strong&gt;ask the receiver to push the data in its buffer up to the application layer right away&lt;/strong&gt; (rather than waiting for the buffer to fill up). That means that once a segment carrying the &lt;code&gt;PSH&lt;/code&gt; flag arrives, the receiver processes it and hands it over to the application as fast as it can, instead of parking it in the operating system&amp;rsquo;s buffer.&lt;/p&gt;
@@ -572,8 +572,8 @@ The &lt;code&gt;PSH&lt;/code&gt; flag is there to &lt;strong&gt;ask the receiver
 &lt;/li&gt;
 &lt;/ul&gt;
 &lt;hr&gt;
-&lt;h3 id=&#34;2-ack-acknowledgment-flag&#34;&gt;&lt;strong&gt;2. ACK (Acknowledgment Flag)&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;2-ack-acknowledgment-flag&#34;&gt;&lt;strong&gt;2. ACK (Acknowledgment Flag)&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;Function:&lt;/strong&gt;&lt;br&gt;
 The &lt;code&gt;ACK&lt;/code&gt; flag means &lt;strong&gt;that the preceding data segment has been correctly received&lt;/strong&gt;. Every &lt;code&gt;ACK&lt;/code&gt; carries an acknowledgment number (&lt;code&gt;Acknowledgment Number&lt;/code&gt;), which is the sequence number of the next byte expected. It is the core mechanism behind TCP&amp;rsquo;s reliable delivery.&lt;/p&gt;
@@ -595,8 +595,8 @@ The &lt;code&gt;ACK&lt;/code&gt; flag means &lt;strong&gt;that the preceding dat
 &lt;/li&gt;
 &lt;/ul&gt;
 &lt;hr&gt;
-&lt;h3 id=&#34;3-combining-psh-and-ack&#34;&gt;&lt;strong&gt;3. Combining PSH and ACK&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;In a TCP segment, &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; can show up together, commonly in the following scenarios:&lt;/p&gt;
+&lt;h3 id=&#34;3-combining-psh-and-ack&#34;&gt;&lt;strong&gt;3. Combining PSH and ACK&lt;/strong&gt;&lt;/h3&gt;
+&lt;p&gt;In a TCP segment, &lt;code&gt;PSH&lt;/code&gt; and &lt;code&gt;ACK&lt;/code&gt; can show up together, commonly in the following scenarios:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;
 &lt;p&gt;&lt;strong&gt;HTTP request/response:&lt;/strong&gt;&lt;br&gt;
@@ -611,8 +611,8 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
 &lt;/li&gt;
 &lt;/ul&gt;
 &lt;hr&gt;
-&lt;h3 id=&#34;4-related-flags&#34;&gt;&lt;strong&gt;4. Related Flags&lt;/strong&gt;
-&lt;/h3&gt;&lt;table&gt;
+&lt;h3 id=&#34;4-related-flags&#34;&gt;&lt;strong&gt;4. Related Flags&lt;/strong&gt;&lt;/h3&gt;
+&lt;table&gt;
 	&lt;thead&gt;
 			&lt;tr&gt;
 					&lt;th&gt;Flag&lt;/th&gt;
@@ -644,8 +644,8 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
 	&lt;/tbody&gt;
 &lt;/table&gt;
 &lt;hr&gt;
-&lt;h3 id=&#34;summary&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;summary&#34;&gt;&lt;strong&gt;Summary&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;PSH&lt;/strong&gt; is about &lt;strong&gt;getting the data up to the application layer as fast as possible&lt;/strong&gt;, lowering latency.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;ACK&lt;/strong&gt; is about &lt;strong&gt;reliable delivery of the data&lt;/strong&gt;, avoiding packet loss and out-of-order arrival.&lt;/li&gt;
 &lt;/ul&gt;
@@ -658,16 +658,16 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
         
         <guid>https://ttf248.life/en/p/linux-backend-slow-string-processing/</guid>
         <description>&lt;p&gt;In the history of C++ development projects, we utilized a custom protocol for communication, which employed a two-dimensional array pattern. When processing large volumes of data, the protocol required iterating through the arrays and performing serialization operations to generate logs. Due to its low efficiency, this resulted in noticeable lag or stuttering within the system under heavy load, as reported by the business departments.&lt;/p&gt;
-&lt;h2 id=&#34;problem-identification&#34;&gt;Problem Identification
-&lt;/h2&gt;&lt;p&gt;When troubleshooting the issue, we first performed a performance analysis of the system and discovered that CPU utilization increased significantly when processing large amounts of data, and system response times became longer. By analyzing the system logs, we identified numerous serialization operations, which were inefficient when handling two-dimensional arrays, leading to a decline in system performance.&lt;/p&gt;
+&lt;h2 id=&#34;problem-identification&#34;&gt;Problem Identification&lt;/h2&gt;
+&lt;p&gt;When troubleshooting the issue, we first performed a performance analysis of the system and discovered that CPU utilization increased significantly when processing large amounts of data, and system response times became longer. By analyzing the system logs, we identified numerous serialization operations, which were inefficient when handling two-dimensional arrays, leading to a decline in system performance.&lt;/p&gt;
 &lt;p&gt;The &lt;code&gt;pstack&lt;/code&gt; tool captured thread information for the service, pinpointing that the log threads spent most of their time processing string concatenation.&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;This is today’s focus: different accumulation methods have significant efficiency differences. Historically, the code used the &lt;code&gt;+&lt;/code&gt; operator, which frequently creates temporary objects and is very inefficient. You know it&amp;rsquo;s bad, but you don&amp;rsquo;t know &lt;em&gt;how&lt;/em&gt; bad it is.&lt;/p&gt;
 &lt;/blockquote&gt;
-&lt;h2 id=&#34;demo-verification&#34;&gt;Demo Verification
-&lt;/h2&gt;&lt;p&gt;Based on the project code, we extracted the business logic and wrote a simple demo to verify the efficiency issues of string concatenation. We compiled and ran it in &lt;code&gt;Release&lt;/code&gt; mode using the &lt;code&gt;vs2022&lt;/code&gt; compiler under &lt;code&gt;windows&lt;/code&gt; and the &lt;code&gt;gcc8.5&lt;/code&gt; compiler under &lt;code&gt;linux&lt;/code&gt;, comparing the efficiencies.&lt;/p&gt;
-&lt;h3 id=&#34;key-point-explanation&#34;&gt;Key Point Explanation
-&lt;/h3&gt;&lt;p&gt;The project utilized Method Four, and before obtaining test data, readers were encouraged to consider which method was most efficient and which was least efficient. I was quite surprised by the results.&lt;/p&gt;
+&lt;h2 id=&#34;demo-verification&#34;&gt;Demo Verification&lt;/h2&gt;
+&lt;p&gt;Based on the project code, we extracted the business logic and wrote a simple demo to verify the efficiency issues of string concatenation. We compiled and ran it in &lt;code&gt;Release&lt;/code&gt; mode using the &lt;code&gt;vs2022&lt;/code&gt; compiler under &lt;code&gt;windows&lt;/code&gt; and the &lt;code&gt;gcc8.5&lt;/code&gt; compiler under &lt;code&gt;linux&lt;/code&gt;, comparing the efficiencies.&lt;/p&gt;
+&lt;h3 id=&#34;key-point-explanation&#34;&gt;Key Point Explanation&lt;/h3&gt;
+&lt;p&gt;The project utilized Method Four, and before obtaining test data, readers were encouraged to consider which method was most efficient and which was least efficient. I was quite surprised by the results.&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;Method 1 (&lt;code&gt;+=&lt;/code&gt; Concatenation)&lt;/strong&gt;: Directly concatenates each field using &lt;code&gt;+=&lt;/code&gt; into a string.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;Method 2 (&lt;code&gt;std::ostringstream&lt;/code&gt; Concatenation)&lt;/strong&gt;: Uses a stream (&lt;code&gt;std::ostringstream&lt;/code&gt;) to concatenate fields, which is more efficient, especially when dealing with large amounts of data.&lt;/li&gt;
@@ -716,8 +716,8 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----------------------------------------
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Program finished.
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;complete-code&#34;&gt;Complete Code
-&lt;/h2&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;complete-code&#34;&gt;Complete Code&lt;/h2&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;string&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;vector&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;random&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
@@ -913,18 +913,18 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
         
         <guid>https://ttf248.life/en/p/win11-logitech-g431-headphone-driver-installation/</guid>
         <description>&lt;p&gt;Picking up where we left off, I discovered that GitHub had an update, which was a little exciting. The customer service team said the issue with the driver not loading properly was resolved. However, after going through all of this – reinstalling and uninstalling – it still wasn’t working correctly.&lt;/p&gt;
-&lt;h2 id=&#34;background&#34;&gt;Background
-&lt;/h2&gt;&lt;p&gt;Continuing to contact customer service to inquire about a resolution, I was informed that an engineer could provide remote assistance. However, the engineer’s working hours coincided exactly with my own, leaving me with no option but to abandon the effort. Reviewing the documentation from the previous troubleshooting issue, I decided to attempt a manual driver installation.&lt;/p&gt;
-&lt;h2 id=&#34;obtaining-driver-installation-packages&#34;&gt;Obtaining Driver Installation Packages
-&lt;/h2&gt;&lt;p&gt;Logitech does not provide separate driver installation packages for devices. How can I obtain the driver files?&lt;/p&gt;
+&lt;h2 id=&#34;background&#34;&gt;Background&lt;/h2&gt;
+&lt;p&gt;Continuing to contact customer service to inquire about a resolution, I was informed that an engineer could provide remote assistance. However, the engineer’s working hours coincided exactly with my own, leaving me with no option but to abandon the effort. Reviewing the documentation from the previous troubleshooting issue, I decided to attempt a manual driver installation.&lt;/p&gt;
+&lt;h2 id=&#34;obtaining-driver-installation-packages&#34;&gt;Obtaining Driver Installation Packages&lt;/h2&gt;
+&lt;p&gt;Logitech does not provide separate driver installation packages for devices. How can I obtain the driver files?&lt;/p&gt;
 &lt;p&gt;In conjunction with the system image package left over from the previous system reinstallation, we can reinstall the system once in a local virtual machine, and then deploy a clean copy of Ghub in the pure system, inserting the headset device into the virtual machine to find the driver path and copy it out.&lt;/p&gt;
 &lt;p&gt;Relevant paths:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;C:\ProgramData\LGHUB&lt;/li&gt;
 &lt;li&gt;C:\Windows\System32\DriverStore\FileRepository\logi_audio.inf_amd64_010b035044e24be4&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;device-manager&#34;&gt;Device Manager
-&lt;/h2&gt;&lt;p&gt;The focus is on how to find the second path – let’s first briefly outline how to manually manage driver files in a Windows 11 system. This content &lt;strong&gt;is identified using the method of controlling variables by repeatedly plugging and unplugging devices, analyzing device information within Device Manager inside a virtual machine, and identifying three drivers that need to be handled for headphones.&lt;/strong&gt; Two of these drivers are system-provided, while one is provided by Logitech.&lt;/p&gt;
+&lt;h2 id=&#34;device-manager&#34;&gt;Device Manager&lt;/h2&gt;
+&lt;p&gt;The focus is on how to find the second path – let’s first briefly outline how to manually manage driver files in a Windows 11 system. This content &lt;strong&gt;is identified using the method of controlling variables by repeatedly plugging and unplugging devices, analyzing device information within Device Manager inside a virtual machine, and identifying three drivers that need to be handled for headphones.&lt;/strong&gt; Two of these drivers are system-provided, while one is provided by Logitech.&lt;/p&gt;
 &lt;hr&gt;
 &lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/win11-logitech-g431-headphone-driver-installation/20240605073331.png&#34;
 	width=&#34;433&#34;
@@ -958,8 +958,8 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
 	
 &gt;&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;installing-the-driver&#34;&gt;Installing the Driver
-&lt;/h2&gt;&lt;p&gt;In the device manager interface, click: Update driver, then click: Browse my computer to find drivers, and you’ll arrive at the following interface:&lt;/p&gt;
+&lt;h2 id=&#34;installing-the-driver&#34;&gt;Installing the Driver&lt;/h2&gt;
+&lt;p&gt;In the device manager interface, click: Update driver, then click: Browse my computer to find drivers, and you’ll arrive at the following interface:&lt;/p&gt;
 &lt;hr&gt;
 &lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/win11-logitech-g431-headphone-driver-installation/20240605074130.png&#34;
 	width=&#34;528&#34;
@@ -993,10 +993,10 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
 	
 &gt;&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;human-anatomy-device-driven&#34;&gt;Human Anatomy Device-Driven
-&lt;/h2&gt;&lt;p&gt;These driver files are provided by the system. You only need to check if there is an exclamation mark preceding the device driver name. If there is, enter the Driver Selection interface, randomly switch to a different type of driver, and then revert it back to restore normal operation.&lt;/p&gt;
-&lt;h2 id=&#34;completed&#34;&gt;Completed
-&lt;/h2&gt;&lt;p&gt;The microphone volume on the headphones has been restored to normal, and the familiar in-ear functionality has returned.
+&lt;h2 id=&#34;human-anatomy-device-driven&#34;&gt;Human Anatomy Device-Driven&lt;/h2&gt;
+&lt;p&gt;These driver files are provided by the system. You only need to check if there is an exclamation mark preceding the device driver name. If there is, enter the Driver Selection interface, randomly switch to a different type of driver, and then revert it back to restore normal operation.&lt;/p&gt;
+&lt;h2 id=&#34;completed&#34;&gt;Completed&lt;/h2&gt;
+&lt;p&gt;The microphone volume on the headphones has been restored to normal, and the familiar in-ear functionality has returned.
 &lt;img src=&#34;https://ttf248.life/p/win11-logitech-g431-headphone-driver-installation/20240605074823.png&#34;
 	width=&#34;485&#34;
 	height=&#34;739&#34;
@@ -1019,8 +1019,8 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
         
         <guid>https://ttf248.life/en/p/logitech-headphone-driver-installation-failure/</guid>
         <description>&lt;p&gt;If you completely don&amp;rsquo;t understand these things, contacting official customer service first will also avoid wasting several hours.&lt;/p&gt;
-&lt;h2 id=&#34;main-text&#34;&gt;Main Text
-&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220709.png&#34;
+&lt;h2 id=&#34;main-text&#34;&gt;Main Text&lt;/h2&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220709.png&#34;
 	width=&#34;693&#34;
 	height=&#34;489&#34;
 	
@@ -1044,8 +1044,8 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
 &lt;/ul&gt;
 &lt;p&gt;Despite repeatedly trying, the headphone driver always failed to load properly. Today, I finally thought of contacting customer support to inquire about the situation and see if there were any solutions. The customer service representative told me that their servers had recently experienced an issue, causing driver downloads to be abnormal. They are currently working on resolving the problem, asking me not to panic, and promising a solution with the next update.&lt;/p&gt;
 &lt;p&gt;Although the headphone driver issue hasn’t been resolved yet, at least I now know the cause, and I hope the problem can be solved as soon as possible.&lt;/p&gt;
-&lt;h2 id=&#34;mouse-driver-settings&#34;&gt;Mouse Driver Settings
-&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220930.png&#34;
+&lt;h2 id=&#34;mouse-driver-settings&#34;&gt;Mouse Driver Settings&lt;/h2&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220930.png&#34;
 	width=&#34;1024&#34;
 	height=&#34;768&#34;
 	
@@ -1084,8 +1084,8 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
         <description>&lt;p&gt;This article aims to reveal the potential for program crashes when &lt;code&gt;std::map&lt;/code&gt; containers are incorrectly used in C++ programming. Specifically, attempting to access a non-existent key using the bracket operator automatically adds an empty element. We will delve into this misunderstanding and demonstrate its potential risks through example code.&lt;/p&gt;
 &lt;p&gt;Storing simple values poses no problem; however, if you store pointers, issues arise. Because a pointer is an address, and if it&amp;rsquo;s not initialized, the address is undefined, leading to program crashes.&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;full-text&#34;&gt;Full Text
-&lt;/h2&gt;&lt;p&gt;In the C++ standard library, &lt;code&gt;std::map&lt;/code&gt; is an associative container that stores elements in ascending order of keys (key) and provides efficient keyword lookup functionality. However, novice developers sometimes fall into trouble because they misunderstand the behavior of the square bracket operator &lt;code&gt;[]&lt;/code&gt; in &lt;code&gt;std::map&lt;/code&gt;. In fact, when using &lt;code&gt;[]&lt;/code&gt; to access a non-existent key, &lt;code&gt;std::map&lt;/code&gt; inserts a new key-value pair, and the default constructor will be used to initialize the value type corresponding to that key.&lt;/p&gt;
+&lt;h2 id=&#34;full-text&#34;&gt;Full Text&lt;/h2&gt;
+&lt;p&gt;In the C++ standard library, &lt;code&gt;std::map&lt;/code&gt; is an associative container that stores elements in ascending order of keys (key) and provides efficient keyword lookup functionality. However, novice developers sometimes fall into trouble because they misunderstand the behavior of the square bracket operator &lt;code&gt;[]&lt;/code&gt; in &lt;code&gt;std::map&lt;/code&gt;. In fact, when using &lt;code&gt;[]&lt;/code&gt; to access a non-existent key, &lt;code&gt;std::map&lt;/code&gt; inserts a new key-value pair, and the default constructor will be used to initialize the value type corresponding to that key.&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;map&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
@@ -1119,18 +1119,18 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
         <guid>https://ttf248.life/en/p/pstack-troubleshooting-process-hangs/</guid>
         <description>&lt;p&gt;In software development and operations, deadlocked processes are frequently encountered. This situation can lead to performance degradation or service unavailability. This article introduces how to use the pstack tool to troubleshoot deadlocked process issues by analyzing process stack information to identify the root cause and resolve it.&lt;/p&gt;
 &lt;p&gt;Background: A child service within the risk control system experienced a deadlocked state, resulting in the unavailability of the risk control service. Due to the lack of service availability monitoring, the deadlocked process situation was not detected in a timely manner, leading to system unavailability.&lt;/p&gt;
-&lt;h2 id=&#34;text&#34;&gt;Text
-&lt;/h2&gt;&lt;p&gt;A hung process refers to a process that has stopped responding but hasn&amp;rsquo;t exited. This situation can be caused by various reasons, such as deadlocks, resource exhaustion, or exceptions. To resolve these issues, we can use the &lt;code&gt;pstack&lt;/code&gt; tool to analyze the process’s stack information and identify the root cause.&lt;/p&gt;
-&lt;h2 id=&#34;steps&#34;&gt;Steps
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;pstack&lt;/code&gt; is a commonly used tool, often provided alongside &lt;code&gt;gdb&lt;/code&gt; (GNU Debugger). You can install it using the following command:&lt;/p&gt;
+&lt;h2 id=&#34;text&#34;&gt;Text&lt;/h2&gt;
+&lt;p&gt;A hung process refers to a process that has stopped responding but hasn&amp;rsquo;t exited. This situation can be caused by various reasons, such as deadlocks, resource exhaustion, or exceptions. To resolve these issues, we can use the &lt;code&gt;pstack&lt;/code&gt; tool to analyze the process’s stack information and identify the root cause.&lt;/p&gt;
+&lt;h2 id=&#34;steps&#34;&gt;Steps&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;pstack&lt;/code&gt; is a commonly used tool, often provided alongside &lt;code&gt;gdb&lt;/code&gt; (GNU Debugger). You can install it using the following command:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;sudo apt-get install gdb
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Obtain Process ID: First, we need to obtain the process ID (PID) of the zombie process. We can use the &lt;code&gt;ps&lt;/code&gt; command to list all processes and find the PID of the process we want to investigate.&lt;/p&gt;
 &lt;p&gt;Use the &lt;code&gt;pstack&lt;/code&gt; tool to analyze the process stack. Once you have obtained the process ID, you can use the &lt;code&gt;pstack&lt;/code&gt; tool to retrieve the stack information for that process. Run the following command:&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;pstack &amp;lt;PID&amp;gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;This will output the stack information of the process, displaying the sequence of function calls currently being executed. By analyzing this information, you can identify where the process is stuck and subsequently pinpoint the problem.&lt;/p&gt;
 &lt;p&gt;Analyze Stack Information: By examining the stack information, you can find the cause of the process becoming zombie. You may discover deadlock situations, infinite loops, or other abnormal conditions. Take appropriate measures based on the specific situation, such as releasing locks, fixing code logic, etc.&lt;/p&gt;
-&lt;h2 id=&#34;case-study&#34;&gt;Case Study
-&lt;/h2&gt;&lt;p&gt;Simple demo, after the main function starts, a child thread is created and the actual function enters an infinite loop, causing the program to fail to terminate normally and enter a state of false death.&lt;/p&gt;
+&lt;h2 id=&#34;case-study&#34;&gt;Case Study&lt;/h2&gt;
+&lt;p&gt;Simple demo, after the main function starts, a child thread is created and the actual function enters an infinite loop, causing the program to fail to terminate normally and enter a state of false death.&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;cmake_minimum_required&lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;VERSION 3.0.0&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;project&lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;pstack_main VERSION 0.1.0 LANGUAGES C CXX&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
@@ -1187,8 +1187,8 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
         
         <guid>https://ttf248.life/en/p/office-move-server-inaccessible/</guid>
         <description>&lt;p&gt;Administrative notice, office relocation from the second floor to the fifteenth floor – a standard, routine desk move.&lt;/p&gt;
-&lt;h2 id=&#34;design-sense&#34;&gt;Design Sense
-&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/office-move-server-inaccessible/20230311014537.png&#34;
+&lt;h2 id=&#34;design-sense&#34;&gt;Design Sense&lt;/h2&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/office-move-server-inaccessible/20230311014537.png&#34;
 	width=&#34;511&#34;
 	height=&#34;916&#34;
 	
@@ -1202,19 +1202,19 @@ After the client types a command, it sends a data segment carrying &lt;code&gt;P
 		data-flex-basis=&#34;133px&#34;
 	
 &gt;&lt;/p&gt;
-&lt;h2 id=&#34;migration&#34;&gt;Migration
-&lt;/h2&gt;&lt;p&gt;Closing up shop, packing everything away, a familiar route, a new workstation – adjusting computer cabling, finding a comfortable posture to start working.
+&lt;h2 id=&#34;migration&#34;&gt;Migration&lt;/h2&gt;
+&lt;p&gt;Closing up shop, packing everything away, a familiar route, a new workstation – adjusting computer cabling, finding a comfortable posture to start working.
 (ÒωÓױ)! – Connecting the network cable, the servers frequently used by the team were inaccessible. I tried switching to wireless networking, and access was normal again.&lt;/p&gt;
 &lt;p&gt;Initially, I thought it was a problem with the server’s IP address range settings. The wired network at the new workstation wasn&amp;rsquo;t included in the firewall configuration list. After contacting IT colleagues to adjust it, the issue was resolved. This IP address range wasn’t just for one server; when trying to access other servers, they were all functioning normally. Gradually, I began to feel confused? Let professional people handle professional matters – eventually, the operations department colleague identified that this server had &lt;code&gt;docker&lt;/code&gt; deployed, and the default network of the &lt;code&gt;docker0&lt;/code&gt; service conflicted with the wired network configuration of the office, causing data packets sent to it to not receive responses and being routed to the &lt;code&gt;docker&lt;/code&gt; service.&lt;/p&gt;
 &lt;p&gt;Other servers didn’t have the &lt;code&gt;docker&lt;/code&gt; service deployed, so only this one was affected. I frequently used it, and occasionally used containers to deploy some testing services – I never expected to encounter such a scenario. Later, thinking about it in detail, since the entire group was located within the same office building, IT colleagues divided IP address ranges using addresses starting with &lt;code&gt;172&lt;/code&gt;, which wasn’t unusual.&lt;/p&gt;
-&lt;h2 id=&#34;docker0&#34;&gt;docker0
-&lt;/h2&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# vim /etc/docker/daemon.json&lt;/span&gt;
+&lt;h2 id=&#34;docker0&#34;&gt;docker0&lt;/h2&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# vim /etc/docker/daemon.json&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;s2&#34;&gt;&amp;#34;bip&amp;#34;&lt;/span&gt;:&lt;span class=&#34;s2&#34;&gt;&amp;#34;172.200.0.1/24&amp;#34;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;Restart the service and switch to the new network; the server recovers normal access.&lt;/p&gt;
-&lt;h2 id=&#34;references&#34;&gt;References
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://yeasy.gitbook.io/docker_practice/advanced_network/docker0&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;references&#34;&gt;References&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://yeasy.gitbook.io/docker_practice/advanced_network/docker0&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Docker from Beginner to Advanced - docker0&lt;/a&gt;&lt;/p&gt;
 </description>
         </item>

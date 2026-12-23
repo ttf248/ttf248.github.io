@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/ja/post-history/837c2ea7f59e6f0301b2/014d98495108316899811ac3b7d474801fcc23a9/'>
 
-<link rel="stylesheet" href="/scss/style.min.d3a6e97b53fdcbccd959613ea7ef2ccf6da804658861bb3c5771c0fcb717d78f.css"><meta property='og:title' content="C++関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題">
+<link rel="stylesheet" href="/scss/style.min.278b48ac7ce776bc739c0dc5906380e1132cce60c422ea47b2586dd034fb493a.css"><meta property='og:title' content="C++関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題">
 <meta property='og:description' content="設計行情 SDK、針對不同的回呼函數實現方式，進行了一次耗時的測試。近期在看 C++ 函數編程，當函數變成了一等公民，在程式內部流轉，耗時有什么不同？\n前文連結：编译器、回调函数、性能测试 leimao 大佬刚好也做了类似的測試，借代码一用。\n">
 <meta property='og:url' content='https://ttf248.life/ja/post-history/837c2ea7f59e6f0301b2/014d98495108316899811ac3b7d474801fcc23a9/'>
 <meta property='og:site_name' content='向叔の手帳'>
@@ -28,7 +28,7 @@
           gtag('js', new Date());
           gtag('config', 'G-73CVP7MPC8');
         }
-      </script><link rel="stylesheet" href="/scss/rich-content.min.2ff3319a1cb173cc6972dcd707b8edc0d27341086faa4d85bc851ad5cff9ab68.css" integrity="sha256-L/Mxmhyxc8xpctzXB7jtwNJzQQhvqk2FvIUa1c/5q2g=">
+      </script><link rel="stylesheet" href="/scss/rich-content.min.6b59761dd421d3977892a8759e6d4467fc76b53a24e88d961b8357a3e810d378.css" integrity="sha256-a1l2HdQh05d4kqh1nm1EZ/x2tTok6I2WG4NXo&#43;gQ03g=">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/ja/","name":"向叔の手帳","position":1},{"@type":"ListItem","item":"https://ttf248.life/ja/post-history/837c2ea7f59e6f0301b2/014d98495108316899811ac3b7d474801fcc23a9/","name":"C++関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2024-01-24T14:11:33+08:00","datePublished":"2024-01-24T14:11:33+08:00","headline":"C++関数呼び出しのオーバーヘッド時間 / 関数呼び出し時のパフォーマンスに関する問題","inLanguage":"ja","mainEntityOfPage":"https://ttf248.life/ja/post-history/837c2ea7f59e6f0301b2/014d98495108316899811ac3b7d474801fcc23a9/"}</script><meta name="robots" content="noindex"></head>
 <body class="article-page post-history-page">
     <script>
@@ -659,18 +659,18 @@
     <p>設計行情 SDK、針對不同的回呼函數實現方式，進行了一次耗時的測試。近期在看 C++ 函數編程，當函數變成了一等公民，在程式內部流轉，耗時有什么不同？</p>
 <p>前文連結：<a class="link" href="/ja/p/compiler-callback-performance-testing/">编译器、回调函数、性能测试</a>
 <code>leimao</code> 大佬刚好也做了类似的測試，借代码一用。</p>
-<h2 id="本文">本文
-</h2><p>実行プラットフォームは引き続き、当社の旧友である <a class="link" href="https://wandbox.org/">https://wandbox.org/</a> です。</p>
-<h2 id="本文-1">本文
-</h2><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;cassert&gt;</span><span class="cp">
+<h2 id="本文">本文</h2>
+<p>実行プラットフォームは引き続き、当社の旧友である <a class="link" href="https://wandbox.org/">https://wandbox.org/</a> です。</p>
+<h2 id="本文-1">本文</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;cassert&gt;</span><span class="cp">
 </span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;chrono&gt;</span><span class="cp">
 </span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;functional&gt;</span><span class="cp">
 </span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;iostream&gt;</span><span class="cp">
 </span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;vector&gt;</span><span class="cp">
 </span></span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">add_one</span><span class="p">(</span><span class="kt">int</span> <span class="n">input</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">input</span> <span class="o">+</span> <span class="mi">1</span><span class="p">;</span> <span class="p">}</span>
-</span></span></code></pre></div><h2 id="本文-2">本文
-</h2><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">add_one</span><span class="p">(</span><span class="kt">int</span> <span class="n">input</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">input</span> <span class="o">+</span> <span class="mi">1</span><span class="p">;</span> <span class="p">}</span>
+</span></span></code></pre></div><h2 id="本文-2">本文</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">add_one</span><span class="p">(</span><span class="kt">int</span> <span class="n">input</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">input</span> <span class="o">+</span> <span class="mi">1</span><span class="p">;</span> <span class="p">}</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="kt">bool</span> <span class="nf">validate_vector_add_one</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span> <span class="k">const</span><span class="o">&amp;</span> <span class="n">input_vector</span><span class="p">,</span>
 </span></span><span class="line"><span class="cl">                             <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span> <span class="k">const</span><span class="o">&amp;</span> <span class="n">output_vector</span><span class="p">)</span>
@@ -690,8 +690,8 @@
 <p>この関数は、入力ベクトルと出力ベクトルの両方を引数として受け取り、入力ベクトルの各要素に1を加算したものが、出力ベクトルに対応する要素と等しいかどうかを検証します。  もし等しくない場合は <code>false</code> を返し、そうでなければ <code>true</code> を返します。</p>
 <p>入力ベクトル: 整数値のベクタ
 出力ベクトル: 整数値のベクタ</p>
-<h2 id="正文">正文
-</h2><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">reset_vector</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span> <span class="n">input_vector</span><span class="p">)</span>
+<h2 id="正文">正文</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">reset_vector</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span> <span class="n">input_vector</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="n">size_t</span> <span class="n">i</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">input_vector</span><span class="p">.</span><span class="n">size</span><span class="p">();</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
@@ -718,8 +718,8 @@ Func const func)
 {
 output = func(input);
 }</p>
-<h2 id="本文-3">本文
-</h2><p>template <typename T>
+<h2 id="本文-3">本文</h2>
+<p>template <typename T>
 void unitary_function_pass_by_std_function_value(T&amp; output, T const&amp; input,
 std::function&lt;T(T)&gt; const func)
 {
@@ -731,8 +731,8 @@ T&amp; output, T const&amp; input, std::function&lt;T(T)&gt; const&amp; func)
 {
 output = func(input);
 }</p>
-<h2 id="本文-4">本文
-</h2><p>template <typename T>
+<h2 id="本文-4">本文</h2>
+<p>template <typename T>
 void unitary_function_pass_by_function_pointer(T&amp; output, T const&amp; input,
 T (*func)(T))
 {
@@ -747,21 +747,21 @@ std::vector&lt;int&gt; input_vector(num_elements, 0);
 std::vector&lt;int&gt; output_vector(num_elements, 0);
 </code></pre>
 <p>}</p>
-<h2 id="本文-5">本文
-</h2><p>auto lambda_function_add_one = [](int const&amp; input) -&gt; int
+<h2 id="本文-5">本文</h2>
+<p>auto lambda_function_add_one = [](int const&amp; input) -&gt; int
 {
 return input + 1;
 };
 std::function&lt;int(int)&gt; const std_function_add_one(lambda_function_add_one);</p>
-<h2 id="正文-1">正文
-</h2><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;関数ポインタのサイズ: &#34;</span> <span class="o">&lt;&lt;</span> <span class="k">sizeof</span><span class="p">(</span><span class="o">&amp;</span><span class="n">add_one</span><span class="p">)</span>
+<h2 id="正文-1">正文</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c++" data-lang="c++"><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;関数ポインタのサイズ: &#34;</span> <span class="o">&lt;&lt;</span> <span class="k">sizeof</span><span class="p">(</span><span class="o">&amp;</span><span class="n">add_one</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;std::functionポインタのサイズ: &#34;</span>
 </span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="k">sizeof</span><span class="p">(</span><span class="o">&amp;</span><span class="n">std_function_add_one</span><span class="p">)</span> <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;std::functionオブジェクトのサイズ: &#34;</span> <span class="o">&lt;&lt;</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">std_function_add_one</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
-</span></span></code></pre></div><h2 id="正文-2">正文
-</h2><p>// 関数を頻繁に簡単に呼び出す。
+</span></span></code></pre></div><h2 id="正文-2">正文</h2>
+<p>// 関数を頻繁に簡単に呼び出す。
 // コンパイラはコンパイル時にどの関数を呼び出せばよいかを知っており、
 // コードを最適化できる。
 // これが最も良いパフォーマンスである。
@@ -783,14 +783,14 @@ std::chrono::steady_clock::time_point const time_end_vanilla{</p>
 </span></span><span class="line"><span class="cl">    float const latency_vanilla{time_elapsed_vanilla /
 </span></span><span class="line"><span class="cl">                                static_cast&lt;float&gt;(num_elements)};
 </span></span></code></pre></div><p>機械学習</p>
-<h2 id="本文-6">本文
-</h2><p>static_cast<float>(num_elements)};
+<h2 id="本文-6">本文</h2>
+<p>static_cast<float>(num_elements)};
 std::cout &laquo; &ldquo;Latency Pass Vanilla: &quot; &laquo; latency_vanilla &laquo; &quot; ns&rdquo;
 &laquo; std::endl;
 assert(validate_vector_add_one(input_vector, output_vector));
 reset_vector(output_vector);</p>
-<h2 id="正文-3">正文
-</h2><p>// 時々、コンパイル時に呼び出す関数を知らないことがあります。
+<h2 id="正文-3">正文</h2>
+<p>// 時々、コンパイル時に呼び出す関数を知らないことがあります。
 // std::function を使用して、関数を引数として渡すことができます。
 // この場合は、std::function を値で渡します。
 // std::function のサイズが 32 バイトであるため、値で渡すと
@@ -798,8 +798,8 @@ reset_vector(output_vector);</p>
 std::chrono::steady_clock::time_point const
 time_start_pass_by_std_function_value{std::chrono::steady_clock::now()};
 for (size_t i{0}; i &lt; num_elements; ++i)</p>
-<h2 id="本文-7">本文
-</h2><p>for (size_t i{0}; i &lt; num_elements; ++i)
+<h2 id="本文-7">本文</h2>
+<p>for (size_t i{0}; i &lt; num_elements; ++i)
 {
 unitary_function_pass_by_std_function_value(
 output_vector.at(i), input_vector.at(i), std_function_add_one);
@@ -809,8 +809,8 @@ time_end_pass_by_std_function_value{std::chrono::steady_clock::now()};
 auto const time_elapsed_pass_by_std_function_value{
 std::chrono::duration_cast<a class="link" href="#ZgotmplZ">std::chrono::nanoseconds</a>(
 time_end_pass_by_std_function_value -</p>
-<h2 id="正文-4">正文
-</h2><p>time_end_pass_by_std_function_value - time_start_pass_by_std_function_value)
+<h2 id="正文-4">正文</h2>
+<p>time_end_pass_by_std_function_value - time_start_pass_by_std_function_value)
 .count()};
 float const latency_pass_by_std_function_value{
 time_elapsed_pass_by_std_function_value /
@@ -819,14 +819,14 @@ std::cout &laquo; &ldquo;Latency Pass By Std Function Value: &quot;
 &laquo; latency_pass_by_std_function_value &laquo; &quot; ns&rdquo; &laquo; std::endl;
 assert(validate_vector_add_one(input_vector, output_vector));
 reset_vector(output_vector);</p>
-<h2 id="本文-8">本文
-</h2><p>// std::function を値渡しする代わりに、参照（ポインタ）で渡すことができます。この場合、オブジェクトのコピーは排除されます。 値渡しする std::function よりもパフォーマンスが優れています。ただし、依然として通常のやり方ほど高速ではありません。
+<h2 id="本文-8">本文</h2>
+<p>// std::function を値渡しする代わりに、参照（ポインタ）で渡すことができます。この場合、オブジェクトのコピーは排除されます。 値渡しする std::function よりもパフォーマンスが優れています。ただし、依然として通常のやり方ほど高速ではありません。
 std::chrono::steady_clock::time_point const
 time_start_pass_by_std_function_reference{
 std::chrono::steady_clock::now()};
 for (size_t i{0}; i &lt; num_elements; ++i)</p>
-<h2 id="正文-5">正文
-</h2><p><code>std::chrono::steady_clock::now()</code>};
+<h2 id="正文-5">正文</h2>
+<p><code>std::chrono::steady_clock::now()</code>};
 for (size_t i{0}; i &lt; num_elements; ++i)
 {
 unitary_function_pass_by_std_function_reference(
@@ -837,26 +837,26 @@ time_end_pass_by_std_function_reference{
 std::chrono::steady_clock::now()};
 auto const time_elapsed_pass_by_std_function_reference{
 std::chrono::duration_cast<a class="link" href="#ZgotmplZ">std::chrono::nanoseconds</a>(</p>
-<h2 id="正文-6">正文
-</h2><p><code>std::chrono::duration_cast&lt;std::chrono::nanoseconds&gt;( time_end_pass_by_std_function_reference - time_start_pass_by_std_function_reference)</code>
+<h2 id="正文-6">正文</h2>
+<p><code>std::chrono::duration_cast&lt;std::chrono::nanoseconds&gt;( time_end_pass_by_std_function_reference - time_start_pass_by_std_function_reference)</code>
 .count()};
 float const latency_pass_by_std_function_reference{
 time_elapsed_pass_by_std_function_reference /
 static_cast<float>(num_elements)};
 std::cout &laquo; &ldquo;Latency Pass By Std Function Reference: &quot;
 &laquo; latency_pass_by_std_function_reference &laquo; &quot; ns&rdquo; &laquo; std::endl;</p>
-<h2 id="本文-9">本文
-</h2><p>&laquo; latency_pass_by_std_function_reference &laquo; &quot; ns&quot; &laquo; std::endl;
+<h2 id="本文-9">本文</h2>
+<p>&laquo; latency_pass_by_std_function_reference &laquo; &quot; ns&quot; &laquo; std::endl;
 assert(validate_vector_add_one(input_vector, output_vector));
 reset_vector(output_vector);</p>
-<h2 id="正文-7">正文
-</h2><p>// <code>std::function</code> は、関数ポインタ、呼び出し可能オブジェクト、ラムダ関数をラップするための汎用的なものです。
+<h2 id="正文-7">正文</h2>
+<p>// <code>std::function</code> は、関数ポインタ、呼び出し可能オブジェクト、ラムダ関数をラップするための汎用的なものです。
 // 汎用性があるため、関数ポインタほど効率的ではありません。この場合は、関数ポインタを関数に渡します。
 // <code>std::function</code> を参照で渡すよりもパフォーマンスが向上します。
 std::chrono::steady_clock::time_point const
 time_start_pass_by_function_pointer{std::chrono::steady_clock::now()};</p>
-<h2 id="本文-10">本文
-</h2><p>time_start_pass_by_function_pointer{std::chrono::steady_clock::now()};
+<h2 id="本文-10">本文</h2>
+<p>time_start_pass_by_function_pointer{std::chrono::steady_clock::now()};
 for (size_t i{0}; i &lt; num_elements; ++i)
 {
 unitary_function_pass_by_function_pointer(output_vector.at(i),
@@ -876,12 +876,12 @@ auto const time_elapsed_pass_by_function_pointer{</p>
 </span></span><span class="line"><span class="cl">        <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">float</span><span class="o">&gt;</span><span class="p">(</span><span class="n">num_elements</span><span class="p">)};</span>
 </span></span><span class="line"><span class="cl">    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">&#34;Latency Pass By Function Pointer: &#34;</span>
 </span></span><span class="line"><span class="cl">              <span class="o">&lt;&lt;</span> <span class="n">latency_pass_by_function_pointer</span> <span class="o">&lt;&lt;</span> <span class="s">&#34; ns&#34;</span> <span class="o">&lt;&lt;</span> <span class="n">std</span><span class="o">::</span><span class="n">endl</span><span class="p">;</span>
-</span></span></code></pre></div><h2 id="本文-11">本文
-</h2><p>&laquo; latency_pass_by_function_pointer &laquo; &quot; ns&quot; &laquo; std::endl;
+</span></span></code></pre></div><h2 id="本文-11">本文</h2>
+<p>&laquo; latency_pass_by_function_pointer &laquo; &quot; ns&quot; &laquo; std::endl;
 assert(validate_vector_add_one(input_vector, output_vector));
 reset_vector(output_vector);</p>
-<h2 id="本文-12">本文
-</h2><p>// ラムダ関数を関数に渡すことも可能です。
+<h2 id="本文-12">本文</h2>
+<p>// ラムダ関数を関数に渡すことも可能です。
 // コンパイラはコンパイル時に呼び出す関数を知り、
 // コードを最適化できます。std::functionを参照渡しするよりもパフォーマンスも優れています。
 std::chrono::steady_clock::time_point const
@@ -889,8 +889,8 @@ time_start_pass_by_lambda_function{std::chrono::steady_clock::now()};
 for (size_t i{0}; i &lt; num_elements; ++i)
 {
 unitary_function_pass_by_lambda_function(</p>
-<h2 id="本文-13">本文
-</h2><p>for (size_t i{0}; i &lt; num_elements; ++i)
+<h2 id="本文-13">本文</h2>
+<p>for (size_t i{0}; i &lt; num_elements; ++i)
 {
 unitary_function_pass_by_lambda_function(
 output_vector.at(i), input_vector.at(i), lambda_function_add_one);
@@ -900,8 +900,8 @@ time_end_pass_by_lambda_function{std::chrono::steady_clock::now()};
 auto const time_elapsed_pass_by_lambda_function{
 std::chrono::duration_cast<a class="link" href="#ZgotmplZ">std::chrono::nanoseconds</a>(
 time_end_pass_by_lambda_function -</p>
-<h2 id="正文-8">正文
-</h2><p>time_end_pass_by_lambda_function - time_start_pass_by_lambda_function)
+<h2 id="正文-8">正文</h2>
+<p>time_end_pass_by_lambda_function - time_start_pass_by_lambda_function)
 .count()};
 float const latency_pass_by_lambda_function{
 time_elapsed_pass_by_lambda_function /
@@ -910,8 +910,8 @@ std::cout &laquo; &ldquo;Latency Pass By Lambda Function: &quot;
 &laquo; latency_pass_by_lambda_function &laquo; &quot; ns&rdquo; &laquo; std::endl;
 assert(validate_vector_add_one(input_vector, output_vector));
 reset_vector(output_vector);</p>
-<h2 id="本文-14">本文
-</h2><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-shell" data-lang="shell"><span class="line"><span class="cl"><span class="c1"># チーム全体の最適化 (O2) を有効にし、コンパイルには gcc13 を選択しました。gcc のバージョンが異なる場合、性能と時間の違いはわずかに異なりますが、バージョンが高いほど lambda の効果が良いです。</span>
+<h2 id="本文-14">本文</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-shell" data-lang="shell"><span class="line"><span class="cl"><span class="c1"># チーム全体の最適化 (O2) を有効にし、コンパイルには gcc13 を選択しました。gcc のバージョンが異なる場合、性能と時間の違いはわずかに異なりますが、バージョンが高いほど lambda の効果が良いです。</span>
 </span></span><span class="line"><span class="cl">関数のポインタのサイズ: <span class="m">8</span> バイト
 </span></span><span class="line"><span class="cl">std::function ポインタのサイズ: <span class="m">8</span> バイト
 </span></span><span class="line"><span class="cl">std::function オブジェクトのサイズ: <span class="m">32</span> バイト
@@ -920,8 +920,8 @@ reset_vector(output_vector);</p>
 </span></span><span class="line"><span class="cl">std::function リファレンスでパスするレイテンシ: 1.36 ns
 </span></span><span class="line"><span class="cl">ポインタで関数をパスするレイテンシ: 0.396 ns
 </span></span><span class="line"><span class="cl">ラムダ関数でパスするレイテンシ: 0.44 ns
-</span></span></code></pre></div><h2 id="参考文献">参考文献
-</h2><p><a class="link" href="https://leimao.github.io/blog/CPP-Function-Call-Performance/">https://leimao.github.io/blog/CPP-Function-Call-Performance/</a></p>
+</span></span></code></pre></div><h2 id="参考文献">参考文献</h2>
+<p><a class="link" href="https://leimao.github.io/blog/CPP-Function-Call-Performance/">https://leimao.github.io/blog/CPP-Function-Call-Performance/</a></p>
 
 </section>
 
@@ -959,7 +959,7 @@ reset_vector(output_vector);</p>
         <small data-article-reading-remaining data-template="残り約 #MINUTES 分">残り約 4 分</small>
     </div>
 </dialog>
-<script src="/ts/article-tools.c7384004c5910930100a9abe87871348a9f1b32c5446117131b03ccaaef28eff.js" integrity="sha256-xzhABMWRCTAQCpq&#43;h4cTSKnxsyxURhFxMbA8yq7yjv8=" defer></script>
+<script src="/ts/article-tools.7030a63ded2a90a87ff8a121dfaeea8e92f426285c90efcc291ee1f799f8f162.js" integrity="sha256-cDCmPe0qkKh/&#43;KEh367qjpL0JihckO/MKR7h95n48WI=" defer></script>
 <script src="/ts/table-fit.7a901fe93e400b4cdb34903e3a095f07e2dcabf8a41a6a7f94edd799e604a4c5.js" integrity="sha256-epAf6T5AC0zbNJA&#43;OglfB&#43;Lcq/ikGmp/lO3XmeYEpMU=" defer></script>
 <template data-ui-icon="copy"><svg class="ui-icon ui-icon--copy" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"></path><path d="M5 15H4V4h11v1"></path></svg>
 </template>
@@ -1015,17 +1015,7 @@ reset_vector(output_vector);</p>
                 crossorigin="anonymous"
                 
             ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
-<script>
-    (function () {
-        const customFont = document.createElement('link');
-        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
 
-        customFont.type = "text/css";
-        customFont.rel = "stylesheet";
-
-        document.head.appendChild(customFont);
-    }());
-</script>
-<script src="/ts/site-shell.118df86421b33277b2f467e303f31c04ea785bb8013b747d39b2e0ffa29b3830.js" integrity="sha256-EY34ZCGzMney9GfjA/McBOp4W7gBO3R9ObLg/6KbODA=" defer></script>
+<script src="/ts/site-shell.04d8df92142d18755c953c87915dda520d3bf02e2f4842b0dd71e6cc4707eacb.js" integrity="sha256-BNjfkhQtGHVclTyHkV3aUg078C4vSEKw3XHmzEcH6ss=" defer></script>
 </body>
 </html>

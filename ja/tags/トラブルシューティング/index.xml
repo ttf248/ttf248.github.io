@@ -15,8 +15,8 @@
         <description>&lt;p&gt;ある C++ の問題は、とくに人を迷わせます。&lt;code&gt;unordered_map::find&lt;/code&gt; は確かにヒットしているし、&lt;code&gt;it-&amp;gt;first&lt;/code&gt; も合っているのに、&lt;code&gt;it-&amp;gt;second&lt;/code&gt; の中身を見ると、別の key のデータに変わっているように見える――この種の現象は、とかく容器そのものを疑わせてしまうのです。&lt;/p&gt;
 &lt;p&gt;第一反応としては、map が壊れた、あるいは hash の衝突でデータが乱れた、という疑いが浮かぶかもしれません。ただし &lt;code&gt;unordered_map&lt;/code&gt; ほど魔法の呪文があるわけではありません。検索がヒットしたのに key と value が合わなくなるとき、より多い原因は容器の失霊ではなく、value を更新するときにすでに書き先を間違えていたことです。&lt;/p&gt;
 &lt;p&gt;ここで記録しておきたいのは、関数内部の &lt;code&gt;static lambda&lt;/code&gt; が最初の初期化で &lt;code&gt;[&amp;amp;]&lt;/code&gt; によって &lt;code&gt;current_input&lt;/code&gt; が参照しているオブジェクトを捕まえた、という点です。クロージャは以後の呼び出しで再利用されますが、キャプチャが結び直されることはありません。以降の入力オブジェクトが別物でも、依然として最初の呼び出しのオブジェクトを読みます。オブジェクトが生きている間は古いデータの書き込みになり、オブジェクトが破棄されたあとに触れたときだけ、ダングリング参照となって未定義動作が発生します。&lt;/p&gt;
-&lt;h2 id=&#34;まず最適化に見える小さな操作から&#34;&gt;まず、最適化に見える小さな操作から
-&lt;/h2&gt;&lt;p&gt;問題のあるコードは、おおよそ次の形です：&lt;/p&gt;
+&lt;h2 id=&#34;まず最適化に見える小さな操作から&#34;&gt;まず、&lt;wbr&gt;最適化に見える小さな操作から&lt;/h2&gt;
+&lt;p&gt;問題のあるコードは、おおよそ次の形です：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;static&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;        &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;price&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
@@ -37,8 +37,8 @@
 &lt;p&gt;&lt;code&gt;UpdateCache&lt;/code&gt; を最初に呼んだとき、&lt;code&gt;patch&lt;/code&gt; が初期化されます。C++ の参照キャプチャの規則に従うと、クロージャ内の &lt;code&gt;current_input&lt;/code&gt; は、最初の呼び出しで引数が参照していた &lt;code&gt;Tick&lt;/code&gt; オブジェクトを指します。関数引数という参照変数そのものをクロージャに格納したわけではありません。以降の呼び出しでも再束縛は行われません。&lt;/p&gt;
 &lt;p&gt;関数が戻ったあと、最初に渡された &lt;code&gt;Tick&lt;/code&gt; オブジェクトが生きているかどうかは、呼び出し側のオブジェクトの寿命次第です。二回目の呼び出しでも &lt;code&gt;patch&lt;/code&gt; は最初に渡されたオブジェクトを読みます。生きていれば更新には古い入力が使われ、破棄済みなら、触れた時点で未定義動作になります。C++ 作業草案では、参照キャプチャされた参照を odr-use したときの式は、その参照が束縛しているエンティティを指すと明記されています。&lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;C++ 作業草案：Lambda captures&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id=&#34;なぜ現象が-map-の検索ミスに見えるのか&#34;&gt;なぜ現象が map の検索ミスに見えるのか
-&lt;/h2&gt;&lt;p&gt;この bug の惑わしいところは、&lt;code&gt;find&lt;/code&gt; がずっと正しい可能性があることです。&lt;/p&gt;
+&lt;h2 id=&#34;なぜ現象が-map-の検索ミスに見えるのか&#34;&gt;なぜ現象が map の検索ミスに見えるのか&lt;/h2&gt;
+&lt;p&gt;この bug の惑わしいところは、&lt;code&gt;find&lt;/code&gt; がずっと正しい可能性があることです。&lt;/p&gt;
 &lt;p&gt;現在の入力の &lt;code&gt;symbol&lt;/code&gt; で map を引くと、正しい iterator が取れます。この段階では容器は間違っていません。誤りが起きるのはそのあとの更新関数の中です。読み込まれる &lt;code&gt;current_input.price&lt;/code&gt; と &lt;code&gt;current_input.volume&lt;/code&gt; は依然として最初の呼び出しのオブジェクト由来で、そのオブジェクトの寿命が終わっていれば、読み取り自体で未定義動作が発生します。&lt;/p&gt;
 &lt;p&gt;もしその失効したスタックメモリがちょうど再利用されたら、見える現象は奇妙なものになります：&lt;/p&gt;
 &lt;ul&gt;
@@ -49,8 +49,8 @@
 &lt;/ul&gt;
 &lt;p&gt;これだと「map のキャッシュが汚染された」と誤診する人が出てきます。問題は map が生んだものではなく、更新ロジックがずっと最初の呼び出しのオブジェクトを読み続けていることにあります。オブジェクトが失効したあとも読み続けることで、ようやくダングリング参照の問題になります。&lt;/p&gt;
 &lt;p&gt;もっと悪いのは、この種の問題がすぐにはクラッシュしないことです。たまにフィールドがおかしかったり、たまに価格がおかしかったり、高並行やコンパイラの最適化条件が変わるとより目立ったりします。落ちないバグほど、業務データの問題として片づけられていくのです。&lt;/p&gt;
-&lt;h2 id=&#34;static-クロージャーに現在の呼び出しのデータを捕捉させない&#34;&gt;static クロージャーに現在の呼び出しのデータを捕捉させない
-&lt;/h2&gt;&lt;p&gt;この教訓はわりとはっきり言えます。現在の呼び出しの入力に依存する、参照キャプチャ付きの lambda を &lt;code&gt;static&lt;/code&gt; として保存してはいけません。更新ロジックを再利用したいなら、クロージャーをステートレスにして、依存するものは引数で渡すことです。&lt;/p&gt;
+&lt;h2 id=&#34;static-クロージャーに現在の呼び出しのデータを捕捉させない&#34;&gt;static クロージャーに現在の呼び出しのデータを捕捉させない&lt;/h2&gt;
+&lt;p&gt;この教訓はわりとはっきり言えます。現在の呼び出しの入力に依存する、参照キャプチャ付きの lambda を &lt;code&gt;static&lt;/code&gt; として保存してはいけません。更新ロジックを再利用したいなら、クロージャーをステートレスにして、依存するものは引数で渡すことです。&lt;/p&gt;
 &lt;p&gt;安全な書き方は、lambda をステートレスにして、依存するものをすべて引数で渡すことです：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;kt&#34;&gt;void&lt;/span&gt; &lt;span class=&#34;nf&#34;&gt;UpdateCache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;unordered_map&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;lt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;std&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;::&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;string&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;patch&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;[](&lt;/span&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;,&lt;/span&gt; &lt;span class=&#34;k&#34;&gt;const&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;Tick&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;&amp;amp;&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;)&lt;/span&gt; &lt;span class=&#34;p&#34;&gt;{&lt;/span&gt;
@@ -69,8 +69,8 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt;&lt;span class=&#34;o&#34;&gt;-&amp;gt;&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;second&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;src&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;volume&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;p&#34;&gt;};&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;要点は &lt;code&gt;static&lt;/code&gt; という語を絶対に使ってはいけないことではなく、短い寿命のオブジェクトを、気づかないうちに長い寿命のクロージャーに引きずり込んではいけないというところです。&lt;/p&gt;
-&lt;h2 id=&#34;調査ではまず-key-と-value-の同一性を証明する&#34;&gt;調査ではまず key と value の同一性を証明する
-&lt;/h2&gt;&lt;p&gt;「見つかったのに値がおかしい」という問題に出会ったとき、今ならとりあえず複雑そうだが有効なチェックをいくつか足します。&lt;/p&gt;
+&lt;h2 id=&#34;調査ではまず-key-と-value-の同一性を証明する&#34;&gt;調査ではまず key と value の同一性を証明する&lt;/h2&gt;
+&lt;p&gt;「見つかったのに値がおかしい」という問題に出会ったとき、今ならとりあえず複雑そうだが有効なチェックをいくつか足します。&lt;/p&gt;
 &lt;p&gt;たとえば、更新の前後でどちらも同一性を確認します：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;k&#34;&gt;auto&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;find&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;current_input&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;symbol&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;);&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;n&#34;&gt;assert&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;(&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;it&lt;/span&gt; &lt;span class=&#34;o&#34;&gt;!=&lt;/span&gt; &lt;span class=&#34;n&#34;&gt;cache&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;.&lt;/span&gt;&lt;span class=&#34;n&#34;&gt;end&lt;/span&gt;&lt;span class=&#34;p&#34;&gt;());&lt;/span&gt;
@@ -87,15 +87,15 @@
 &lt;li&gt;スレッドが関係する場合は、さらに &lt;code&gt;ThreadSanitizer&lt;/code&gt; も足します。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;sanitizer を入れた途端に use-after-scope のような問題が出たら、hash や bucket、rehash の周辺をさまようのはやめましょう。容器はたいてい犯罪現場にすぎず、真犯人とは限りません。&lt;/p&gt;
-&lt;h2 id=&#34;本当の教訓&#34;&gt;本当の教訓
-&lt;/h2&gt;&lt;p&gt;この種の問題から得られる教訓は、「static lambda を書くな」だけに留まりません。&lt;/p&gt;
+&lt;h2 id=&#34;本当の教訓&#34;&gt;本当の教訓&lt;/h2&gt;
+&lt;p&gt;この種の問題から得られる教訓は、「static lambda を書くな」だけに留まりません。&lt;/p&gt;
 &lt;p&gt;より正確に言うと、長い寿命のオブジェクトが、呼び出し期のデータにこっそり依存してはいけません。&lt;code&gt;static&lt;/code&gt; やグローバルなコールバック、キャッシュされた関数オブジェクト、非同期タスクは、この問題を大きくします。&lt;/p&gt;
 &lt;p&gt;C++ の奇妙な挙動の多くは、本質的には構文が難しいからではなく、寿命の境界が書かれていないからです。表面上は小さな最適化に見えるコードが、実際には最初の呼び出しの入力オブジェクトをプロセス寿命のクロージャーに固定してしまうことがあります。&lt;/p&gt;
 &lt;p&gt;したがって、今後 &lt;code&gt;unordered_map&lt;/code&gt; が引けたのに value が番号違いのように見えるときは、先にこう聞きます：&lt;/p&gt;
 &lt;p&gt;誰かが value を更新するときに、もう存在してはいけない参照を掴んでいないか？&lt;/p&gt;
 &lt;p&gt;容器そのものを先に疑うより、はるかに確かです。&lt;/p&gt;
-&lt;h2 id=&#34;参考資料&#34;&gt;参考資料
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;参考資料&#34;&gt;参考資料&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://en.cppreference.com/w/cpp/language/lambda&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;cppreference: ラムダ式&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a class=&#34;link&#34; href=&#34;https://eel.is/c&amp;#43;&amp;#43;draft/expr.prim.lambda.capture&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
@@ -110,8 +110,8 @@
 &lt;details class=&#34;article-notes&#34;&gt;
     &lt;summary&gt;執筆メモ&lt;/summary&gt;
     &lt;div class=&#34;article-notes__content&#34;&gt;
-        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト
-&lt;/h3&gt;&lt;blockquote&gt;
+        &lt;h3 id=&#34;元のプロンプト&#34;&gt;元のプロンプト&lt;/h3&gt;
+&lt;blockquote&gt;
 &lt;p&gt;元のプロンプトは残っていません。本稿は、現存する問題の説明とサンプルコード、修正方針をもとに整理しています。&lt;/p&gt;
 &lt;/blockquote&gt;
     &lt;/div&gt;
@@ -125,8 +125,8 @@
         <guid>https://ttf248.life/ja/p/local-development-pain-why-cant-you-delete-nul-files-a-solution-to-the-composite-file-system-problem/</guid>
         <description>&lt;p&gt;ソフトウェア開発の日常業務において、私たちはしばしば「厄介な小さな問題」に遭遇します。それらは一見単純に見えますが、数時間という貴重な時間を費やしてしまうこともあります。特に、Windows システム上で特定のファイルを削除する（特に開発ツールチェーンによって意図せず生成されたファイル）ことは、「大惨事」の典型的な例です。&lt;/p&gt;
 &lt;p&gt;私もそのような「地獄級」の問題に遭遇しました。ローカルで開発していた際に、プロジェクト内に莫名其妙に &lt;code&gt;nul&lt;/code&gt; という名前のファイルが作成されてしまいました。Windows エクスプローラーや CMD コマンドラインを試しましたが、システムは「ファイルが見つからない」または「削除できません」と表示していました。このファイルはまるで幽霊のように、頑固にもプロジェクトディレクトリに根付いていました。&lt;/p&gt;
-&lt;h2 id=&#34;フェーズ1通常の試行と標準的な無効な解決策&#34;&gt;フェーズ1：通常の試行と「標準的」な無効な解決策
-&lt;/h2&gt;&lt;p&gt;問題に遭遇したとき、私の第一反応は &amp;ldquo;&lt;code&gt;nul&lt;/code&gt; ファイル&amp;rdquo; です。&lt;/p&gt;
+&lt;h2 id=&#34;フェーズ1通常の試行と標準的な無効な解決策&#34;&gt;フェーズ1：&lt;wbr&gt;通常の試行と「標準的」な無効な解決策&lt;/h2&gt;
+&lt;p&gt;問題に遭遇したとき、私の第一反応は &amp;ldquo;&lt;code&gt;nul&lt;/code&gt; ファイル&amp;rdquo; です。&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;なぜ &lt;code&gt;nul&lt;/code&gt; ファイルが特殊なのか？&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;Windows の歴史に詳しい開発者は、&lt;code&gt;nul&lt;/code&gt; が「落とし穴」だと知っているかもしれません。Windows (およびそれ以前の DOS) システムでは、&lt;code&gt;NUL&lt;/code&gt;、&lt;code&gt;CON&lt;/code&gt;、&lt;code&gt;PRN&lt;/code&gt;、&lt;code&gt;AUX&lt;/code&gt; などの名前は予約されたデバイス名です。&lt;code&gt;NUL&lt;/code&gt; は「空デバイス」（Unix/Linux の &lt;code&gt;/dev/null&lt;/code&gt; に相当）を表します。&lt;/p&gt;
 &lt;p&gt;Windows のファイルシステム API が、&lt;code&gt;nul&lt;/code&gt; という名前の「ファイル」を操作しようとすると、それは空デバイスを操作しているものとして扱われ、通常のファイル名を操作しようとしているものとは区別されません。したがって、ファイルの削除やリネームなどの標準的なファイル操作はすべて失敗します。&lt;/p&gt;
@@ -148,8 +148,8 @@
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-bash&#34; data-lang=&#34;bash&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;rm /mnt/c/your/project/path/nul
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;しかし、&lt;strong&gt;これらの方法どれも私には効果がありません！&lt;/strong&gt;
 WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても、「No such file or directory」（ファイルまたはディレクトリが見つかりません）というエラーが発生しました。これは、私が想像していたよりも問題が複雑であることを示唆していました。&lt;/p&gt;
-&lt;h2 id=&#34;フェーズ２閃光一瞬それは多重問題の重ね合わせなのか&#34;&gt;フェーズ２：閃光一瞬——それは「多重問題の重ね合わせ」なのか？
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;nul&lt;/code&gt; ファイルが実際に存在する場合、Unixツールはなぜそれを「見つからない」と報告するのか？&lt;/p&gt;
+&lt;h2 id=&#34;フェーズ２閃光一瞬それは多重問題の重ね合わせなのか&#34;&gt;フェーズ２：&lt;wbr&gt;閃光一瞬——それは「多重問題の重ね合わせ」なのか？&lt;wbr&gt;&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;nul&lt;/code&gt; ファイルが実際に存在する場合、Unixツールはなぜそれを「見つからない」と報告するのか？&lt;/p&gt;
 &lt;p&gt;私は疑念を抱き始めた：&lt;strong&gt;問題は &lt;code&gt;nul&lt;/code&gt; ファイル自体だけでなく、その「居場所」、つまり存在するディレクトリにあるのではないか？&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;そこで私は直ちにGit Bash（これが重要だ、Windowsのエクスプローラーでは異常が表示されない可能性があるから）を開き、&lt;code&gt;nul&lt;/code&gt; ファイルが存在する&lt;strong&gt;親ディレクトリ&lt;/strong&gt;に移動して、&lt;code&gt;ls -la&lt;/code&gt; (すべてのファイル（隠されたファイルを含む）をリストし、詳細情報を表示) を実行した。&lt;/p&gt;
 &lt;p&gt;そこでついに「盲点」を発見した：&lt;/p&gt;
@@ -164,8 +164,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
 &lt;li&gt;&lt;strong&gt;問題B：&lt;/strong&gt; &lt;code&gt;&amp;quot;my-app &amp;quot;&lt;/code&gt; という「不正な」ディレクトリがあります。
 &lt;code&gt;rm /path/to/&amp;quot;my-app &amp;quot;/nul&lt;/code&gt; を実行しようとすると、WindowsシステムとUnixツールが「混乱」します。Windows APIは、この不正な文字を含むパスを正しく解析できないためで、Git BashやWSLは「この不正なディレクトリを見る」ことができますが、内部の &lt;code&gt;nul&lt;/code&gt; ファイルにアクセスしようとすると、パス解析の複合的な問題により失敗する可能性があります。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;フェーズ3釜の底から薪を引くパスから手を打って一挙に解決&#34;&gt;フェーズ3：釜の底から薪を引く——パスから手を打って、一挙に解決
-&lt;/h2&gt;&lt;p&gt;「ファイルパス」と「ファイル名」という二つの問題が特定されたことで、解決策は明確になりました。&lt;strong&gt;&lt;code&gt;nul&lt;/code&gt; ファイルを削除しようとするのではなく、その「不正な」親ディレクトリを直接削除するのです！&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id=&#34;フェーズ3釜の底から薪を引くパスから手を打って一挙に解決&#34;&gt;フェーズ3：&lt;wbr&gt;釜の底から薪を引く——パスから手を打って、&lt;wbr&gt;一挙に解決&lt;/h2&gt;
+&lt;p&gt;「ファイルパス」と「ファイル名」という二つの問題が特定されたことで、解決策は明確になりました。&lt;strong&gt;&lt;code&gt;nul&lt;/code&gt; ファイルを削除しようとするのではなく、その「不正な」親ディレクトリを直接削除するのです！&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;私の最終的な解決手順は以下の通りです。&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;Git Bashを開く&lt;/strong&gt;: これが唯一、「見えない」か「処理できない」これらの不正な名前を正しく認識し、操作できるツールです。&lt;/li&gt;
@@ -199,8 +199,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
         
         <guid>https://ttf248.life/ja/p/desktop-boot-loader-failure/</guid>
         <description>&lt;p&gt;7月の頃、思いつきで、週末に特にすることがなく、デスクトップパソコンのホコリを掃除しようと思い立ちました。4～5年ほど掃除していなかったので、確かにホコリもかなり溜まっていたのです。掃除が終わってシステムを再起動すると、すべて正常に動作し、普段からパソコンをシャットダウンせずに長期間稼働させていたため、シャットダウンしたディスプレイの電源を切っておき、幸い妻が転住してきたので、夜になると彼女が見たことのない様々な光源の下で、手当たり次第にパソコンをシャットダウンしてくれました。&lt;/p&gt;
-&lt;h2 id=&#34;散热器&#34;&gt;散热器
-&lt;/h2&gt;&lt;p&gt;本来ならその日は原稿を書くはずだったのに、システムの再インストールなど別の用事が割り込んで、優先順位ごと忘れてしまっていた。人の脳は時々こうも神奇で、今日になって突然思い出した。
+&lt;h2 id=&#34;散热器&#34;&gt;散热器&lt;/h2&gt;
+&lt;p&gt;本来ならその日は原稿を書くはずだったのに、システムの再インストールなど別の用事が割り込んで、優先順位ごと忘れてしまっていた。人の脳は時々こうも神奇で、今日になって突然思い出した。
 &lt;img src=&#34;https://ttf248.life/p/desktop-boot-loader-failure/%E5%BE%AE%E4%BF%A1%E5%9B%BE%E7%89%87_20250717180011_438_45.jpg&#34;
 	width=&#34;1279&#34;
 	height=&#34;2275&#34;
@@ -215,8 +215,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
 		data-flex-basis=&#34;134px&#34;
 	
 &gt;&lt;/p&gt;
-&lt;h2 id=&#34;システム起動失敗&#34;&gt;システム起動失敗
-&lt;/h2&gt;&lt;p&gt;数日ごとに起動を試みるも、システムがブルースクリーンになり、エラーメッセージが何度か変化して最終的に起動できなくなりました。ハードディスクの清掃中に、ハードディスクが固定されずに落下し、システムブートファイルが見つからなかったため、起動に失敗したと推測しました。エラーメッセージは明らかにブートロードに失敗していることを示しており、USBドライブで正常にPEシステムに入力できました。そこで、落ち着いて次の手順を実行しました。&lt;/p&gt;
+&lt;h2 id=&#34;システム起動失敗&#34;&gt;システム起動失敗&lt;/h2&gt;
+&lt;p&gt;数日ごとに起動を試みるも、システムがブルースクリーンになり、エラーメッセージが何度か変化して最終的に起動できなくなりました。ハードディスクの清掃中に、ハードディスクが固定されずに落下し、システムブートファイルが見つからなかったため、起動に失敗したと推測しました。エラーメッセージは明らかにブートロードに失敗していることを示しており、USBドライブで正常にPEシステムに入力できました。そこで、落ち着いて次の手順を実行しました。&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;ハードディスクケーブルを抜き差しする（ハードディスクが多数あり、特にブートディスクを確認）&lt;/li&gt;
 &lt;li&gt;徹底的にフォーマットしてシステムドライブを再インストール&lt;/li&gt;
@@ -238,8 +238,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
         <description>&lt;p&gt;ホストが原因不明にブルースクリーンになり起動できず、UEFI形式のブート、システムが正常にロードできなくなっていました。MBR形式の古いブート方式に変更したところ、システムは正常に起動しました。&lt;/p&gt;
 &lt;p&gt;通常の操作として、システムの遠隔デスクトップを有効にし、別のマシンでテストを行いました。ネットワーク関連はすべて正常でした。Microsoftアカウントを使用してログインし、以前と全く同じ状態でした。&lt;/p&gt;
 &lt;p&gt;遠隔デスクトップにログインしようとした際、**「ログイン失敗」**というエラーが表示され、その他の情報は一切表示されませんでした。&lt;/p&gt;
-&lt;h2 id=&#34;解決策&#34;&gt;解決策
-&lt;/h2&gt;&lt;p&gt;これは Microsoft アカウントでログインしているシステムのため、リモートデスクトップ接続の際にデフォルトで使用されるのは Microsoft アカウントのメールアドレスであるため、システム上は Microsoft アカウントのメールアドレスをユーザー名として推奨されています。&lt;strong&gt;PIN&lt;/strong&gt; コード認証を有効にするよう推奨されています。&lt;/p&gt;
+&lt;h2 id=&#34;解決策&#34;&gt;解決策&lt;/h2&gt;
+&lt;p&gt;これは Microsoft アカウントでログインしているシステムのため、リモートデスクトップ接続の際にデフォルトで使用されるのは Microsoft アカウントのメールアドレスであるため、システム上は Microsoft アカウントのメールアドレスをユーザー名として推奨されています。&lt;strong&gt;PIN&lt;/strong&gt; コード認証を有効にするよう推奨されています。&lt;/p&gt;
 &lt;p&gt;インターネット上の情報を参考に、まず第一段階としてセキュリティ設定をオフにします。具体的には、「セキュリティを強化するため、このデバイス上の Microsoft アカウントでの Windows Hello ログインのみを許可します（推奨）」というオプションを無効化します。
 &lt;img src=&#34;https://ttf248.life/p/win11-pro-professional-remote-desktop-login-error-login-failed/20250721235800.png&#34;
 	width=&#34;470&#34;
@@ -256,8 +256,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
 	
 &gt;&lt;/p&gt;
 &lt;p&gt;重要な第二段階として、システムを再起動します。これにより、PIN コード認証以外にも「Microsoft アカウント」のオプションが表示されます。アカウントでログインし、手動でユーザー名とパスワードを入力します。その後、再度リモートデスクトップ接続を試みると、問題なく動作するようになります。&lt;/p&gt;
-&lt;h2 id=&#34;参考資料&#34;&gt;参考資料
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://learn.microsoft.com/zh-cn/answers/questions/2191955/question-2191955&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;参考資料&#34;&gt;参考資料&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://learn.microsoft.com/zh-cn/answers/questions/2191955/question-2191955&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://learn.microsoft.com/zh-cn/answers/questions/2191955/question-2191955&lt;/a&gt;&lt;/p&gt;
 </description>
         </item>
@@ -269,13 +269,13 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
         <guid>https://ttf248.life/ja/p/wechat-backup-tool-local-network-recognition-failed/</guid>
         <description>&lt;p&gt;しばらくすると、スマホのデータを整理する。アルバムやWeChatのチャット履歴はPCにバックアップし、スマホには必要なチャット履歴だけを残している。&lt;/p&gt;
 &lt;p&gt;以前は問題なく、スマホとデスクトップPCが同じローカルエリアネットワークにあることを簡単に判別でき、チャット履歴をそのままPCにバックアップできていた。今日はどうやっても失敗する。&lt;/p&gt;
-&lt;h2 id=&#34;試した解決策&#34;&gt;試した解決策
-&lt;/h2&gt;&lt;ol&gt;
+&lt;h2 id=&#34;試した解決策&#34;&gt;試した解決策&lt;/h2&gt;
+&lt;ol&gt;
 &lt;li&gt;PCがWi-Fiに接続し、スマートフォンがWi-Fiに接続している、PCとスマートフォンがいずれも同じローカルエリアネットワークにあるにもかかわらず、依然として認識できない。&lt;/li&gt;
 &lt;li&gt;スマートフォンでテザリングを有効にし、PCがそのテザリングに接続しても、依然として認識できない。&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;解決策&#34;&gt;解決策
-&lt;/h2&gt;&lt;blockquote&gt;
+&lt;h2 id=&#34;解決策&#34;&gt;解決策&lt;/h2&gt;
+&lt;blockquote&gt;
 &lt;p&gt;デスクトップPCは有線ネットワーク、スマートフォンは無線ネットワーク、WeChatのバックアップ／リストアのときに、ローカルエリアネットワークとして認識できません。すでにテスト済みで、デスクトップPCからスマートフォンのIPアドレスへ正常にアクセスできる。&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;p&gt;テンセントの製品だから何か手がかりがあるか、混元に聞いてみたが、出てきたものは大して役に立たなかった。勢いでDoubaoに投げつけてみると、&lt;strong&gt;期待以上の回答&lt;/strong&gt;があり、ローカルに大量の仮想ネットワークやマルチNIC環境があるのではないか、とヒントが得られた。&lt;/p&gt;
@@ -289,8 +289,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
         
         <guid>https://ttf248.life/ja/p/102435268-also-belongs-to-the-local-area-network/</guid>
         <description>&lt;p&gt;先ほどの議論の続きで、今日はローカルエリアネットワークのIPアドレスの話です。前回コードを同期しようとしたときにサーバー側にプロキシを設定し、サーバーと自宅のデスクトップPCを同じネットワーク上につなぎ、ローカルエリアネットワークの中にプロキシのプログラムをデスクトップPC側に置いて、サーバーからプロキシ経由でインターネットへアクセスする形にしていました。コードの同期が大変遅かったためそのまま放置していたところ、半月ほど経ってサーバー側でコードを検証すると、&lt;code&gt;Git&lt;/code&gt; のコード同期が失敗してネットワークエラーが発生していました。頭では何も考えずに，仔细にエラーメッセージを見てみました。&lt;/p&gt;
-&lt;h2 id=&#34;現場&#34;&gt;現場
-&lt;/h2&gt;&lt;blockquote&gt;
+&lt;h2 id=&#34;現場&#34;&gt;現場&lt;/h2&gt;
+&lt;blockquote&gt;
 &lt;p&gt;fatal: unable to access &amp;lsquo;&lt;a class=&#34;link&#34; href=&#34;https://cnb.cool/ttf248/learn/cpp.git/%27&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;https://cnb.cool/ttf248/learn/cpp.git/&#39;&lt;/a&gt;: Failed to connect to 10.243.52.68 port 7897 after 7 ms: Couldn&amp;rsquo;t connect to server&lt;/p&gt;
 &lt;/blockquote&gt;
@@ -299,8 +299,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
 &lt;p&gt;慣習的な思考：192.168.x.xはローカルエリアネットワークのアドレスである。&lt;/p&gt;
 &lt;hr&gt;
 &lt;p&gt;コンピュータネットワークにおいて、&lt;strong&gt;ローカルエリアネットワーク（LAN）IPアドレス&lt;/strong&gt;とは、ローカルエリアネットワーク内で使用されるプライベートIPアドレスを指します。これらのアドレスは公インターネットに直接公開されず、主に内部デバイス間の通信に使用されます。上記で言及した&lt;code&gt;10.243.52.68&lt;/code&gt;と&lt;code&gt;192.168.x.x&lt;/code&gt;はどちらも&lt;strong&gt;プライベートIPアドレス範囲&lt;/strong&gt;に属しますが、異なるアドレス範囲であり、適用されるシナリオや計画ロジックも異なります。以下に詳細な比較を示します。&lt;/p&gt;
-&lt;h2 id=&#34;プライベートipアドレスの分類と範囲&#34;&gt;&lt;strong&gt;プライベートIPアドレスの分類と範囲&lt;/strong&gt;
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://datatracker.ietf.org/doc/rfc1918/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;プライベートipアドレスの分類と範囲&#34;&gt;&lt;strong&gt;プライベートIPアドレスの分類と範囲&lt;/strong&gt;&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://datatracker.ietf.org/doc/rfc1918/&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;RFC 1918&lt;/a&gt; 標準に基づき、プライベートIPアドレスは主に3つのセグメントに分類され、それぞれ異なる規模のローカルエリアネットワークで使用されます。&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -332,30 +332,30 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
 			&lt;/tr&gt;
 	&lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h3 id=&#34;あなたの問題におけるipアドレス解析&#34;&gt;&lt;strong&gt;あなたの問題におけるIPアドレス解析：&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;あなたの問題におけるipアドレス解析&#34;&gt;&lt;strong&gt;あなたの問題におけるIPアドレス解析：&lt;wbr&gt;&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;10.243.52.68&lt;/code&gt;&lt;/strong&gt;&lt;br&gt;
 &lt;strong&gt;&lt;code&gt;10.0.0.0/8&lt;/code&gt;&lt;/strong&gt; 範囲に属し、大規模なプライベートネットワークの典型的なアドレスであり、企業向けローカルエリアネットワーク（LAN）や広域ネットワーク（WAN）（複数の拠点を結ぶ内部ネットワークなど）で使われることが多い。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;192.168.x.x&lt;/code&gt;&lt;/strong&gt;&lt;br&gt;
 &lt;strong&gt;&lt;code&gt;192.168.0.0/16&lt;/code&gt;&lt;/strong&gt; 範囲に属し、最も一般的な小型プライベートネットワークアドレスで、家庭ルーターや小規模オフィスなどのシーンで広く使われている。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;両者の本質的な違い&#34;&gt;&lt;strong&gt;両者の本質的な違い&lt;/strong&gt;
-&lt;/h2&gt;&lt;h3 id=&#34;アドレス空間のサイズ&#34;&gt;&lt;strong&gt;アドレス空間のサイズ&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h2 id=&#34;両者の本質的な違い&#34;&gt;&lt;strong&gt;両者の本質的な違い&lt;/strong&gt;&lt;/h2&gt;
+&lt;h3 id=&#34;アドレス空間のサイズ&#34;&gt;&lt;strong&gt;アドレス空間のサイズ&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;10.0.0.0/8&lt;/code&gt;&lt;/strong&gt;：&lt;br&gt;
 アドレス範囲は &lt;code&gt;10.0.0.0 ~ 10.255.255.255&lt;/code&gt; であり、&lt;strong&gt;16,777,216 個の利用可能なIPアドレス&lt;/strong&gt; を含みます。大規模なネットワーク（企業、学校、データセンターなど）に適しており、大量のIPアドレスが必要な場合に最適です。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;192.168.0.0/16&lt;/code&gt;&lt;/strong&gt;：&lt;br&gt;
 アドレス範囲は &lt;code&gt;192.168.0.0 ~ 192.168.255.255&lt;/code&gt; であり、&lt;strong&gt;65,536 個の利用可能なIPアドレス&lt;/strong&gt; を含みます。小規模なネットワーク（家庭など、通常数十台程度のデバイスがある場合）に適しています。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;サブネット分割の柔軟性&#34;&gt;&lt;strong&gt;サブネット分割の柔軟性&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;サブネット分割の柔軟性&#34;&gt;&lt;strong&gt;サブネット分割の柔軟性&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;10.0.0.0/8&lt;/code&gt;&lt;/strong&gt;：&lt;br&gt;
 アドレス空間が大きいため、&lt;strong&gt;サブネットマスク&lt;/strong&gt;を用いて複数のサブネット（例：&lt;code&gt;10.1.0.0/16&lt;/code&gt;、&lt;code&gt;10.2.0.0/16&lt;/code&gt; など）に分割し、大規模ネットワークの階層的管理とトラフィックの分離を容易にする。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;192.168.0.0/16&lt;/code&gt;&lt;/strong&gt;：&lt;br&gt;
 通常、デフォルトのサブネットマスク &lt;code&gt;255.255.0.0&lt;/code&gt; を使用し、サブネット分割の必要性は少ないため、シンプルなフラットなネットワーク構造に適している。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;一般的な利用シーン&#34;&gt;&lt;strong&gt;一般的な利用シーン&lt;/strong&gt;
-&lt;/h3&gt;&lt;ul&gt;
+&lt;h3 id=&#34;一般的な利用シーン&#34;&gt;&lt;strong&gt;一般的な利用シーン&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;10.xxx.xxx.xxx&lt;/code&gt;&lt;/strong&gt;：
 &lt;ul&gt;
 &lt;li&gt;企業内部ネットワーク：例えば、複数の海外拠点を経由する多国籍企業がVPNで接続し、各拠点が独立したサブネット（例：&lt;code&gt;10.1.1.0/24&lt;/code&gt;、&lt;code&gt;10.1.2.0/24&lt;/code&gt;）を割り当てられる。&lt;/li&gt;
@@ -370,14 +370,14 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id=&#34;パブリックネットワークとの分離性&#34;&gt;&lt;strong&gt;パブリックネットワークとの分離性&lt;/strong&gt;
-&lt;/h3&gt;&lt;p&gt;両者ともプライベートアドレスであり、&lt;strong&gt;直接パブリックネットワークにアクセスすることができない&lt;/strong&gt;ため、NAT（ネットワークアドレス変換）またはVPNを介して接続する必要がある。実際使用においては：&lt;/p&gt;
+&lt;h3 id=&#34;パブリックネットワークとの分離性&#34;&gt;&lt;strong&gt;パブリックネットワークとの分離性&lt;/strong&gt;&lt;/h3&gt;
+&lt;p&gt;両者ともプライベートアドレスであり、&lt;strong&gt;直接パブリックネットワークにアクセスすることができない&lt;/strong&gt;ため、NAT（ネットワークアドレス変換）またはVPNを介して接続する必要がある。実際使用においては：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;code&gt;10.&lt;/code&gt; ブロックは、より複雑なネットワークアーキテクチャが必要なシナリオ（マルチサブネット、VLAN分割など）で使用される。&lt;/li&gt;
 &lt;li&gt;&lt;code&gt;192.168.&lt;/code&gt; ブロックは、アドレス空間が小さいため、プラグアンドプレイに適したシンプルなネットワークに最適である。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;10&#34;&gt;&lt;strong&gt;&lt;code&gt;10.&lt;/code&gt; で始まるアドレスが見えるのはなぜ？&lt;/strong&gt;
-&lt;/h2&gt;&lt;p&gt;ローカルエリアネットワークで &lt;code&gt;10.243.52.68&lt;/code&gt; のようなアドレスを見つけた場合、考えられる原因は以下のとおりです。&lt;/p&gt;
+&lt;h2 id=&#34;10&#34;&gt;&lt;strong&gt;&lt;code&gt;10.&lt;/code&gt; で始まるアドレスが見えるのはなぜ？&lt;wbr&gt;&lt;/strong&gt;&lt;/h2&gt;
+&lt;p&gt;ローカルエリアネットワークで &lt;code&gt;10.243.52.68&lt;/code&gt; のようなアドレスを見つけた場合、考えられる原因は以下のとおりです。&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;エンタープライズ級のネットワーク環境&lt;/strong&gt;：&lt;br&gt;
 勤務先の会社や機関では &lt;code&gt;10.&lt;/code&gt; 段を内部IPアドレスとして使用し、部門やデバイス（サーバー、オフィスPCなど）を区別するために利用している可能性がある。&lt;/li&gt;
@@ -386,8 +386,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
 &lt;li&gt;&lt;strong&gt;特殊なデバイスのデフォルト設定&lt;/strong&gt;：&lt;br&gt;
 一部のネットワーク機器（産業用スイッチ、ファイアウォールなど）は、出荷時に &lt;code&gt;10.&lt;/code&gt; 段のアドレスをデフォルトで設定している可能性がある。&lt;/li&gt;
 &lt;/ol&gt;
-&lt;h2 id=&#34;まとめどのように選択するか&#34;&gt;&lt;strong&gt;まとめ：どのように選択するか？&lt;/strong&gt;
-&lt;/h2&gt;&lt;ul&gt;
+&lt;h2 id=&#34;まとめどのように選択するか&#34;&gt;&lt;strong&gt;まとめ：&lt;wbr&gt;どのように選択するか？&lt;wbr&gt;&lt;/strong&gt;&lt;/h2&gt;
+&lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;小型ネットワーク（家庭/オフィス）&lt;/strong&gt;：まず &lt;code&gt;192.168.x.x&lt;/code&gt; を選ぶ。設定が簡単で十分使える。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;中規模・大規模ネットワーク（企業/キャンパス）&lt;/strong&gt;：&lt;code&gt;10.x.x.x&lt;/code&gt; または &lt;code&gt;172.16.x.x&lt;/code&gt; を使用し、サブネットの分割や多数のデバイス管理がしやすい。&lt;/li&gt;
 &lt;/ul&gt;
@@ -400,8 +400,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
         
         <guid>https://ttf248.life/ja/p/git-submodule-merge-history-lost/</guid>
         <description>&lt;p&gt;ローカルにGitリポジトリがあり、そのサブモジュールがプル時に一時ブランチになっている。私はその一時ブランチでいくつかのコードをコミットし、その後サブモジュールを&lt;code&gt;main&lt;/code&gt;ブランチに戻した。しかし、これらのコミットされたコードが見つからず、&lt;code&gt;main&lt;/code&gt;ブランチで見つけることができない。また、その一時ブランチの履歴も見つけられない。&lt;/p&gt;
-&lt;h2 id=&#34;ソリューション&#34;&gt;ソリューション
-&lt;/h2&gt;&lt;p&gt;Git サブモジュールで一時的なブランチにコミットし、&lt;code&gt;main&lt;/code&gt; ブランチに戻すとこれらのコミットが見つからなくなることがあります。この状況を解決するには、以下の手順に従ってください。&lt;/p&gt;
+&lt;h2 id=&#34;ソリューション&#34;&gt;ソリューション&lt;/h2&gt;
+&lt;p&gt;Git サブモジュールで一時的なブランチにコミットし、&lt;code&gt;main&lt;/code&gt; ブランチに戻すとこれらのコミットが見つからなくなることがあります。この状況を解決するには、以下の手順に従ってください。&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;コミット履歴の確認:&lt;/strong&gt; サブモジュールのディレクトリに移動し、reflog を使用して失われたコミットを見つけます。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;新しいブランチを作成してコミットを保存:&lt;/strong&gt; 失われたコミットに基づいて新しいブランチを作成します。&lt;/li&gt;
@@ -438,8 +438,8 @@ WSL でも Git Bash でも、&lt;code&gt;rm nul&lt;/code&gt; を実行しても�
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;nb&#34;&gt;cd&lt;/span&gt; ..
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git add path/to/your/submodule
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;git commit -m &lt;span class=&#34;s2&#34;&gt;&amp;#34;Update submodule to include new changes&amp;#34;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;主要操作手順&#34;&gt;主要操作手順
-&lt;/h2&gt;&lt;ol&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;主要操作手順&#34;&gt;主要操作手順&lt;/h2&gt;
+&lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;git reflog&lt;/strong&gt;: HEADのすべての履歴を表示し、ブランチに関連付けられていないコミットも含む&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;git checkout -b&lt;/strong&gt;: 任意のコミットから新しいブランチを作成し、作業を保存する&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;git merge/cherry-pick&lt;/strong&gt;: 保存されたコミットをターゲットブランチに統合する
@@ -454,16 +454,16 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
         
         <guid>https://ttf248.life/ja/p/linux-backend-slow-string-processing/</guid>
         <description>&lt;p&gt;C++ 開発の歴史的なプロジェクトでは、カスタムプロトコルで通信しており、そのプロトコルは二次元配列の方式を採用していました。大量データを処理するとき、プロトコル内部では配列を走査してシリアライズ処理を行いログを生成しており、効率が低いため、システムは高負荷のときに明らかにもたつき、事業部門からもシステムのもたつきについてフィードバックが寄せられました。&lt;/p&gt;
-&lt;h2 id=&#34;問題の特定&#34;&gt;問題の特定
-&lt;/h2&gt;&lt;p&gt;問題の切り分けにあたり、まずシステムに対してパフォーマンス分析を実施し、大量データを処理する際に CPU 使用率が著しく増加し、システムの応答時間が長くなっていることを発見しました。ログを分析した結果、多数のシリアライズ処理が見られ、これらの処理は二次元配列を扱う効率が悪く、システム性能の低下につながっていました。&lt;/p&gt;
+&lt;h2 id=&#34;問題の特定&#34;&gt;問題の特定&lt;/h2&gt;
+&lt;p&gt;問題の切り分けにあたり、まずシステムに対してパフォーマンス分析を実施し、大量データを処理する際に CPU 使用率が著しく増加し、システムの応答時間が長くなっていることを発見しました。ログを分析した結果、多数のシリアライズ処理が見られ、これらの処理は二次元配列を扱う効率が悪く、システム性能の低下につながっていました。&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;pstack&lt;/code&gt; ツールでサービスのスレッド情報を取得し、ログスレッドが文字列の連結に大部分の時間を費やしていることを特定しました。&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;ここが今日の重点です。異なる累加方式では効率の差が巨大です。過去のコードでは &lt;code&gt;+&lt;/code&gt; 演算子を使っており、この方式は一時オブジェクトを頻繁に生成するため、効率が非常に悪い。効率が悪いことはわかっていても、どれだけ悪いのかはまだ知らない、というようなものです。&lt;/p&gt;
 &lt;/blockquote&gt;
-&lt;h2 id=&#34;デモ検証&#34;&gt;デモ検証
-&lt;/h2&gt;&lt;p&gt;プロジェクトのコードに基づいてビジネスロジックを切り出し、文字列連結の効率に関する問題を検証するためのシンプルなデモを作成しました。&lt;code&gt;windows&lt;/code&gt; 下の &lt;code&gt;vs2022&lt;/code&gt; コンパイラ、&lt;code&gt;linux&lt;/code&gt; 下の &lt;code&gt;gcc8.5&lt;/code&gt; コンパイラで &lt;code&gt;Release&lt;/code&gt; モードのビルド・実行を行い、効率を比較します。&lt;/p&gt;
-&lt;h3 id=&#34;キーポイントの説明&#34;&gt;キーポイントの説明
-&lt;/h3&gt;&lt;p&gt;本プロジェクトで使用されているのは方法 4 です。テストデータを入手する前に、読者はどれが最も効率が高く、どれが最も効率が悪いかを 먼저考えてみました。結果を見たとき、私はとても驚きました。&lt;/p&gt;
+&lt;h2 id=&#34;デモ検証&#34;&gt;デモ検証&lt;/h2&gt;
+&lt;p&gt;プロジェクトのコードに基づいてビジネスロジックを切り出し、文字列連結の効率に関する問題を検証するためのシンプルなデモを作成しました。&lt;code&gt;windows&lt;/code&gt; 下の &lt;code&gt;vs2022&lt;/code&gt; コンパイラ、&lt;code&gt;linux&lt;/code&gt; 下の &lt;code&gt;gcc8.5&lt;/code&gt; コンパイラで &lt;code&gt;Release&lt;/code&gt; モードのビルド・実行を行い、効率を比較します。&lt;/p&gt;
+&lt;h3 id=&#34;キーポイントの説明&#34;&gt;キーポイントの説明&lt;/h3&gt;
+&lt;p&gt;本プロジェクトで使用されているのは方法 4 です。テストデータを入手する前に、読者はどれが最も効率が高く、どれが最も効率が悪いかを 먼저考えてみました。結果を見たとき、私はとても驚きました。&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;方法 1 (&lt;code&gt;+=&lt;/code&gt; による連結)&lt;/strong&gt;：各フィールドを &lt;code&gt;+=&lt;/code&gt; を使って文字列に直接連結します。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;方法 2 (&lt;code&gt;std::ostringstream&lt;/code&gt; による連結)&lt;/strong&gt;：ストリーム（&lt;code&gt;std::ostringstream&lt;/code&gt;）を使って各フィールドを連結する方法で、特に大量のデータを連結する場合に効率的です。&lt;/li&gt;
@@ -512,8 +512,8 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;----------------------------------------
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;Program finished.
-&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;完全なコード&#34;&gt;完全なコード
-&lt;/h2&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h2 id=&#34;完全なコード&#34;&gt;完全なコード&lt;/h2&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-cpp&#34; data-lang=&#34;cpp&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;iostream&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;string&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;vector&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;cp&#34;&gt;#include&lt;/span&gt; &lt;span class=&#34;cpf&#34;&gt;&amp;lt;random&amp;gt;&lt;/span&gt;&lt;span class=&#34;cp&#34;&gt;
@@ -709,18 +709,18 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
         
         <guid>https://ttf248.life/ja/p/win11-logitech-g431-headphone-driver-installation/</guid>
         <description>&lt;p&gt;前回の続きですが、戻ってみたらGhubにアップデートがあったので少し嬉しい。カスタマーサポートが言っていた、ドライバが正常にロードできない問題が解決したと言っていたのですが、色々試してみたものの、再インストールしても正常には動かない。&lt;/p&gt;
-&lt;h2 id=&#34;背景&#34;&gt;背景
-&lt;/h2&gt;&lt;p&gt;引き続きカスタマーサポートに問い合わせて解決策を相談したが、エンジニアによるリモート支援が可能であると伝えられたが、エンジニアの勤務時間と自身の勤務時間が完全に一致しないため、結局諦めざるを得なかった。最後にトラブルシューティングで残された資料を確認し、手動でのドライバーインストールを試みることにした。&lt;/p&gt;
-&lt;h2 id=&#34;ドライバーの入手方法&#34;&gt;ドライバーの入手方法
-&lt;/h2&gt;&lt;p&gt;ロジテックの公式には、個別のデバイスのドライバインストールパッケージが提供されていません。どのようにしてドライバファイルを入手すれば良いでしょうか？
+&lt;h2 id=&#34;背景&#34;&gt;背景&lt;/h2&gt;
+&lt;p&gt;引き続きカスタマーサポートに問い合わせて解決策を相談したが、エンジニアによるリモート支援が可能であると伝えられたが、エンジニアの勤務時間と自身の勤務時間が完全に一致しないため、結局諦めざるを得なかった。最後にトラブルシューティングで残された資料を確認し、手動でのドライバーインストールを試みることにした。&lt;/p&gt;
+&lt;h2 id=&#34;ドライバーの入手方法&#34;&gt;ドライバーの入手方法&lt;/h2&gt;
+&lt;p&gt;ロジテックの公式には、個別のデバイスのドライバインストールパッケージが提供されていません。どのようにしてドライバファイルを入手すれば良いでしょうか？
 最後にシステムを再構築した際のシステムイメージパッケージと組み合わせて、ローカル仮想マシンでシステムをクリーンに再構築し、そこでGhubを単独で展開します。これにより、ヘッドセットデバイスを仮想マシンに導入し、ドライバのパスを見つけてコピーアウトすることができます。
 関連するパス：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;C:\ProgramData\LGHUB&lt;/li&gt;
 &lt;li&gt;C:\Windows\System32\DriverStore\FileRepository\logi_audio.inf_amd64_010b035044e24be4&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id=&#34;デバイスマネージャー&#34;&gt;デバイスマネージャー
-&lt;/h2&gt;&lt;p&gt;重点は２番目のパスの探し方で、まずはWindows 11 システムがどのように手動でドライバーファイルを管理できるかを整理します。この内容は、&lt;strong&gt;交差法（コントロール変数法）を用いて識別し、デバイスを抜き差しすることで仮想マシン内でデバイスマネージャーの情報からデバイス情報を特定し、合計３つのドライバーを処理する必要があることを認識しました&lt;/strong&gt;。そのうち２つのドライバーはシステムに組み込まれており、１つはロジテックが提供しています。&lt;/p&gt;
+&lt;h2 id=&#34;デバイスマネージャー&#34;&gt;デバイスマネージャー&lt;/h2&gt;
+&lt;p&gt;重点は２番目のパスの探し方で、まずはWindows 11 システムがどのように手動でドライバーファイルを管理できるかを整理します。この内容は、&lt;strong&gt;交差法（コントロール変数法）を用いて識別し、デバイスを抜き差しすることで仮想マシン内でデバイスマネージャーの情報からデバイス情報を特定し、合計３つのドライバーを処理する必要があることを認識しました&lt;/strong&gt;。そのうち２つのドライバーはシステムに組み込まれており、１つはロジテックが提供しています。&lt;/p&gt;
 &lt;hr&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;20240605073331.png&#34; &gt;ドライバーマネージャー&lt;/a&gt;&lt;/p&gt;
 &lt;hr&gt;
@@ -728,8 +728,8 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
 &lt;hr&gt;
 &lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;20240605073933.png&#34; &gt;ドライバーインストールパッケージ&lt;/a&gt;&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;ドライバーのインストール&#34;&gt;ドライバーのインストール
-&lt;/h2&gt;&lt;p&gt;デバイスマネージャーのインターフェースで、以下の手順を実行します：&lt;/p&gt;
+&lt;h2 id=&#34;ドライバーのインストール&#34;&gt;ドライバーのインストール&lt;/h2&gt;
+&lt;p&gt;デバイスマネージャーのインターフェースで、以下の手順を実行します：&lt;/p&gt;
 &lt;p&gt;「ドライバーの更新」をクリックし、「コンピューター上のドライブを検索」をクリックすると、以下の画面が表示されます：&lt;/p&gt;
 &lt;hr&gt;
 &lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/win11-logitech-g431-headphone-driver-installation/20240605074130.png&#34;
@@ -764,10 +764,10 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
 	
 &gt;&lt;/p&gt;
 &lt;hr&gt;
-&lt;h2 id=&#34;人体工学デバイスドライバー&#34;&gt;人体工学デバイスドライバー
-&lt;/h2&gt;&lt;p&gt;このドライブファイルはすべてシステムが提供するものですが、デバイスのドライバの前に感嘆符 (!) があるかどうかを確認してください。もし感嘆符があれば、ドライバ選択インターフェースに移動し、ランダムな他の種類のドライバを選択してから、再度元のドライバに戻すことで正常に復元できます。&lt;/p&gt;
-&lt;h2 id=&#34;修了&#34;&gt;修了
-&lt;/h2&gt;&lt;p&gt;ヘッドホンマイクの音量が正常に回復し、馴染みのあるエコーキャンセル機能も復帰しました。
+&lt;h2 id=&#34;人体工学デバイスドライバー&#34;&gt;人体工学デバイスドライバー&lt;/h2&gt;
+&lt;p&gt;このドライブファイルはすべてシステムが提供するものですが、デバイスのドライバの前に感嘆符 (!) があるかどうかを確認してください。もし感嘆符があれば、ドライバ選択インターフェースに移動し、ランダムな他の種類のドライバを選択してから、再度元のドライバに戻すことで正常に復元できます。&lt;/p&gt;
+&lt;h2 id=&#34;修了&#34;&gt;修了&lt;/h2&gt;
+&lt;p&gt;ヘッドホンマイクの音量が正常に回復し、馴染みのあるエコーキャンセル機能も復帰しました。
 &lt;a class=&#34;link&#34; href=&#34;20240605074823.png&#34; &gt;サイドノイズ画像&lt;/a&gt;&lt;/p&gt;
 </description>
         </item>
@@ -782,8 +782,8 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
         
         <guid>https://ttf248.life/ja/p/logitech-headphone-driver-installation-failure/</guid>
         <description>&lt;p&gt;これらのことを全く理解していない場合は、すぐに公式のカスタマーサポートに連絡すれば、何時間も悩むことがなくなるだろう。&lt;/p&gt;
-&lt;h2 id=&#34;正文&#34;&gt;正文
-&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220709.png&#34;
+&lt;h2 id=&#34;正文&#34;&gt;正文&lt;/h2&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220709.png&#34;
 	width=&#34;693&#34;
 	height=&#34;489&#34;
 	
@@ -807,8 +807,8 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
 &lt;/ul&gt;
 &lt;p&gt;私は何度も試みたが、ヘッドホンのドライバーは常に正常に読み込まれなかった。今日、ついにカスタマーサポートに問い合わせることを思いつき、状況を確認し、解決策を見つけることができるかどうかを尋ねた。カスタマーサポートは、最近彼らのサーバーで問題が発生しており、ドライバーのダウンロードが異常になっていると教えてくれた。彼らはこの問題を処理しており、私に急がないように指示し、次のアップデート後に問題が解決すると言った。&lt;/p&gt;
 &lt;p&gt;まだヘッドホンのドライバーの問題が解決していないが、少なくとも原因を突き止めることができた。問題が早急に解決することを願っている。&lt;/p&gt;
-&lt;h2 id=&#34;マウスドライバ設定&#34;&gt;マウスドライバ設定
-&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220930.png&#34;
+&lt;h2 id=&#34;マウスドライバ設定&#34;&gt;マウスドライバ設定&lt;/h2&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/logitech-headphone-driver-installation-failure/20240531220930.png&#34;
 	width=&#34;1024&#34;
 	height=&#34;768&#34;
 	
@@ -846,18 +846,18 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
         <guid>https://ttf248.life/ja/p/pstack-troubleshooting-process-hangs/</guid>
         <description>&lt;p&gt;ソフトウェア開発および運用において、プロセスがフリーズしてしまう状況は頻繁に発生します。この状態はシステム性能の低下やサービスの停止を引き起こす可能性があります。本稿では、pstackツールを使用してプロセスフリーズの問題を診断する方法について解説します。プロセスのスタック情報を分析することで、問題の原因を特定し解決策を見つけ出すことができます。&lt;/p&gt;
 &lt;p&gt;背景：リスク管理システムの子サービスでフリーズが発生し、リスク管理サービスが利用不可となりました。可用性監視の欠如により、プロセスフリーズの状態を早期に検知することができず、システム全体が停止するという事態に至りました。&lt;/p&gt;
-&lt;h2 id=&#34;本文&#34;&gt;本文
-&lt;/h2&gt;&lt;p&gt;プロセスのフォジー（ゾンビプロセス）とは、プロセスが応答を停止しているにもかかわらず、終了していない状態を指します。この状況は、デッドロック、リソースの枯渇、例外など、さまざまな原因によって引き起こされる可能性があります。これらの問題に対処するためには、&lt;code&gt;pstack&lt;/code&gt; ツールを使用してプロセスのスタック情報を分析し、根本原因を特定することができます。&lt;/p&gt;
-&lt;h2 id=&#34;ステップ&#34;&gt;ステップ
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;pstack&lt;/code&gt; は一般的なツールで、通常は &lt;code&gt;gdb&lt;/code&gt; (GNU デバッガ) と共に提供されます。以下のコマンドでインストールできます：&lt;/p&gt;
+&lt;h2 id=&#34;本文&#34;&gt;本文&lt;/h2&gt;
+&lt;p&gt;プロセスのフォジー（ゾンビプロセス）とは、プロセスが応答を停止しているにもかかわらず、終了していない状態を指します。この状況は、デッドロック、リソースの枯渇、例外など、さまざまな原因によって引き起こされる可能性があります。これらの問題に対処するためには、&lt;code&gt;pstack&lt;/code&gt; ツールを使用してプロセスのスタック情報を分析し、根本原因を特定することができます。&lt;/p&gt;
+&lt;h2 id=&#34;ステップ&#34;&gt;ステップ&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;pstack&lt;/code&gt; は一般的なツールで、通常は &lt;code&gt;gdb&lt;/code&gt; (GNU デバッガ) と共に提供されます。以下のコマンドでインストールできます：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;sudo apt-get install gdb
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;プロセスのIDを取得する: まず、スタックされたプロセスのプロセスID (PID) を取得する必要があります。&lt;code&gt;ps&lt;/code&gt; コマンドを使用してすべてのプロセスをリストし、調査対象のプロセスIDを見つけます。&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;pstack&lt;/code&gt; ツールを使ってプロセスのスタック情報を分析します。プロセスIDを取得したら、以下のコマンドを実行してスタック情報を取得できます：&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;pstack &amp;lt;PID&amp;gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;これにより、現在の呼び出しシーケンスで実行中の関数が示されたプロセスのスタック情報が出力されます。この情報を分析することで、プロセスが停止した場所を特定し、問題の診断に役立てることができます。&lt;/p&gt;
 &lt;p&gt;スタック情報を分析する: スタック情報を確認することで、プロセスがスタック状に停止している原因を見つけることができます。ロックによる競合状態、無限ループ、またはその他の異常な状況などが見つかる可能性があります。具体的な状況に応じて、適切な対策（ロックの解放、コードロジックの修正など）を講じてください。&lt;/p&gt;
-&lt;h2 id=&#34;実行例&#34;&gt;実行例
-&lt;/h2&gt;&lt;p&gt;簡単なデモで、&lt;code&gt;main&lt;/code&gt;関数が起動した後、新しいスレッドを作成し、実際の関数を実行することで無限ループに陥り、プログラムが正常に終了できず、偽の停止状態になります。&lt;/p&gt;
+&lt;h2 id=&#34;実行例&#34;&gt;実行例&lt;/h2&gt;
+&lt;p&gt;簡単なデモで、&lt;code&gt;main&lt;/code&gt;関数が起動した後、新しいスレッドを作成し、実際の関数を実行することで無限ループに陥り、プログラムが正常に終了できず、偽の停止状態になります。&lt;/p&gt;
 &lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;cmake_minimum_required&lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;VERSION 3.0.0&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;project&lt;span class=&#34;o&#34;&gt;(&lt;/span&gt;pstack_main VERSION 0.1.0 LANGUAGES C CXX&lt;span class=&#34;o&#34;&gt;)&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;
@@ -914,8 +914,8 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
         
         <guid>https://ttf248.life/ja/p/office-move-server-inaccessible/</guid>
         <description>&lt;p&gt;行政通知、オフィス配置の変更（元の2階から15階への移動）、通常の事務室の移転。&lt;/p&gt;
-&lt;h2 id=&#34;デザインセンス&#34;&gt;デザインセンス
-&lt;/h2&gt;&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/office-move-server-inaccessible/20230311014537.png&#34;
+&lt;h2 id=&#34;デザインセンス&#34;&gt;デザインセンス&lt;/h2&gt;
+&lt;p&gt;&lt;img src=&#34;https://ttf248.life/p/office-move-server-inaccessible/20230311014537.png&#34;
 	width=&#34;511&#34;
 	height=&#34;916&#34;
 	
@@ -929,19 +929,19 @@ reflogで記録が見つからない場合は、&lt;code&gt;git fsck --lost-foun
 		data-flex-basis=&#34;133px&#34;
 	
 &gt;&lt;/p&gt;
-&lt;h2 id=&#34;移住&#34;&gt;移住
-&lt;/h2&gt;&lt;p&gt;荷造り、スムーズな進路、新しい作業場所でのPCの配線整理、心地よい姿勢で仕事を開始
+&lt;h2 id=&#34;移住&#34;&gt;移住&lt;/h2&gt;
+&lt;p&gt;荷造り、スムーズな進路、新しい作業場所でのPCの配線整理、心地よい姿勢で仕事を開始
 (ÒωÓױ)！、ネットワークケーブルを接続し、チームメンバーがよく使うサーバーにアクセスできなくなりました。無線LANに切り替えてみましたが、正常に戻りました。
 当初はサーバーのIPアドレス設定の問題だと思っていました。新しい作業場所の有線LANは、ファイアウォール設定のリストに含まれていませんでした。IT担当者に連絡して調整したら解決しました。このIPアドレス範囲は、他のサーバーにも使用されており、他のサーバーにアクセスしても正常でした。徐々に疑問が生じ始めました。専門的なことは専門家に任せるべきです。最終的に運用部門の同僚が特定し、このサーバーに&lt;code&gt;docker&lt;/code&gt;がデプロイされているため、サービスのデフォルトネットワーク&lt;code&gt;docker0&lt;/code&gt;とオフィスLANの設定IPアドレス範囲が競合してしまい、送信したデータパケットを受信できなくなり、ルーティングされて&lt;code&gt;docker&lt;/code&gt;サービスに渡りました。
 他のサーバーには&lt;code&gt;docker&lt;/code&gt;サービスがデプロイされていないため、このサーバーだけでした。私がよく使うので、時々コンテナを使用してテストサービスをデプロイすることがありましたが、このような状況に遭遇したとは思いませんでした。後から考えると、グループ全体が同じオフィスビル内に存在しているため、IT部門の同僚がIPアドレス範囲を割り当てたことは珍しくありません。&lt;/p&gt;
-&lt;h2 id=&#34;docker0&#34;&gt;docker0
-&lt;/h2&gt;&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# vim /etc/docker/daemon.json&lt;/span&gt;
+&lt;h2 id=&#34;docker0&#34;&gt;docker0&lt;/h2&gt;
+&lt;div class=&#34;highlight&#34;&gt;&lt;pre tabindex=&#34;0&#34; class=&#34;chroma&#34;&gt;&lt;code class=&#34;language-shell&#34; data-lang=&#34;shell&#34;&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;c1&#34;&gt;# vim /etc/docker/daemon.json&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;{&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;    &lt;span class=&#34;s2&#34;&gt;&amp;#34;bip&amp;#34;&lt;/span&gt;:&lt;span class=&#34;s2&#34;&gt;&amp;#34;172.200.0.1/24&amp;#34;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class=&#34;line&#34;&gt;&lt;span class=&#34;cl&#34;&gt;&lt;span class=&#34;o&#34;&gt;}&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;サービスを再起動し、新しいネットワークに切り替えると、サーバーが正常にアクセスできるようになりました。&lt;/p&gt;
-&lt;h2 id=&#34;参考文献&#34;&gt;参考文献
-&lt;/h2&gt;&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://yeasy.gitbook.io/docker_practice/advanced_network/docker0&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
+&lt;h2 id=&#34;参考文献&#34;&gt;参考文献&lt;/h2&gt;
+&lt;p&gt;&lt;a class=&#34;link&#34; href=&#34;https://yeasy.gitbook.io/docker_practice/advanced_network/docker0&#34;  target=&#34;_blank&#34; rel=&#34;noopener&#34;
     &gt;Docker入門から実践 - docker0&lt;/a&gt;&lt;/p&gt;</description>
         </item>
         

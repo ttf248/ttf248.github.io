@@ -6,7 +6,7 @@
 
 <link rel='canonical' href='https://ttf248.life/en/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/'>
 
-<link rel="stylesheet" href="/scss/style.min.d3a6e97b53fdcbccd959613ea7ef2ccf6da804658861bb3c5771c0fcb717d78f.css"><meta property='og:title' content="A Data Sync Deadlock Finally Made MySQL Gap Locks Click">
+<link rel="stylesheet" href="/scss/style.min.278b48ac7ce776bc739c0dc5906380e1132cce60c422ea47b2586dd034fb493a.css"><meta property='og:title' content="A Data Sync Deadlock Finally Made MySQL Gap Locks Click">
 <meta property='og:description' content="We recently rolled out a round of changes to the data sync between our system services, and as soon as the traffic on one interface picked up, deadlocks started showing up constantly. A colleague pulled the InnoDB logs to dig in and found the culprit wasn&rsquo;t the usual mismatch in row-lock ordering, but MySQL&rsquo;s gap lock (Gap Lock).\nWe don&rsquo;t often get to write MySQL tuning directly into day-to-day business code, so while we&rsquo;re already elbow-deep in this production investigation, let&rsquo;s straighten everything out in one go: the mechanics underneath gap locks, why mainstream companies have largely switched to RC mode, and what the choice should actually look like for our financial/brokerage system.\n">
 <meta property='og:url' content='https://ttf248.life/en/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/'>
 <meta property='og:site_name' content='Uncle Xiang&#39;s Notebook'>
@@ -28,7 +28,7 @@
           gtag('js', new Date());
           gtag('config', 'G-73CVP7MPC8');
         }
-      </script><link rel="stylesheet" href="/scss/rich-content.min.2ff3319a1cb173cc6972dcd707b8edc0d27341086faa4d85bc851ad5cff9ab68.css" integrity="sha256-L/Mxmhyxc8xpctzXB7jtwNJzQQhvqk2FvIUa1c/5q2g=">
+      </script><link rel="stylesheet" href="/scss/rich-content.min.6b59761dd421d3977892a8759e6d4467fc76b53a24e88d961b8357a3e810d378.css" integrity="sha256-a1l2HdQh05d4kqh1nm1EZ/x2tTok6I2WG4NXo&#43;gQ03g=">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/en/","name":"Uncle Xiang's Notebook","position":1},{"@type":"ListItem","item":"https://ttf248.life/en/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/","name":"A Data Sync Deadlock Finally Made MySQL Gap Locks Click","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Gemini 4"},"dateModified":"2026-12-08T16:16:57+08:00","datePublished":"2025-11-18T22:29:25+08:00","headline":"A Data Sync Deadlock Finally Made MySQL Gap Locks Click","inLanguage":"en","mainEntityOfPage":"https://ttf248.life/en/p/understanding-mysql-gaps-locks-from-principles-to-enterprise-grade-selection/"}</script></head>
 <body class="
     article-page">
@@ -621,12 +621,12 @@
     <section class="article-content">
     
     
-    <h2 id="what-does-a-gap-lock-actually-lock">What Does a Gap Lock Actually Lock?
-</h2><p>Under InnoDB&rsquo;s default isolation level, <strong>RR (Repeatable Read)</strong>, a row lock doesn&rsquo;t just lock the records that already exist in the table.</p>
+    <h2 id="what-does-a-gap-lock-actually-lock">What Does a Gap Lock Actually Lock?</h2>
+<p>Under InnoDB&rsquo;s default isolation level, <strong>RR (Repeatable Read)</strong>, a row lock doesn&rsquo;t just lock the records that already exist in the table.</p>
 <p>Suppose a table&rsquo;s primary key or secondary index currently holds only <code>id = 10</code> and <code>id = 20</code>. The open interval <code>(10, 20)</code> between them is, of course, empty. If you run a range current read under RR mode (say <code>WHERE id &gt; 10 AND id &lt; 20 FOR UPDATE</code>), or take a lock on a record that <strong>doesn&rsquo;t exist at all</strong> (say <code>WHERE id = 15 FOR UPDATE</code>), InnoDB locks that empty stretch <code>(10, 20)</code> — that&rsquo;s the <strong>gap lock (Gap Lock)</strong>.</p>
 <p>When a row lock (Record Lock) fuses with the gap lock in front of it and forms the half-open range <code>(10, 20]</code>, that&rsquo;s the well-known <strong>Next-Key Lock</strong>.</p>
-<h2 id="why-does-data-sync-deadlock-as-soon-as-concurrency-rises">Why Does Data Sync Deadlock as Soon as Concurrency Rises?
-</h2><p>The most counter-intuitive rule about gap locks is this: <strong>gap locks are mutually compatible.</strong> Two transactions can both take the gap lock on <code>(10, 20)</code> without blocking each other — because the only purpose of a gap lock is to &ldquo;stop other people from inserting a new record into this gap,&rdquo; not to stop other people from guarding the same gap.</p>
+<h2 id="why-does-data-sync-deadlock-as-soon-as-concurrency-rises">Why Does Data Sync Deadlock as Soon as Concurrency Rises?</h2>
+<p>The most counter-intuitive rule about gap locks is this: <strong>gap locks are mutually compatible.</strong> Two transactions can both take the gap lock on <code>(10, 20)</code> without blocking each other — because the only purpose of a gap lock is to &ldquo;stop other people from inserting a new record into this gap,&rdquo; not to stop other people from guarding the same gap.</p>
 <p>But in the most common data sync pattern — &ldquo;look up the record first, and if it isn&rsquo;t there, insert it&rdquo; — this compatibility directly manufactures the classic circular wait:</p>
 <pre tabindex="0"><code class="language-mermaid" data-lang="mermaid">sequenceDiagram
     participant T1 as Transaction A
@@ -642,14 +642,14 @@
     T2-&gt;&gt;DB: INSERT id=15 (requests insert intention lock)
     Note right of DB: Blocked by T1&#39;s gap lock, deadlock triggered
 </code></pre><p>At low concurrency, two sync jobs rarely land in the same millisecond inside the same empty interval; once batch sync traffic ramps up, deadlocks start arriving in clusters.</p>
-<h2 id="why-did-mysql-design-such-an-awkward-lock">Why Did MySQL Design Such an Awkward Lock?
-</h2><p>If gap locks are so good at provoking deadlocks, why does InnoDB enable them by default under RR? There are two core reasons:</p>
+<h2 id="why-did-mysql-design-such-an-awkward-lock">Why Did MySQL Design Such an Awkward Lock?</h2>
+<p>If gap locks are so good at provoking deadlocks, why does InnoDB enable them by default under RR? There are two core reasons:</p>
 <ol>
 <li><strong>Guarding current reads against phantom reads:</strong> An ordinary <code>SELECT</code> (a snapshot read) reads historical versions through MVCC and isn&rsquo;t disturbed by newly inserted rows; but <code>SELECT ... FOR UPDATE</code>, <code>UPDATE</code> and <code>DELETE</code> are current reads and have to read the latest committed data. If you don&rsquo;t lock the gap, then between transaction A&rsquo;s two range updates inside the same transaction, transaction B can quietly insert a new row that satisfies the condition, and transaction A will see a &ldquo;phantom row&rdquo; appear out of nowhere.</li>
 <li><strong>Historical Statement-format binlog consistency between master and replica:</strong> Early MySQL replication defaulted to Statement format (recording the original SQL). If the master ran a range update without locking the gap, and a concurrently inserted row committed first and got written into the binlog, then replaying it on the replica would modify that new row as well, leaving master and replica inconsistent.</li>
 </ol>
-<h2 id="how-do-you-turn-gap-locks-off-and-why-do-mainstream-companies-prefer-rc">How Do You Turn Gap Locks Off? And Why Do Mainstream Companies Prefer RC?
-</h2><p>The most thorough way to turn gap locks off is to move the transaction isolation level from <strong>RR down to RC (Read Committed)</strong>, together with <code>binlog_format = ROW</code> (the modern MySQL default).</p>
+<h2 id="how-do-you-turn-gap-locks-off-and-why-do-mainstream-companies-prefer-rc">How Do You Turn Gap Locks Off? And Why Do Mainstream Companies Prefer RC?</h2>
+<p>The most thorough way to turn gap locks off is to move the transaction isolation level from <strong>RR down to RC (Read Committed)</strong>, together with <code>binlog_format = ROW</code> (the modern MySQL default).</p>
 <p>After switching to RC, three key things change:</p>
 <ul>
 <li>InnoDB drops gap locks from ordinary reads and updates (they survive only in a very small number of cases, such as foreign key checks and unique index conflict validation), and the probability of deadlocks under concurrent writes falls off a cliff;</li>
@@ -657,8 +657,8 @@
 <li>A <code>ROW</code>-format binlog records the actual per-row change result, so replication no longer depends on gap locks to preserve ordering.</li>
 </ul>
 <p>That&rsquo;s why the default convention in the business databases of the vast majority of high-concurrency internet companies in China is <strong>RC + ROW Binlog</strong> — most short-transaction interfaces simply don&rsquo;t need to read the full snapshot twice inside the same transaction, and trading away &ldquo;repeatable read&rdquo; for high concurrency and few deadlocks is a very good deal.</p>
-<h2 id="financial-and-brokerage-systems-choose-link-by-link-not-one-size-fits-all">Financial and Brokerage Systems: Choose Link by Link, Not One Size Fits All
-</h2><p>But when you come back to financial systems like a brokerage, architectural choices can&rsquo;t simply copy the internet&rsquo;s &ldquo;everyone uses RC&rdquo; rule. You should split things apart according to what each business link genuinely needs in terms of consistency:</p>
+<h2 id="financial-and-brokerage-systems-choose-link-by-link-not-one-size-fits-all">Financial and Brokerage Systems: Choose Link by Link, Not One Size Fits All</h2>
+<p>But when you come back to financial systems like a brokerage, architectural choices can&rsquo;t simply copy the internet&rsquo;s &ldquo;everyone uses RC&rdquo; rule. You should split things apart according to what each business link genuinely needs in terms of consistency:</p>
 <div class="rich-cards rich-cards--columns-2">
 <section class="rich-card">
     <strong class="rich-card__title">High-concurrency trading / funds / data sync links</strong>
@@ -682,8 +682,8 @@
 
 </div>
 
-<h2 id="practical-guardrails-for-production-debugging-and-remediation">Practical Guardrails for Production Debugging and Remediation
-</h2><p>If you&rsquo;re handling a similar data sync deadlock, there are four engineering moves you can put in place immediately, before deciding whether to switch to RC globally:</p>
+<h2 id="practical-guardrails-for-production-debugging-and-remediation">Practical Guardrails for Production Debugging and Remediation</h2>
+<p>If you&rsquo;re handling a similar data sync deadlock, there are four engineering moves you can put in place immediately, before deciding whether to switch to RC globally:</p>
 <ul>
 <li><strong>Eliminate locking empty ranges:</strong> if a single idempotent statement will do (or you shard by primary key routing first, so a given batch of keys is only handled in order by a fixed consumer), don&rsquo;t run a concurrent &ldquo;look up the empty, then insert&rdquo; dance.</li>
 <li><strong>Move non-database work out of the transaction:</strong> RPC calls, serialization and external interface validation all belong outside the transaction, so the window during which locks are held gets shorter.</li>
@@ -693,8 +693,8 @@
 <details class="article-notes">
     <summary>Writing Notes</summary>
     <div class="article-notes__content">
-        <h3 id="original-background-and-prompt">Original Background and Prompt
-</h3><ul>
+        <h3 id="original-background-and-prompt">Original Background and Prompt</h3>
+<ul>
 <li>Original note: after the data volume of the data sync interface between system services went up, deadlocks occurred frequently; the investigation traced it to MySQL InnoDB gap locks.</li>
 <li>Original prompt:
 <blockquote>
@@ -758,7 +758,7 @@
         <small data-article-reading-remaining data-template="About #MINUTES min left">About 3 min left</small>
     </div>
 </dialog>
-<script src="/ts/article-tools.c7384004c5910930100a9abe87871348a9f1b32c5446117131b03ccaaef28eff.js" integrity="sha256-xzhABMWRCTAQCpq&#43;h4cTSKnxsyxURhFxMbA8yq7yjv8=" defer></script>
+<script src="/ts/article-tools.7030a63ded2a90a87ff8a121dfaeea8e92f426285c90efcc291ee1f799f8f162.js" integrity="sha256-cDCmPe0qkKh/&#43;KEh367qjpL0JihckO/MKR7h95n48WI=" defer></script>
 <script src="/ts/table-fit.7a901fe93e400b4cdb34903e3a095f07e2dcabf8a41a6a7f94edd799e604a4c5.js" integrity="sha256-epAf6T5AC0zbNJA&#43;OglfB&#43;Lcq/ikGmp/lO3XmeYEpMU=" defer></script>
 <template data-ui-icon="copy"><svg class="ui-icon ui-icon--copy" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"></path><path d="M5 15H4V4h11v1"></path></svg>
 </template>
@@ -901,17 +901,7 @@
                 crossorigin="anonymous"
                 
             ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
-<script>
-    (function () {
-        const customFont = document.createElement('link');
-        customFont.href = "https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap";
 
-        customFont.type = "text/css";
-        customFont.rel = "stylesheet";
-
-        document.head.appendChild(customFont);
-    }());
-</script>
-<script src="/ts/site-shell.118df86421b33277b2f467e303f31c04ea785bb8013b747d39b2e0ffa29b3830.js" integrity="sha256-EY34ZCGzMney9GfjA/McBOp4W7gBO3R9ObLg/6KbODA=" defer></script>
+<script src="/ts/site-shell.04d8df92142d18755c953c87915dda520d3bf02e2f4842b0dd71e6cc4707eacb.js" integrity="sha256-BNjfkhQtGHVclTyHkV3aUg078C4vSEKw3XHmzEcH6ss=" defer></script>
 </body>
 </html>
