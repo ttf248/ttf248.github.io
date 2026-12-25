@@ -16,7 +16,7 @@
     &gt;&lt;strong&gt;Strata&lt;/strong&gt;&lt;/a&gt;（&lt;code&gt;Niko1221/Strata&lt;/code&gt;）の勢いが急速に伸びている。Ollama や LM Studio に慣れ切った人が最初に触ると、たいてい戸惑う。動かしたいモデルは Hugging Face にちゃんと転がっているし、&lt;code&gt;safetensors&lt;/code&gt; もコミュニティが変換した GGUF もあるのに、なぜ Strata ではそのまま持ってきて動かせないのか。使えるモデルは一つずつ個別に適合させないといけないのか。&lt;/p&gt;
 &lt;p&gt;先に結論を言うと、&lt;strong&gt;モデル構造の面から見れば、はい、エンジンごとに個別に適合させる必要がある。重みファイルの面から見れば、モデルは確かに Hugging Face でホストされているが、ありふれた GGUF や生の重みを適当に放り込んでそのまま起動するわけにはいかない。&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;これは Strata の互換性ができていないからではなく、民生用の一般機で百億・千億規模の疎な MoE（Mixture-of-Experts、混合エキスパート）モデルを動かすために、「万能ローダー」という道をあえて捨てたからだ。&lt;/p&gt;
-&lt;h2 id=&#34;一モデル適合なぜ-hugging-face-の生モデルをそのまま使えないのか&#34;&gt;一、&lt;wbr&gt;モデル適合：&lt;wbr&gt;なぜ Hugging Face の生モデルをそのまま使えないのか&lt;/h2&gt;
+&lt;h2 id=&#34;一モデル適合なぜ-hugging-face-の生モデルをそのまま使えないのか&#34;&gt;一、⁠モデル適合：&lt;wbr&gt;なぜ Hugging Face の生モデルをそのまま使えないのか&lt;/h2&gt;
 &lt;p&gt;&lt;code&gt;llama.cpp&lt;/code&gt; のエコシステムでは、誰もが一つの直感を身につけている。モデルが &lt;code&gt;.gguf&lt;/code&gt; に変換されていれば、LM Studio や Ollama に渡してだいたい動く、というものだ。だが Strata のリポジトリの議論には、ずばりこう書かれている。&lt;strong&gt;GGUF はただの容器形式であり、万能のアーキテクチャアダプターではない。&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;Strata の制約を二つの層に分けて見ると、なぜこんなに「好き嫌いが激しい」のかがすぐに分かる：&lt;/p&gt;
 &lt;h3 id=&#34;1-アーキテクチャ層特定モデル向けに直書きされた実行パス&#34;&gt;1. アーキテクチャ層：&lt;wbr&gt;特定モデル向けに直書きされた実行パス&lt;/h3&gt;
@@ -59,9 +59,9 @@
 &lt;/div&gt;
 
 &lt;p&gt;さらに、一部のモデル設定では JSON でメインの GGUF、ルーティング/補助ファイル（&lt;code&gt;--ple-gguf&lt;/code&gt; など）、投機的デコードテーブルをまとめて結び付け、単一のモデルファイルだけで済ませようとしない。ありがたいことに、自分のファインチューンした挙動を上乗せしたいだけなら、Strata はロード時に標準の &lt;code&gt;llama.cpp&lt;/code&gt; GGUF LoRA アダプター（&lt;code&gt;adapter.type = lora&lt;/code&gt;）をマウントする対応も進めているので、ファインチューンのたびにエンジンの適合をやり直す必要はない。&lt;/p&gt;
-&lt;h2 id=&#34;二汎用性を犠牲にして何を得たのかstrata-の中核機能&#34;&gt;二、&lt;wbr&gt;汎用性を犠牲にして何を得たのか？&lt;wbr&gt;Strata の中核機能&lt;/h2&gt;
+&lt;h2 id=&#34;二汎用性を犠牲にして何を得たのかstrata-の中核機能&#34;&gt;二、⁠汎用性を犠牲にして何を得たのか？&lt;wbr&gt;Strata の中核機能&lt;/h2&gt;
 &lt;p&gt;これほどモデルを選ぶのになぜ Strata はオープンソースコミュニティで人気が出たのか。Ollama や LM Studio がずっと頭を悩ませてきた場面を解決しているからだ。&lt;strong&gt;12GB〜16GB の VRAM しかない普通のデスクトップやノートパソコンで、100B+ クラスの疎な MoE 大規模モデルを実用的な速度で動かす。&lt;/strong&gt;&lt;/p&gt;
-&lt;h3 id=&#34;1-層単位でアンロードするのではなくエキスパート単位で三層ストレージにする&#34;&gt;1. 「層」単位でアンロードするのではなく、&lt;wbr&gt;「エキスパート」単位で三層ストレージにする&lt;/h3&gt;
+&lt;h3 id=&#34;1-層単位でアンロードするのではなくエキスパート単位で三層ストレージにする&#34;&gt;1. 「層」単位でアンロードするのではなく、「エキスパート」単位で三層ストレージにする&lt;/h3&gt;
 &lt;p&gt;従来のローカル推論フレームワークは、VRAM に収まらないとき、モデルを層（Layer）ごとに切り分け、一部を GPU に、残りをシステムメモリ（RAM）に置く。これが Ollama / LM Studio によくある経路だ。このやり方は密なモデルにはまだしも、巨大な MoE では非常に不利になる。トークンごとの推論がすべての層を通るため、大量の層がメモリに落ちると、PCIe 帯域とメモリ帯域がすぐに生成速度を引きずり下ろす。&lt;/p&gt;
 &lt;p&gt;MoE モデルの特徴は「総パラメーターは極端に大きいが、1 トークンを生成するときに活性化されるのはごく一部のエキスパートだけ」にある（たとえば 125B の総パラメーターのうち、1 ステップで動くパラメーターは約 6B にすぎない）。Strata はこの特性を軸にメモリ階層を書き直した：&lt;/p&gt;
 &lt;pre tabindex=&#34;0&#34;&gt;&lt;code class=&#34;language-mermaid&#34; data-lang=&#34;mermaid&#34;&gt;flowchart TB
@@ -96,7 +96,7 @@
 &lt;li&gt;&lt;strong&gt;Anthropic 互換インターフェース&lt;/strong&gt;（&lt;code&gt;/v1/messages&lt;/code&gt;）&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;さらにハードウェア負荷の監視パネル（VRAM、RAM、CPU 使用率をリアルタイム表示）と MCP（Model Context Protocol）対応も内蔵している。Claude Code、Codex CLI、OpenCode、Cursor を日常的に使う開発者なら、プロトコル変換プロキシを一枚かませる必要もなく、ローカルのポートをそのまま指定すれば大規模モデルをターミナルのワークフローに組み込める。&lt;/p&gt;
-&lt;h2 id=&#34;三ollamalm-studio-との比較三つをどう選ぶか&#34;&gt;三、&lt;wbr&gt;Ollama、&lt;wbr&gt;LM Studio との比較：&lt;wbr&gt;三つをどう選ぶか&lt;/h2&gt;
+&lt;h2 id=&#34;三ollamalm-studio-との比較三つをどう選ぶか&#34;&gt;三、⁠Ollama、LM Studio との比較：&lt;wbr&gt;三つをどう選ぶか&lt;/h2&gt;
 &lt;p&gt;この三つを並べて見ると、実はどれがどれを置き換えるという関係ではなく、&lt;strong&gt;汎用ワークベンチ&lt;/strong&gt;と&lt;strong&gt;専用エンジン&lt;/strong&gt;の役割分担だ。&lt;/p&gt;
 &lt;table&gt;
 	&lt;thead&gt;
@@ -156,7 +156,7 @@
 
 &lt;/aside&gt;
 
-&lt;h2 id=&#34;四ローカルでどう導入するか簡潔な手順&#34;&gt;四、&lt;wbr&gt;ローカルでどう導入するか？&lt;wbr&gt;簡潔な手順&lt;/h2&gt;
+&lt;h2 id=&#34;四ローカルでどう導入するか簡潔な手順&#34;&gt;四、⁠ローカルでどう導入するか？&lt;wbr&gt;簡潔な手順&lt;/h2&gt;
 &lt;p&gt;Strata の導入は思うより簡単だ。作者が環境検出と重みの取得を &lt;code&gt;strata launch&lt;/code&gt; というガイドツールにまとめてくれている。ただし始める前に、数十 GB をダウンロードしてからメモリが爆発したと気付かないよう、ハードウェアの条件を確認しておこう。&lt;/p&gt;
 &lt;h3 id=&#34;1-まずハードウェアの下限を見る&#34;&gt;1. まずハードウェアの下限を見る&lt;/h3&gt;
 &lt;div class=&#34;rich-cards rich-cards--columns-3&#34;&gt;
