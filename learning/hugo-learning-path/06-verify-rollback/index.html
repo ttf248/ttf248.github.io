@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html class="learning-document" lang="zh-cn" dir="ltr" data-theme="editorial" data-code-copy="复制代码" data-code-copied="已复制" data-code-copy-failed="复制失败" data-code-expand="展开全部" data-code-collapse="折叠代码" data-code-wrap="自动换行">
+<head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="从源码版本、目标文件到线上响应逐段验证，练习定位一次失败并安全回退。">
+<title>推送后仍是旧页，按哪条线索查</title>
+
+<link rel='canonical' href='https://ttf248.life/learning/hugo-learning-path/06-verify-rollback/'>
+
+<link rel="stylesheet" href="/scss/style.min.7459799b7f70c96f9d6a315c77aed7b82c03f9eb5089190a3885039726452724.css"><meta property='og:title' content="推送后仍是旧页，按哪条线索查">
+<meta property='og:description' content="从源码版本、目标文件到线上响应逐段验证，练习定位一次失败并安全回退。">
+<meta property='og:url' content='https://ttf248.life/learning/hugo-learning-path/06-verify-rollback/'>
+<meta property='og:site_name' content='向叔记事簿'>
+<meta property='og:type' content='article'><meta property='article:section' content='Learning' /><meta property='article:modified_time' content='2026-12-27T02:31:40&#43;08:00'/>
+<meta name="twitter:title" content="推送后仍是旧页，按哪条线索查">
+<meta name="twitter:description" content="从源码版本、目标文件到线上响应逐段验证，练习定位一次失败并安全回退。">
+    <link rel="shortcut icon" href="/favicon-16x16.png" />
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-73CVP7MPC8');
+        }
+      </script><link rel="stylesheet" href="/scss/learning.min.297937da212d9b4a69a59b1cbb82416ce6fbf3d1ed72f82ba6d79b8e8520fc40.css" integrity="sha256-KXk32iEtm0pppZscu4JBbOb789HtcvgrptebjoUg/EA=">
+<link rel="stylesheet" href="/scss/rich-content.min.bc2580cfcb1b982374da6bd4582f8625f5d440d4c612c3248559c8b872014898.css" integrity="sha256-vCWAz8sbmCN02mvUWC&#43;GJfXUQNTGEsMkhVnIuHIBSJg=">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/","name":"向叔记事簿","position":1},{"@type":"ListItem","item":"https://ttf248.life/learning/hugo-learning-path/06-verify-rollback/","name":"推送后仍是旧页，按哪条线索查","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2026-12-27T02:31:40+08:00","datePublished":"0001-01-01T00:00:00Z","headline":"推送后仍是旧页，按哪条线索查","inLanguage":"zh-cn","mainEntityOfPage":"https://ttf248.life/learning/hugo-learning-path/06-verify-rollback/"}</script>
+    <script>
+        try {
+            const size = localStorage.getItem('learning-font-size');
+            if (size === 'small' || size === 'large') document.documentElement.dataset.learningFont = size;
+        } catch {}
+    </script>
+</head>
+<body class="learning-site template-learning learning-page">
+    <script>
+        (function() {
+            const colorSchemeKey = 'StackColorScheme';
+            if(!localStorage.getItem(colorSchemeKey)){
+                localStorage.setItem(colorSchemeKey, "auto");
+            }
+        })();
+    </script><script>
+    (function() {
+        const colorSchemeKey = 'StackColorScheme';
+        const colorSchemeItem = localStorage.getItem(colorSchemeKey);
+        const supportDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
+
+        if (colorSchemeItem == 'dark' || colorSchemeItem === 'auto' && supportDarkMode) {
+            
+
+            document.documentElement.dataset.scheme = 'dark';
+        } else {
+            document.documentElement.dataset.scheme = 'light';
+        }
+    })();
+</script>
+
+    <a class="skip-link" href="#main-content">跳到主要内容</a><script type="application/json" id="site-rich-i18n">{"closeDialog":"关闭","costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"虚线","diagramCanvas":"图形画布；方向键移动，加减号缩放，0 复位","diagramCanvasTouch":"图形画布；可拖动查看，使用按钮缩放","diagramCaption":"流程与关系图 {{ .index }}","diagramFailed":"图形暂未绘制成功，请阅读源码或重试。","diagramFullscreen":"全屏","diagramHintWide":"图形较宽，可左右拖动查看完整流程，或点全屏。","diagramLoading":"正在加载并绘制流程图…","diagramPreparing":"正在准备流程图…","diagramSource":"图形源码","diagramZoom":"缩放 {{ .scale }}% · 方向键移动，加减号缩放，0 复位。","diagramZoomTouch":"缩放 {{ .scale }}% ·","lessBy":"{{ .name }}少 {{ .amount }} {{ .unit }}","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"重新绘图","sameCost":"两方案成本相同","selectedPoint":"当前选中 {{ .label }}：{{ .value }} {{ .unit }}","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"实线","tapPointHint":"点选数据点可查看具体数值。","zoomIn":"放大","zoomOut":"缩小","zoomReset":"复位"}</script>
+<header class="learning-site-header">
+    <div class="learning-site-header__inner">
+        <a class="learning-site-header__brand" href="/" aria-label="返回博客">
+            <span class="learning-site-header__back-chevron" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m12 19-7-7 7-7"></path>
+                    <path d="M19 12H5"></path>
+                </svg>
+            </span>
+            <span class="learning-site-header__brand-title">向叔记事簿</span>
+            <small class="learning-site-header__brand-hint">返回博客</small>
+        </a>
+        <nav class="learning-site-header__nav" aria-label="导航">
+            
+                <a href="/learning/">学习区</a>
+            
+            
+                <span class="learning-site-header__collection">
+                    <a href="/learning/hugo-learning-path/">Hugo 实战：向叔记事簿是怎样发布的</a>
+                </span>
+            
+        </nav><div class="learning-site-header__tools"><span class="learning-site-header__progress-pill" aria-label="章节 6 / 6">6 / 6</span><details class="learning-font" data-learning-font-picker>
+                    <summary aria-label="阅读字号" title="阅读字号"><svg class="ui-icon ui-icon--font" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 19l5.5-14 5.5 14"></path><path d="M5 14.5h7"></path><path d="M15.5 19l2.5-7 2.5 7"></path><path d="M16.5 16.5h3"></path></svg>
+</summary>
+                    <fieldset>
+                        <legend>阅读字号</legend>
+                        
+                            <label>
+                                <input type="radio" name="learning-font" value="small">
+                                <span>小</span>
+                            </label>
+                        
+                            <label>
+                                <input type="radio" name="learning-font" value="default" checked>
+                                <span>标准</span>
+                            </label>
+                        
+                            <label>
+                                <input type="radio" name="learning-font" value="large">
+                                <span>大</span>
+                            </label>
+                        
+                    </fieldset>
+                </details>
+                <button class="learning-doc-toggle" type="button" data-learning-tree-toggle aria-controls="learning-course-navigation" aria-expanded="false" aria-label="打开目录">
+                    <svg class="ui-icon ui-icon--toc" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h10"></path></svg>
+<span>目录</span>
+                </button>
+                <button
+                    class="learning-site-header__focus"
+                    type="button"
+                    data-learning-focus-toggle
+                    data-label-enter="专注"
+                    data-label-exit="退出专注"
+                    aria-pressed="false"
+                    aria-label="切换专注阅读（快捷键 F）"
+                    title="切换专注阅读（快捷键 F）">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 9V5a1 1 0 0 1 1-1h4"></path>
+                        <path d="M20 9V5a1 1 0 0 0-1-1h-4"></path>
+                        <path d="M4 15v4a1 1 0 0 0 1 1h4"></path>
+                        <path d="M20 15v4a1 1 0 0 1-1 1h-4"></path>
+                    </svg>
+                    <span data-learning-focus-label>专注</span>
+                </button><a class="learning-site-header__search" href="/search/" aria-label="搜索" title="搜索">
+                <svg class="ui-icon ui-icon--search" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z"></path><path d="M20 20l-4.35-4.35"></path></svg>
+
+            </a>
+            
+                <button class="learning-site-header__theme" id="dark-mode-toggle" data-theme-toggle type="button" aria-label="切换深浅色模式">
+                    <svg class="ui-icon ui-icon--sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z"></path><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M4.93 4.93l1.41 1.41"></path><path d="M17.66 17.66l1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="M4.93 19.07l1.41-1.41"></path><path d="M17.66 6.34l1.41-1.41"></path></svg>
+
+                    <svg class="ui-icon ui-icon--moon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg>
+
+                </button>
+            
+            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="打开导航菜单" data-label-open="打开导航菜单" data-label-close="关闭导航菜单">
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+            </button>
+        </div>
+    </div><div class="learning-reading-progress" data-learning-progress aria-hidden="true"><span></span></div></header>
+<div class="mobile-navigation" id="mobile-navigation" hidden>
+    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
+    <nav class="mobile-navigation__panel" aria-label="导航">
+        
+        <div class="mobile-navigation__search">
+            <form class="mobile-navigation__search-form" action="/search/" method="get" role="search">
+                <p class="mobile-navigation__search-field">
+                    <label class="mobile-navigation__search-label" for="mobile-navigation-search">搜索</label>
+                    <input
+                        id="mobile-navigation-search"
+                        type="search"
+                        name="keyword"
+                        required
+                        placeholder="输入关键词..."
+                        inputmode="search"
+                        enterkeyhint="search"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck="false"
+                    />
+                </p>
+                <button type="submit" title="搜索" aria-label="搜索">
+                    <svg class="ui-icon ui-icon--search" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z"></path><path d="M20 20l-4.35-4.35"></path></svg>
+
+                </button>
+            </form>
+        </div>
+                <a class="learning-search-link" href="/learning/#learning-search-keyword"><svg class="ui-icon ui-icon--search-book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v9"></path><path d="M8.5 7h7"></path><path d="M8.5 10.5h3.5"></path><path d="M15.5 12a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z"></path><path d="m18.2 18.2 2.8 2.8"></path></svg>
+在学习区查找</a>
+            <div class="mobile-navigation__links">
+            <div class="mobile-navigation__group mobile-navigation__group--index" role="group" aria-label="浏览">
+                <div class="mobile-navigation__group-label">浏览</div>
+                
+                <div class="mobile-navigation__index">
+                    <a href="/">
+                        <svg class="ui-icon ui-icon--home" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7"></path><path d="M6 10v10h12V10"></path></svg>
+
+                        <span class="mobile-navigation__label">首页</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    <a href="/archives/">
+                        <svg class="ui-icon ui-icon--archive" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v4H4z"></path><path d="M6 9v10h12V9"></path><path d="M10 13h4"></path></svg>
+
+                        <span class="mobile-navigation__label">归档</span>
+                        <span class="mobile-navigation__count">254 篇</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    <a href="/categories/">
+                        <svg class="ui-icon ui-icon--category" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4z"></path><path d="M13 4h7v7h-7z"></path><path d="M4 13h7v7H4z"></path><path d="M13 13h7v7h-7z"></path></svg>
+
+                        <span class="mobile-navigation__label">分类</span>
+                        <span class="mobile-navigation__count">11 个分类</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    <a href="/tags/">
+                        <svg class="ui-icon ui-icon--tag" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12V4h8l10 10-8 8z"></path><path d="M7.5 7.5h.01"></path></svg>
+
+                        <span class="mobile-navigation__label">标签</span>
+                        <span class="mobile-navigation__count">729 个标签</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                </div>
+            </div>
+            <div class="mobile-navigation__group mobile-navigation__group--areas" role="group" aria-label="区域">
+                <div class="mobile-navigation__group-label">区域</div>
+                <div class="mobile-navigation__tiles">
+                    
+                    <a class="mobile-navigation__area" href="/learning/" aria-current="page">
+                        <svg class="ui-icon ui-icon--book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3z"></path><path d="M21 18a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-7a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h7z"></path></svg>
+
+                        <span class="mobile-navigation__label">学习区</span>
+                        <span class="mobile-navigation__count">5 个集合</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    
+                    
+                    <a class="mobile-navigation__area" href="/projects/">
+                        <svg class="ui-icon ui-icon--folder" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+
+                        <span class="mobile-navigation__label">项目</span>
+                        <span class="mobile-navigation__count">4 个项目</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    
+                    
+                    <a class="mobile-navigation__area" href="/books/">
+                        <svg class="ui-icon ui-icon--book-closed" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+
+                        <span class="mobile-navigation__label">书架</span>
+                        <span class="mobile-navigation__count">2 本</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    
+                    
+                    <a class="mobile-navigation__area" href="/devices/">
+                        <svg class="ui-icon ui-icon--cpu" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h6v6H9z"></path><path d="M4 4h16v16H4z"></path><path d="M9 1v3"></path><path d="M15 1v3"></path><path d="M9 20v3"></path><path d="M15 20v3"></path><path d="M1 9h3"></path><path d="M1 15h3"></path><path d="M20 9h3"></path><path d="M20 15h3"></path></svg>
+
+                        <span class="mobile-navigation__label">设备</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    
+                </div>
+            </div>
+            <div class="mobile-navigation__group mobile-navigation__group--writing" role="group" aria-label="写作">
+                <div class="mobile-navigation__group-label">写作</div>
+                
+                <div class="mobile-navigation__split">
+                    <a href="/writing/author/">作者写作</a>
+                    <a href="/writing/ai/">AI 写作</a>
+                </div>
+            </div>
+            <div class="mobile-navigation__group mobile-navigation__group--recent" role="group" aria-label="最近更新">
+                <div class="mobile-navigation__group-label">最近更新</div>
+                <div class="mobile-navigation__recent">
+                    
+                        <a href="/p/pag-history-portfolio-and-distressed-buyout-math/">
+                            <span class="mobile-navigation__recent-date">12-25</span>
+                            <span class="mobile-navigation__recent-title"><span class="title-balance">万达恒大雅居乐交出商业和物业之后太盟算的是一笔什么账</span></span>
+                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
+                        </a>
+                    
+                        <a href="/p/from-online-classes-to-100-dollar-ai-universities/">
+                            <span class="mobile-navigation__recent-date">12-24</span>
+                            <span class="mobile-navigation__recent-title"><span class="title-balance">从网课到百美元订阅名校为什么又把纸笔搬回了考场</span></span>
+                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
+                        </a>
+                    
+                        <a href="/p/astra-2026-year-end-letter/">
+                            <span class="mobile-navigation__recent-date">12-23</span>
+                            <span class="mobile-navigation__recent-title">Astra 模型写给向叔的 2026 年末信</span>
+                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
+                        </a>
+                    
+                </div>
+            </div>
+            
+        </div>
+        
+        <div class="mobile-navigation__footer">
+            <a class="mobile-navigation__trash-link" href="/trash/">
+                <svg class="ui-icon ui-icon--trash" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16"></path><path d="M9 7V4h6v3"></path><path d="M6 7l1 13h10l1-13"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
+
+                废纸篓
+            </a>
+            
+            <div class="mobile-navigation__tools">
+                
+                    <div class="mobile-navigation__language">
+                        <select aria-label="切换语言" onchange="window.location.href = this.selectedOptions[0].value"><option value="/learning/hugo-learning-path/06-verify-rollback/" selected>中文</option><option value="/en/">English</option><option value="/ja/">日本語</option></select>
+
+                    </div>
+                
+                
+                    <button class="mobile-navigation__theme" data-theme-toggle type="button" hidden aria-label="切换深浅色模式" title="切换深浅色模式">
+                        <svg class="ui-icon ui-icon--sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z"></path><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M4.93 4.93l1.41 1.41"></path><path d="M17.66 17.66l1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="M4.93 19.07l1.41-1.41"></path><path d="M17.66 6.34l1.41-1.41"></path></svg>
+
+                        <svg class="ui-icon ui-icon--moon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg>
+
+                    </button>
+                
+            </div>
+        </div>
+    </nav>
+</div>
+<main class="learning-main" id="main-content" tabindex="-1">
+    
+    
+    
+    
+
+    <div class="learning-doc-shell">
+        <div class="learning-navigation-backdrop" data-learning-tree-close data-learning-tree-backdrop aria-hidden="true"></div>
+        <aside class="learning-sidebar" id="learning-course-navigation" data-learning-tree-panel aria-label="目录">
+    <div class="learning-sidebar__mobile-heading">
+        <span class="learning-sidebar__eyebrow">目录</span>
+        <button type="button" class="learning-sidebar__close" data-learning-tree-close aria-label="关闭目录">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12"></path>
+                <path d="M18 6 6 18"></path>
+            </svg>
+        </button>
+    </div>
+    <div class="learning-sidebar__heading">
+        <a href="/learning/hugo-learning-path/">Hugo 实战：向叔记事簿是怎样发布的</a>
+        <span>课程已完结</span>
+    </div>
+    <div class="learning-sidebar__chapters">全部章节</div>
+    <ul class="learning-tree learning-tree--nested"><li class="learning-tree__item">
+                
+                <a href="/learning/hugo-learning-path/01-content-tree/">
+                    <span>在两章之间插入一页</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/hugo-learning-path/02-reading-template/">
+                    <span>顺着「下一章」找到 Stack 和站点模板</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/hugo-learning-path/03-publish-boundary/">
+                    <span>在本地重做一次生产构建</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/hugo-learning-path/04-auto-publish/">
+                    <span>一次推送，为什么会留下两个提交号</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/hugo-learning-path/05-deployment-options/">
+                    <span>新站怎样接入 GitHub Pages</span>
+                </a>
+                
+            </li><li class="learning-tree__item is-current">
+                
+                <a href="/learning/hugo-learning-path/06-verify-rollback/" aria-current="page">
+                    <span>推送后仍是旧页，按哪条线索查</span>
+                </a>
+                
+            </li></ul>
+    <div class="learning-sidebar__footer">
+        
+            <a class="learning-search-link" href="/learning/#learning-search-keyword"><svg class="ui-icon ui-icon--search-book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v9"></path><path d="M8.5 7h7"></path><path d="M8.5 10.5h3.5"></path><path d="M15.5 12a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z"></path><path d="m18.2 18.2 2.8 2.8"></path></svg>
+在学习区查找</a>
+        
+    </div>
+</aside>
+
+        <article class="learning-chapter" data-learning-content
+            data-learning-course="/learning/hugo-learning-path/" data-learning-path="/learning/hugo-learning-path/06-verify-rollback/">
+            
+            <header class="learning-chapter__header">
+                
+                    <p class="learning-chapter__eyebrow">最后更新 <time datetime="2026-12-27">2026年12月27日</time></p>
+                
+                <h1>推送后仍是旧页，按哪条线索查</h1>
+                <p class="learning-chapter__description">从源码版本、目标文件到线上响应逐段验证，练习定位一次失败并安全回退。</p>
+                <div class="learning-chapter__meta">
+                    <a href="/learning/hugo-learning-path/">Hugo 实战：向叔记事簿是怎样发布的</a>
+                    <time datetime="2026-12-27" aria-label="最后更新 2026-12-27">2026年12月27日</time>
+                </div>
+            </header>
+
+            
+    <details class="learning-inline-outline">
+        <summary>本文目录</summary>
+        <nav id="learning-outline-inline">
+  <ol>
+    <li><a href="#从最便宜的检查开始">从最便宜的检查开始</a></li>
+    <li><a href="#顺着版本号查到第一个不一致的地方">顺着版本号查到第一个不一致的地方</a></li>
+    <li><a href="#找到一次构建成功却有警告的例子">找到一次构建成功却有警告的例子</a></li>
+    <li><a href="#域名和容量也要验收">域名和容量也要验收</a></li>
+    <li><a href="#怎样回退一次错误发布">怎样回退一次错误发布</a></li>
+    <li><a href="#留一道排查题">留一道排查题</a></li>
+  </ol>
+</nav>
+    </details>
+    
+            <div class="learning-chapter__content article-content">
+                <p>假设刚把本章标题里的「旧页」改成「旧版本」。Actions 显示成功，手机打开却还写着「旧页」。先别清缓存。把要看的地址和新标题记下来，再问一句，<strong>最后一次能看到新标题，是在哪一份文件里？</strong></p>
+<h2 id="从最便宜的检查开始">从最便宜的检查开始</h2>
+<p>以下用第三章为例，查正式页面和学习区搜索是否一致。PowerShell 里把 <code>$expected</code> 改成你这次准备发布的标题。如果只是本地练习，可以把 <code>$site</code> 换成本地预览地址，不需要推送任何东西。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="nv">$site</span> <span class="p">=</span> <span class="s2">&#34;https://ttf248.life&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$path</span> <span class="p">=</span> <span class="s2">&#34;/learning/hugo-learning-path/03-publish-boundary/&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$expected</span> <span class="p">=</span> <span class="s2">&#34;在本地重做一次生产构建&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$page</span> <span class="p">=</span> <span class="nb">Invoke-WebRequest</span> <span class="n">-Uri</span> <span class="s2">&#34;</span><span class="nv">$site$path</span><span class="s2">&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$page</span><span class="p">.</span><span class="py">StatusCode</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$page</span><span class="p">.</span><span class="py">Content</span><span class="p">.</span><span class="py">Contains</span><span class="p">(</span><span class="nv">$expected</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$index</span> <span class="p">=</span> <span class="nb">Invoke-RestMethod</span> <span class="n">-Uri</span> <span class="s2">&#34;</span><span class="nv">$site</span><span class="s2">/learning/search.json&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$index</span> <span class="p">|</span> <span class="nb">Where-Object</span> <span class="n">permalink</span> <span class="o">-eq</span> <span class="nv">$path</span> <span class="p">|</span> <span class="nb">Select-Object</span> <span class="n">title</span><span class="p">,</span> <span class="n">permalink</span>
+</span></span></code></pre></div><p>期望是 <code>200</code>、<code>True</code> 和一条标题与地址都匹配的记录。<code>200</code> 只表示拿到了响应。标题还可能出现在侧栏里，所以最后打开网址，再看一次正文上方的一级标题。若站点位于子路径，要把项目路径也算进请求地址和索引里的 <code>permalink</code>。</p>
+<h2 id="顺着版本号查到第一个不一致的地方">顺着版本号查到第一个不一致的地方</h2>
+<div class="learning-table learning-table--prose">
+    <table role="table">
+        <thead role="rowgroup">
+            <tr role="row">
+                <th role="columnheader" scope="col">看到了什么</th><th role="columnheader" scope="col">去哪里核对</th><th role="columnheader" scope="col">接下来做什么</th>
+            </tr>
+        </thead>
+        <tbody role="rowgroup">
+            <tr role="row">
+                
+                    <td role="cell">
+                        
+                        本地页面是新的，CNB 上还是旧的
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">去哪里核对</span>
+                        <code>git status</code>、<code>git log -1 --oneline</code>、当前远端
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">接下来做什么</span>
+                        确认修改已提交，且提交到了准备同步的分支
+                    </td>
+                
+            </tr><tr role="row">
+                
+                    <td role="cell">
+                        
+                        CNB 有提交，GitHub 源码没有
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">去哪里核对</span>
+                        CNB 的同步任务与 GitHub 同名分支
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">接下来做什么</span>
+                        比较双方提交号，检查同步权限和分支差异
+                    </td>
+                
+            </tr><tr role="row">
+                
+                    <td role="cell">
+                        
+                        GitHub 有提交，发布任务却没跑
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">去哪里核对</span>
+                        源码库 Actions 的事件、分支与提交号
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">接下来做什么</span>
+                        核对是否真有推送到 <code>dev</code>，查看运行是否被跳过或替换
+                    </td>
+                
+            </tr><tr role="row">
+                
+                    <td role="cell">
+                        
+                        任务在构建阶段失败
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">去哪里核对</span>
+                        第一个失败步骤和它前面的日志
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">接下来做什么</span>
+                        区分模块下载、npm 依赖、历史归档、SCSS 和正文渲染错误
+                    </td>
+                
+            </tr><tr role="row">
+                
+                    <td role="cell">
+                        
+                        构建完成，站点库没新提交
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">去哪里核对</span>
+                        <code>Deploy Github</code> 的克隆和推送结果
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">接下来做什么</span>
+                        检查目标分支是否存在、凭据有效期与仓库写权限
+                    </td>
+                
+            </tr><tr role="row">
+                
+                    <td role="cell">
+                        
+                        目标库有新 HTML，域名下还是旧的
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">去哪里核对</span>
+                        对应提交的 Pages 运行与 Settings → Pages
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">接下来做什么</span>
+                        对照实际发布源、自定义域名和响应缓存
+                    </td>
+                
+            </tr><tr role="row">
+                
+                    <td role="cell">
+                        
+                        页面能看，样式或图表缺失
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">去哪里核对</span>
+                        浏览器网络面板中第一个失败的 CSS、JS 或 JSON 请求
+                    </td>
+                
+                    <td role="cell">
+                        <span class="learning-table__label" aria-hidden="true">接下来做什么</span>
+                        在产物中查同一路径，检查路径前缀、文件名大小写和随页资源
+                    </td>
+                
+            </tr>
+        </tbody>
+    </table>
+</div>
+<p>本站按工作流名称和 Git 引用划分<a class="link" href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency"  target="_blank" rel="noopener"
+    >并发组</a>。如果短时间连续推送三次，第一轮还在跑，第三次可能替换仍在等待的第二次。排查时拿具体的源码提交号去对照 <code>Deploy</code> 说明，仅看最近一个绿色对勾容易认错版本。</p>
+<h2 id="找到一次构建成功却有警告的例子">找到一次构建成功却有警告的例子</h2>
+<p>用源码 <code>dd48d4ec</code> 的 Git 历史在本地重建归档，报告里有 7 条降级记录。继续用第三章的挂载配置构建，Hugo 还会提示，一份日文历史快照缺少 <code>music-market.json</code>。命令仍能成功退出。</p>
+<p>怎么判断这条警告是否来自刚写的笔记？看日志里的路径。这里指向 <code>.tmp/post-archive/content/post-history/</code> 下、提交号以 <code>52443342</code> 开头的旧页面。可以先在报告里核实对应文章，再检查历史版本当时是否带齐资源。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="nv">$report</span> <span class="p">=</span> <span class="nb">Get-Content</span> <span class="p">.</span><span class="n">tmp</span><span class="p">/</span><span class="nb">post-archive</span><span class="p">/</span><span class="n">report</span><span class="p">.</span><span class="py">json</span> <span class="n">-Raw</span> <span class="n">-Encoding</span> <span class="n">utf8</span> <span class="p">|</span> <span class="nb">ConvertFrom-Json</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$report</span><span class="p">.</span><span class="py">entries</span> <span class="p">|</span> <span class="nb">Where-Object</span> <span class="n">url</span> <span class="o">-like</span> <span class="s2">&#34;*/c29d8aec76aa8878397b/52443342*&#34;</span> <span class="p">|</span>
+</span></span><span class="line"><span class="cl">  <span class="nb">Select-Object</span> <span class="n">path</span><span class="p">,</span> <span class="n">lang</span><span class="p">,</span> <span class="n">url</span>
+</span></span></code></pre></div><p>报告记录的是生成归档时遇到的问题，Hugo 日志记录的是随后渲染时遇到的问题。两份清单需要分别看。若警告指向正在编辑的章节目录，就要回到第一章检查页面包里的资源是否随正文一起提交。</p>
+<h2 id="域名和容量也要验收">域名和容量也要验收</h2>
+<p><a class="link" href="/p/website-acceleration-and-domain-setup/" >《网站加速和域名设置》</a> 记录过一次主域和 <code>www</code> 访问结果不同的情况。今天核对域名时，可以把三份配置并排放。</p>
+<ul>
+<li>Hugo 的 <code>baseURL</code> 决定生成链接的基地址。查看产物 HTML 中的 <code>rel=&quot;canonical&quot;</code>，先确认构建时用了预期域名。</li>
+<li>GitHub Pages 设置决定站点接受哪个自定义域名。按分支发布时，检查输出根目录的 <code>CNAME</code> 有没有在同步时被删掉。使用自定义 Actions 工作流直接部署时，GitHub 会忽略这个文件。</li>
+<li>DNS 决定读者访问域名时会去哪里。分别检查实际使用的根域和子域解析，再到 Pages 确认 HTTPS 可用。具体记录类型和验证步骤以 <a class="link" href="https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site"  target="_blank" rel="noopener"
+    >GitHub 自定义域名指南</a> 为准。</li>
+</ul>
+<p>本站的旧版文章和多语言页面也占发布空间。沿用第三章的 <code>$out</code>，统计普通文件的字节总和，先估计站点规模。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="nv">$files</span> <span class="p">=</span> <span class="nb">Get-ChildItem</span> <span class="n">-LiteralPath</span> <span class="nv">$out</span> <span class="o">-File</span> <span class="n">-Recurse</span> <span class="n">-Force</span>
+</span></span><span class="line"><span class="cl"><span class="p">(</span><span class="nv">$files</span> <span class="p">|</span> <span class="nb">Measure-Object</span> <span class="n">-Property</span> <span class="n">Length</span> <span class="n">-Sum</span><span class="p">).</span><span class="py">Sum</span>
+</span></span></code></pre></div><p><a class="link" href="https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits"  target="_blank" rel="noopener"
+    >GitHub Pages 限制</a> 将已发布站点的大小上限定为 1 GB。这里量的是本地静态目录，和 Git 历史大小、上传压缩包大小各有不同。接近上限时，先按目录统计图片和历史快照的占用，再决定怎样缩减。</p>
+<h2 id="怎样回退一次错误发布">怎样回退一次错误发布</h2>
+<p>如果只是改错了一个标题，直接在源文件改正、验证后重新发布就好。若要撤回一整个普通提交，先从目标仓库的 <code>Deploy</code> 说明找回<strong>源码提交号</strong>。在维护用的源仓库确认分支和工作区，检查那次提交还包含哪些文件。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="n">git</span> <span class="n">status</span> <span class="p">-</span><span class="n">-short</span> <span class="p">-</span><span class="n">-branch</span>
+</span></span><span class="line"><span class="cl"><span class="n">git</span> <span class="n">log</span> <span class="mf">-5</span> <span class="p">-</span><span class="n">-oneline</span>
+</span></span><span class="line"><span class="cl"><span class="nv">$bad</span> <span class="p">=</span> <span class="nb">Read-Host</span> <span class="s2">&#34;输入已确认要撤回的普通源码提交号&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="n">git</span> <span class="n">show</span> <span class="p">-</span><span class="n">-stat</span> <span class="nv">$bad</span>
+</span></span></code></pre></div><p>确认工作区干净、整次改动都应撤回后，再执行 <code>git revert --no-commit $bad</code>，用 <code>git diff --cached</code> 复查反向修改。若有冲突，先解决或按 Git 提示中止。确认无误后以中文提交回退，重新生成读取 <code>HEAD</code> 的归档，跑完第三章的验证，再按正常流程推送。涉及合并提交或只需恢复一个文件时，应另行核对要保留的变更。</p>
+<p>直接在 <code>master</code> 修改生成的 HTML，下次同步仍会被覆盖。仅重跑目标仓库的分支发布任务也不能指定旧版，GitHub 会<a class="link" href="https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site"  target="_blank" rel="noopener"
+    >使用发布分支的最新提交</a>。回退后再查一次新提交号、目标页面和搜索记录，确认读者看到的结果。</p>
+<h2 id="留一道排查题">留一道排查题</h2>
+<p>假设访问新章节得到 <code>200</code>，学习区搜索也能找到它，博客搜索和首页订阅却没有它。与此同时，文章里的图片请求返回 <code>404</code>。你会修改 <code>mainSections</code>、重跑部署，还是检查图片？</p>
+<details class="rich-details rich-details--prose">
+    <summary>展开核对判断</summary>
+    <div><p>先查图片的请求地址和产物里的实际文件名，尤其留意大小写，以及本地图片是否忘记加入 Git。学习章节出现在独立索引、没有混进博客搜索和首页订阅，恰好符合本站的设计。图片如果在本地产物里就缺失，重跑同一版本仍会遇到同样的问题。</p>
+</div>
+</details>
+
+
+            </div>
+
+            
+            
+
+            
+                <nav class="learning-chapter-nav" aria-label="章节导航">
+                    <a class="learning-chapter-nav__previous" href="/learning/hugo-learning-path/05-deployment-options/"><span>上一章</span><strong>← 新站怎样接入 GitHub Pages</strong></a>
+                    
+                        <a class="learning-chapter-nav__next" href="/learning/hugo-learning-path/"><span>课程首页</span><strong>Hugo 实战：向叔记事簿是怎样发布的 →</strong></a>
+                    
+                </nav>
+            
+        </article>
+        
+    <aside class="learning-page-outline" data-learning-outline aria-label="本页大纲">
+        <p>本文目录</p>
+        <nav id="learning-outline-desktop">
+  <ol>
+    <li><a href="#从最便宜的检查开始">从最便宜的检查开始</a></li>
+    <li><a href="#顺着版本号查到第一个不一致的地方">顺着版本号查到第一个不一致的地方</a></li>
+    <li><a href="#找到一次构建成功却有警告的例子">找到一次构建成功却有警告的例子</a></li>
+    <li><a href="#域名和容量也要验收">域名和容量也要验收</a></li>
+    <li><a href="#怎样回退一次错误发布">怎样回退一次错误发布</a></li>
+    <li><a href="#留一道排查题">留一道排查题</a></li>
+  </ol>
+</nav>
+    </aside>
+    
+    </div>
+
+    <script src="/ts/learning-navigation.0f692d0c940380a3e4a838bff900ffe13a0311bdd06919acab36e8f50b1e7a81.js" integrity="sha256-D2ktDJQDgKPkqDi/&#43;QD/4ToDEb3QaRmsqzbo9QseeoE=" defer></script>
+
+</main>
+    <button
+    class="back-to-top"
+    type="button"
+    data-back-to-top
+    aria-label="回到顶部"
+    title="回到顶部"
+    hidden
+><svg class="ui-icon ui-icon--up" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+
+</button>
+<footer class="site-footer">
+    <nav class="site-footer__nav" aria-label="导航">
+        <a href="/">首页</a>
+        <a href="/archives/">归档</a>
+        <a href="/categories/">分类</a>
+        <a href="/tags/">标签</a>
+        <a href="/search/">搜索</a>
+        <a href="/learning/">学习区</a>
+        <a href="/projects/">项目</a>
+        <a href="/books/">书架</a>
+        <a href="/devices/">设备</a>
+    </nav>
+
+    <section class="copyright">
+        &copy;
+        
+            2019 -
+        
+        2026 向叔记事簿
+    </section>
+
+    <section class="powerby">
+        
+            金融IT程序员的瞎折腾、日常生活的碎碎念 <br/>
+        使用 <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> 构建 <br />
+        主题 <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> 由 <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a> 设计
+    </section>
+</footer>
+<script
+                src="https://cdn.jsdelivr.net/npm/node-vibrant@3.1.6/dist/vibrant.min.js"
+                integrity="sha256-awcR2jno4kI5X0zL8ex0vi2z&#43;KMkF24hUW8WePSA9HM="
+                crossorigin="anonymous"
+                
+            ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
+
+<script src="/ts/site-shell.04d8df92142d18755c953c87915dda520d3bf02e2f4842b0dd71e6cc4707eacb.js" integrity="sha256-BNjfkhQtGHVclTyHkV3aUg078C4vSEKw3XHmzEcH6ss=" defer></script>
+<template data-ui-icon="copy"><svg class="ui-icon ui-icon--copy" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"></path><path d="M5 15H4V4h11v1"></path></svg>
+</template>
+<template data-ui-icon="check"><svg class="ui-icon ui-icon--check" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 13l4 4 10-10"></path></svg>
+</template>
+<template data-ui-icon="wrap"><svg class="ui-icon ui-icon--wrap" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"></path><path d="M4 12h12a3 3 0 0 1 0 6h-2"></path><path d="M4 18h8"></path><path d="m8 15-3 3 3 3"></path></svg>
+</template>
+<script src="/ts/code-blocks.dbba04541b66fe8e6e2fedfeb7f25a6a6e0ab576c4944d7cbcc9e10af294b2af.js" integrity="sha256-27oEVBtm/o5uL&#43;3&#43;t/Jaam4KtXbElE18vMnhCvKUsq8=" defer></script>
+</body>
+</html>

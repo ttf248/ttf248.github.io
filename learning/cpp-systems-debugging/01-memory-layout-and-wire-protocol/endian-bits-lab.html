@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+  <title>大小端与 16 位标志位实验室</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1f2a37;
+      --muted: #526174;
+      --line: #cbd5e1;
+      --soft: #f5f7fa;
+      --accent: #1260b8;
+      --hi: #e0effe;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-scheme="light"]) {
+        --bg: #151d29;
+        --fg: #e8edf6;
+        --muted: #b5c1d1;
+        --line: #3b4b61;
+        --soft: #1e2a3a;
+        --accent: #7cb7ff;
+        --hi: #243b55;
+      }
+    }
+    :root[data-scheme="dark"] {
+      --bg: #151d29;
+      --fg: #e8edf6;
+      --muted: #b5c1d1;
+      --line: #3b4b61;
+      --soft: #1e2a3a;
+      --accent: #7cb7ff;
+      --hi: #243b55;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 14px/1.6 system-ui, -apple-system, sans-serif; }
+    h1 { margin: 0 0 6px; font-size: 17px; }
+    h2 { margin: 0 0 8px; font-size: 14px; }
+    .hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+    .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--soft); margin-bottom: 12px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+    input[type="number"] {
+      width: 140px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--line);
+      border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit;
+    }
+    button.preset {
+      min-height: 34px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px;
+      background: var(--bg); color: var(--fg); font: 13px/1.3 inherit; cursor: pointer;
+    }
+    .mem-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .bytes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+    .byte {
+      border: 1px solid var(--line); border-radius: 6px; padding: 6px 4px; text-align: center;
+      background: var(--bg); font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .byte .addr { display: block; font-size: 11px; color: var(--muted); }
+    .byte .val { font-size: 15px; font-weight: 700; }
+    .byte.lsb { background: var(--hi); border-color: var(--accent); }
+    .flags { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .flag-btn {
+      min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+      background: var(--bg); color: var(--fg); font: 13px/1.3 inherit; cursor: pointer;
+    }
+    .flag-btn[aria-pressed="true"] { background: var(--hi); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; word-break: break-all; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>大小端内存窗口与 16 位协议标志位</h1>
+  <p class="hint">上半区复现 4 字节协议头在网络序与 x86 主机序中的内存字节排布；下半区切换 16 位 wInfo 标志位。</p>
+
+  <div id="app" hidden>
+    <section class="card" aria-labelledby="endian-h">
+      <h2 id="endian-h">1. 32 位无符号整数（uint32_t）字节排布</h2>
+      <div class="row">
+        <label for="num-in">十进制数值：</label>
+        <input id="num-in" type="number" min="0" max="4294967295" value="30">
+        <button type="button" class="preset" data-val="30">协议头 30</button>
+        <button type="button" class="preset" data-val="305419896">0x12345678</button>
+        <button type="button" class="preset" data-val="65535">65535</button>
+      </div>
+      <p class="mono" id="hex-line" style="margin:4px 0 8px;">十六进制：0x0000001E（高亮格为最低有效字节 LSB）</p>
+      <div class="mem-grid">
+        <div>
+          <strong>网络序（大端 Big-Endian）</strong>
+          <div class="bytes" id="big-bytes"></div>
+        </div>
+        <div>
+          <strong>x86 主机序（小端 Little-Endian）</strong>
+          <div class="bytes" id="little-bytes"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="bits-h">
+      <h2 id="bits-h">2. 16 位协议标志位（unsigned short wInfo）</h2>
+      <div class="flags" id="flag-group" role="group" aria-label="切换协议标志位"></div>
+      <p class="mono" id="bits-out" style="margin:6px 0 4px;"></p>
+      <p class="mono" id="expr-out" style="margin:0; color: var(--muted); font-size: 13px;"></p>
+    </section>
+  </div>
+
+  <noscript>
+    <p>默认数值 30（0x0000001E）：网络大端序为 [00][00][00][1E]，x86 小端序为 [1E][00][00][00]。开启 JavaScript 后可自由输入数值并切换 16 位标志位。</p>
+  </noscript>
+
+  <script>
+    const FLAGS = [
+      { bit: 0, name: 'bit0 失败 (1<<0)' },
+      { bit: 1, name: 'bit1 压缩 (1<<1)' },
+      { bit: 2, name: 'bit2 增量 (1<<2)' },
+      { bit: 3, name: 'bit3 后续包 (1<<3)' },
+      { bit: 5, name: 'bit5 注销 (1<<5)' }
+    ];
+    let wInfo = (1 << 1) | (1 << 2);
+
+    const numIn = document.getElementById('num-in');
+    const hexLine = document.getElementById('hex-line');
+    const bigEl = document.getElementById('big-bytes');
+    const littleEl = document.getElementById('little-bytes');
+    const flagGroup = document.getElementById('flag-group');
+    const bitsOut = document.getElementById('bits-out');
+    const exprOut = document.getElementById('expr-out');
+
+    function renderBytes(container, arr, lsbIndex) {
+      container.innerHTML = '';
+      arr.forEach((b, idx) => {
+        const div = document.createElement('div');
+        div.className = 'byte' + (idx === lsbIndex ? ' lsb' : '');
+        div.innerHTML = `<span class="addr">+0x0${idx}</span><span class="val">${b}</span>`;
+        container.append(div);
+      });
+    }
+
+    function updateEndian() {
+      let v = Math.floor(Number(numIn.value));
+      if (!Number.isFinite(v) || v < 0) v = 0;
+      if (v > 4294967295) v = 4294967295;
+      const u = v >>> 0;
+      const hex = u.toString(16).toUpperCase().padStart(8, '0');
+      hexLine.textContent = `十六进制：0x${hex}（高亮格为最低有效字节 LSB）`;
+      const big = [hex.slice(0, 2), hex.slice(2, 4), hex.slice(4, 6), hex.slice(6, 8)];
+      const little = [...big].reverse();
+      renderBytes(bigEl, big, 3);
+      renderBytes(littleEl, little, 0);
+    }
+
+    function renderFlags() {
+      flagGroup.innerHTML = '';
+      FLAGS.forEach(f => {
+        const active = (wInfo & (1 << f.bit)) !== 0;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'flag-btn';
+        btn.textContent = f.name;
+        btn.setAttribute('aria-pressed', String(active));
+        btn.addEventListener('click', () => {
+          wInfo ^= (1 << f.bit);
+          renderFlags();
+        });
+        flagGroup.append(btn);
+      });
+      const bin = wInfo.toString(2).padStart(16, '0');
+      const hex = '0x' + wInfo.toString(16).toUpperCase().padStart(4, '0');
+      bitsOut.textContent = `std::bitset<16>(wInfo) = ${bin} ｜ ${hex}（十进制 ${wInfo}）`;
+      const activeBits = FLAGS.filter(f => (wInfo & (1 << f.bit)) !== 0).map(f => `(1 << ${f.bit})`);
+      exprOut.textContent = activeBits.length
+        ? `当前等价构造：wInfo = ${activeBits.join(' | ')};`
+        : '当前等价构造：wInfo = 0;（所有演示标志位已清零）';
+    }
+
+    numIn.addEventListener('input', updateEndian);
+    document.querySelectorAll('.preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        numIn.value = btn.dataset.val;
+        updateEndian();
+      });
+    });
+
+    document.getElementById('app').hidden = false;
+    updateEndian();
+    renderFlags();
+
+    window.addEventListener('message', event => {
+      if (event.data && event.data.type === 'blog-theme' && (event.data.scheme === 'light' || event.data.scheme === 'dark')) {
+        document.documentElement.dataset.scheme = event.data.scheme;
+      }
+    });
+  </script>
+</body>
+</html>

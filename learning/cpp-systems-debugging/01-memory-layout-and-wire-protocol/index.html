@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html class="learning-document" lang="zh-cn" dir="ltr" data-theme="editorial" data-code-copy="复制代码" data-code-copied="已复制" data-code-copy-failed="复制失败" data-code-expand="展开全部" data-code-collapse="折叠代码" data-code-wrap="自动换行">
+<head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="从调试器里的大小端和 16 位标志位，到 Protobuf 零值升级雪崩、静态库 ABI 错位与自定义分配器动机。">
+<title>内存布局、字节序与协议二进制边界</title>
+
+<link rel='canonical' href='https://ttf248.life/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/'>
+
+<link rel="stylesheet" href="/scss/style.min.7459799b7f70c96f9d6a315c77aed7b82c03f9eb5089190a3885039726452724.css"><meta property='og:title' content="内存布局、字节序与协议二进制边界">
+<meta property='og:description' content="从调试器里的大小端和 16 位标志位，到 Protobuf 零值升级雪崩、静态库 ABI 错位与自定义分配器动机。">
+<meta property='og:url' content='https://ttf248.life/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/'>
+<meta property='og:site_name' content='向叔记事簿'>
+<meta property='og:type' content='article'><meta property='article:section' content='Learning' /><meta property='article:modified_time' content='2026-12-27T02:11:30&#43;08:00'/>
+<meta name="twitter:title" content="内存布局、字节序与协议二进制边界">
+<meta name="twitter:description" content="从调试器里的大小端和 16 位标志位，到 Protobuf 零值升级雪崩、静态库 ABI 错位与自定义分配器动机。">
+    <link rel="shortcut icon" href="/favicon-16x16.png" />
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-73CVP7MPC8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-73CVP7MPC8');
+        }
+      </script><link rel="stylesheet" href="/scss/learning.min.297937da212d9b4a69a59b1cbb82416ce6fbf3d1ed72f82ba6d79b8e8520fc40.css" integrity="sha256-KXk32iEtm0pppZscu4JBbOb789HtcvgrptebjoUg/EA=">
+<link rel="stylesheet" href="/scss/rich-content.min.bc2580cfcb1b982374da6bd4582f8625f5d440d4c612c3248559c8b872014898.css" integrity="sha256-vCWAz8sbmCN02mvUWC&#43;GJfXUQNTGEsMkhVnIuHIBSJg=">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/","name":"向叔记事簿","position":1},{"@type":"ListItem","item":"https://ttf248.life/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/","name":"内存布局、字节序与协议二进制边界","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2026-12-27T02:11:30+08:00","datePublished":"0001-01-01T00:00:00Z","headline":"内存布局、字节序与协议二进制边界","inLanguage":"zh-cn","mainEntityOfPage":"https://ttf248.life/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/"}</script>
+    <script>
+        try {
+            const size = localStorage.getItem('learning-font-size');
+            if (size === 'small' || size === 'large') document.documentElement.dataset.learningFont = size;
+        } catch {}
+    </script>
+</head>
+<body class="learning-site template-learning learning-page">
+    <script>
+        (function() {
+            const colorSchemeKey = 'StackColorScheme';
+            if(!localStorage.getItem(colorSchemeKey)){
+                localStorage.setItem(colorSchemeKey, "auto");
+            }
+        })();
+    </script><script>
+    (function() {
+        const colorSchemeKey = 'StackColorScheme';
+        const colorSchemeItem = localStorage.getItem(colorSchemeKey);
+        const supportDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
+
+        if (colorSchemeItem == 'dark' || colorSchemeItem === 'auto' && supportDarkMode) {
+            
+
+            document.documentElement.dataset.scheme = 'dark';
+        } else {
+            document.documentElement.dataset.scheme = 'light';
+        }
+    })();
+</script>
+
+    <a class="skip-link" href="#main-content">跳到主要内容</a><script type="application/json" id="site-rich-i18n">{"closeDialog":"关闭","costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"虚线","diagramCanvas":"图形画布；方向键移动，加减号缩放，0 复位","diagramCanvasTouch":"图形画布；可拖动查看，使用按钮缩放","diagramCaption":"流程与关系图 {{ .index }}","diagramFailed":"图形暂未绘制成功，请阅读源码或重试。","diagramFullscreen":"全屏","diagramHintWide":"图形较宽，可左右拖动查看完整流程，或点全屏。","diagramLoading":"正在加载并绘制流程图…","diagramPreparing":"正在准备流程图…","diagramSource":"图形源码","diagramZoom":"缩放 {{ .scale }}% · 方向键移动，加减号缩放，0 复位。","diagramZoomTouch":"缩放 {{ .scale }}% ·","lessBy":"{{ .name }}少 {{ .amount }} {{ .unit }}","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"重新绘图","sameCost":"两方案成本相同","selectedPoint":"当前选中 {{ .label }}：{{ .value }} {{ .unit }}","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"实线","tapPointHint":"点选数据点可查看具体数值。","zoomIn":"放大","zoomOut":"缩小","zoomReset":"复位"}</script>
+<header class="learning-site-header">
+    <div class="learning-site-header__inner">
+        <a class="learning-site-header__brand" href="/" aria-label="返回博客">
+            <span class="learning-site-header__back-chevron" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m12 19-7-7 7-7"></path>
+                    <path d="M19 12H5"></path>
+                </svg>
+            </span>
+            <span class="learning-site-header__brand-title">向叔记事簿</span>
+            <small class="learning-site-header__brand-hint">返回博客</small>
+        </a>
+        <nav class="learning-site-header__nav" aria-label="导航">
+            
+                <a href="/learning/">学习区</a>
+            
+            
+                <span class="learning-site-header__collection">
+                    <a href="/learning/cpp-systems-debugging/">C&#43;&#43; 底层原理、性能实测与排障实战</a>
+                </span>
+            
+        </nav><div class="learning-site-header__tools"><span class="learning-site-header__progress-pill" aria-label="章节 1 / 6">1 / 6</span><details class="learning-font" data-learning-font-picker>
+                    <summary aria-label="阅读字号" title="阅读字号"><svg class="ui-icon ui-icon--font" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 19l5.5-14 5.5 14"></path><path d="M5 14.5h7"></path><path d="M15.5 19l2.5-7 2.5 7"></path><path d="M16.5 16.5h3"></path></svg>
+</summary>
+                    <fieldset>
+                        <legend>阅读字号</legend>
+                        
+                            <label>
+                                <input type="radio" name="learning-font" value="small">
+                                <span>小</span>
+                            </label>
+                        
+                            <label>
+                                <input type="radio" name="learning-font" value="default" checked>
+                                <span>标准</span>
+                            </label>
+                        
+                            <label>
+                                <input type="radio" name="learning-font" value="large">
+                                <span>大</span>
+                            </label>
+                        
+                    </fieldset>
+                </details>
+                <button class="learning-doc-toggle" type="button" data-learning-tree-toggle aria-controls="learning-course-navigation" aria-expanded="false" aria-label="打开目录">
+                    <svg class="ui-icon ui-icon--toc" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h10"></path></svg>
+<span>目录</span>
+                </button>
+                <button
+                    class="learning-site-header__focus"
+                    type="button"
+                    data-learning-focus-toggle
+                    data-label-enter="专注"
+                    data-label-exit="退出专注"
+                    aria-pressed="false"
+                    aria-label="切换专注阅读（快捷键 F）"
+                    title="切换专注阅读（快捷键 F）">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 9V5a1 1 0 0 1 1-1h4"></path>
+                        <path d="M20 9V5a1 1 0 0 0-1-1h-4"></path>
+                        <path d="M4 15v4a1 1 0 0 0 1 1h4"></path>
+                        <path d="M20 15v4a1 1 0 0 1-1 1h-4"></path>
+                    </svg>
+                    <span data-learning-focus-label>专注</span>
+                </button><a class="learning-site-header__search" href="/search/" aria-label="搜索" title="搜索">
+                <svg class="ui-icon ui-icon--search" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z"></path><path d="M20 20l-4.35-4.35"></path></svg>
+
+            </a>
+            
+                <button class="learning-site-header__theme" id="dark-mode-toggle" data-theme-toggle type="button" aria-label="切换深浅色模式">
+                    <svg class="ui-icon ui-icon--sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z"></path><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M4.93 4.93l1.41 1.41"></path><path d="M17.66 17.66l1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="M4.93 19.07l1.41-1.41"></path><path d="M17.66 6.34l1.41-1.41"></path></svg>
+
+                    <svg class="ui-icon ui-icon--moon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg>
+
+                </button>
+            
+            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="打开导航菜单" data-label-open="打开导航菜单" data-label-close="关闭导航菜单">
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+            </button>
+        </div>
+    </div><div class="learning-reading-progress" data-learning-progress aria-hidden="true"><span></span></div></header>
+<div class="mobile-navigation" id="mobile-navigation" hidden>
+    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
+    <nav class="mobile-navigation__panel" aria-label="导航">
+        
+        <div class="mobile-navigation__search">
+            <form class="mobile-navigation__search-form" action="/search/" method="get" role="search">
+                <p class="mobile-navigation__search-field">
+                    <label class="mobile-navigation__search-label" for="mobile-navigation-search">搜索</label>
+                    <input
+                        id="mobile-navigation-search"
+                        type="search"
+                        name="keyword"
+                        required
+                        placeholder="输入关键词..."
+                        inputmode="search"
+                        enterkeyhint="search"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck="false"
+                    />
+                </p>
+                <button type="submit" title="搜索" aria-label="搜索">
+                    <svg class="ui-icon ui-icon--search" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z"></path><path d="M20 20l-4.35-4.35"></path></svg>
+
+                </button>
+            </form>
+        </div>
+                <a class="learning-search-link" href="/learning/#learning-search-keyword"><svg class="ui-icon ui-icon--search-book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v9"></path><path d="M8.5 7h7"></path><path d="M8.5 10.5h3.5"></path><path d="M15.5 12a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z"></path><path d="m18.2 18.2 2.8 2.8"></path></svg>
+在学习区查找</a>
+            <div class="mobile-navigation__links">
+            <div class="mobile-navigation__group mobile-navigation__group--index" role="group" aria-label="浏览">
+                <div class="mobile-navigation__group-label">浏览</div>
+                
+                <div class="mobile-navigation__index">
+                    <a href="/">
+                        <svg class="ui-icon ui-icon--home" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7"></path><path d="M6 10v10h12V10"></path></svg>
+
+                        <span class="mobile-navigation__label">首页</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    <a href="/archives/">
+                        <svg class="ui-icon ui-icon--archive" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v4H4z"></path><path d="M6 9v10h12V9"></path><path d="M10 13h4"></path></svg>
+
+                        <span class="mobile-navigation__label">归档</span>
+                        <span class="mobile-navigation__count">254 篇</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    <a href="/categories/">
+                        <svg class="ui-icon ui-icon--category" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4z"></path><path d="M13 4h7v7h-7z"></path><path d="M4 13h7v7H4z"></path><path d="M13 13h7v7h-7z"></path></svg>
+
+                        <span class="mobile-navigation__label">分类</span>
+                        <span class="mobile-navigation__count">11 个分类</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    <a href="/tags/">
+                        <svg class="ui-icon ui-icon--tag" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12V4h8l10 10-8 8z"></path><path d="M7.5 7.5h.01"></path></svg>
+
+                        <span class="mobile-navigation__label">标签</span>
+                        <span class="mobile-navigation__count">729 个标签</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                </div>
+            </div>
+            <div class="mobile-navigation__group mobile-navigation__group--areas" role="group" aria-label="区域">
+                <div class="mobile-navigation__group-label">区域</div>
+                <div class="mobile-navigation__tiles">
+                    
+                    <a class="mobile-navigation__area" href="/learning/" aria-current="page">
+                        <svg class="ui-icon ui-icon--book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3z"></path><path d="M21 18a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-7a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h7z"></path></svg>
+
+                        <span class="mobile-navigation__label">学习区</span>
+                        <span class="mobile-navigation__count">5 个集合</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    
+                    
+                    <a class="mobile-navigation__area" href="/projects/">
+                        <svg class="ui-icon ui-icon--folder" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+
+                        <span class="mobile-navigation__label">项目</span>
+                        <span class="mobile-navigation__count">4 个项目</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    
+                    
+                    <a class="mobile-navigation__area" href="/books/">
+                        <svg class="ui-icon ui-icon--book-closed" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+
+                        <span class="mobile-navigation__label">书架</span>
+                        <span class="mobile-navigation__count">2 本</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    
+                    
+                    <a class="mobile-navigation__area" href="/devices/">
+                        <svg class="ui-icon ui-icon--cpu" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h6v6H9z"></path><path d="M4 4h16v16H4z"></path><path d="M9 1v3"></path><path d="M15 1v3"></path><path d="M9 20v3"></path><path d="M15 20v3"></path><path d="M1 9h3"></path><path d="M1 15h3"></path><path d="M20 9h3"></path><path d="M20 15h3"></path></svg>
+
+                        <span class="mobile-navigation__label">设备</span>
+                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
+
+                    </a>
+                    
+                </div>
+            </div>
+            <div class="mobile-navigation__group mobile-navigation__group--writing" role="group" aria-label="写作">
+                <div class="mobile-navigation__group-label">写作</div>
+                
+                <div class="mobile-navigation__split">
+                    <a href="/writing/author/">作者写作</a>
+                    <a href="/writing/ai/">AI 写作</a>
+                </div>
+            </div>
+            <div class="mobile-navigation__group mobile-navigation__group--recent" role="group" aria-label="最近更新">
+                <div class="mobile-navigation__group-label">最近更新</div>
+                <div class="mobile-navigation__recent">
+                    
+                        <a href="/p/pag-history-portfolio-and-distressed-buyout-math/">
+                            <span class="mobile-navigation__recent-date">12-25</span>
+                            <span class="mobile-navigation__recent-title"><span class="title-balance">万达恒大雅居乐交出商业和物业之后太盟算的是一笔什么账</span></span>
+                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
+                        </a>
+                    
+                        <a href="/p/from-online-classes-to-100-dollar-ai-universities/">
+                            <span class="mobile-navigation__recent-date">12-24</span>
+                            <span class="mobile-navigation__recent-title"><span class="title-balance">从网课到百美元订阅名校为什么又把纸笔搬回了考场</span></span>
+                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
+                        </a>
+                    
+                        <a href="/p/astra-2026-year-end-letter/">
+                            <span class="mobile-navigation__recent-date">12-23</span>
+                            <span class="mobile-navigation__recent-title">Astra 模型写给向叔的 2026 年末信</span>
+                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
+                        </a>
+                    
+                </div>
+            </div>
+            
+        </div>
+        
+        <div class="mobile-navigation__footer">
+            <a class="mobile-navigation__trash-link" href="/trash/">
+                <svg class="ui-icon ui-icon--trash" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16"></path><path d="M9 7V4h6v3"></path><path d="M6 7l1 13h10l1-13"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
+
+                废纸篓
+            </a>
+            
+            <div class="mobile-navigation__tools">
+                
+                    <div class="mobile-navigation__language">
+                        <select aria-label="切换语言" onchange="window.location.href = this.selectedOptions[0].value"><option value="/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/" selected>中文</option><option value="/en/">English</option><option value="/ja/">日本語</option></select>
+
+                    </div>
+                
+                
+                    <button class="mobile-navigation__theme" data-theme-toggle type="button" hidden aria-label="切换深浅色模式" title="切换深浅色模式">
+                        <svg class="ui-icon ui-icon--sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z"></path><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M4.93 4.93l1.41 1.41"></path><path d="M17.66 17.66l1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="M4.93 19.07l1.41-1.41"></path><path d="M17.66 6.34l1.41-1.41"></path></svg>
+
+                        <svg class="ui-icon ui-icon--moon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg>
+
+                    </button>
+                
+            </div>
+        </div>
+    </nav>
+</div>
+<main class="learning-main" id="main-content" tabindex="-1">
+    
+    
+    
+    
+
+    <div class="learning-doc-shell">
+        <div class="learning-navigation-backdrop" data-learning-tree-close data-learning-tree-backdrop aria-hidden="true"></div>
+        <aside class="learning-sidebar" id="learning-course-navigation" data-learning-tree-panel aria-label="目录">
+    <div class="learning-sidebar__mobile-heading">
+        <span class="learning-sidebar__eyebrow">目录</span>
+        <button type="button" class="learning-sidebar__close" data-learning-tree-close aria-label="关闭目录">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12"></path>
+                <path d="M18 6 6 18"></path>
+            </svg>
+        </button>
+    </div>
+    <div class="learning-sidebar__heading">
+        <a href="/learning/cpp-systems-debugging/">C&#43;&#43; 底层原理、性能实测与排障实战</a>
+        <span>课程已完结</span>
+    </div>
+    <div class="learning-sidebar__chapters">全部章节</div>
+    <ul class="learning-tree learning-tree--nested"><li class="learning-tree__item is-current">
+                
+                <a href="/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/" aria-current="page">
+                    <span>内存布局、字节序与协议二进制边界</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/cpp-systems-debugging/02-lifetime-containers-and-ub/">
+                    <span>生命周期、容器隐式行为与未定义行为</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/cpp-systems-debugging/03-concurrency-time-and-scheduling/">
+                    <span>并发初始化、时钟语义与微秒级调度</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/cpp-systems-debugging/04-performance-benchmarks-and-hardware/">
+                    <span>性能实测方法论：从语法抽象到硬件上限</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/cpp-systems-debugging/05-production-diagnostics-playbook/">
+                    <span>Linux 与 Windows 线上故障排障实战手册</span>
+                </a>
+                
+            </li><li class="learning-tree__item">
+                
+                <a href="/learning/cpp-systems-debugging/06-modern-cpp-debugging-and-architecture/">
+                    <span>日常调试闭环与可维护的 C&#43;&#43; 模块组织</span>
+                </a>
+                
+            </li></ul>
+    <div class="learning-sidebar__footer">
+        
+            <a class="learning-search-link" href="/learning/#learning-search-keyword"><svg class="ui-icon ui-icon--search-book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v9"></path><path d="M8.5 7h7"></path><path d="M8.5 10.5h3.5"></path><path d="M15.5 12a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z"></path><path d="m18.2 18.2 2.8 2.8"></path></svg>
+在学习区查找</a>
+        
+    </div>
+</aside>
+
+        <article class="learning-chapter" data-learning-content
+            data-learning-course="/learning/cpp-systems-debugging/" data-learning-path="/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/">
+            
+            <header class="learning-chapter__header">
+                
+                    <p class="learning-chapter__eyebrow">最后更新 <time datetime="2026-12-27">2026年12月27日</time></p>
+                
+                <h1>内存布局、字节序与协议二进制边界</h1>
+                <p class="learning-chapter__description">从调试器里的大小端和 16 位标志位，到 Protobuf 零值升级雪崩、静态库 ABI 错位与自定义分配器动机。</p>
+                <div class="learning-chapter__meta">
+                    <a href="/learning/cpp-systems-debugging/">C&#43;&#43; 底层原理、性能实测与排障实战</a>
+                    <time datetime="2026-12-27" aria-label="最后更新 2026-12-27">2026年12月27日</time>
+                </div>
+            </header>
+
+            
+    <details class="learning-inline-outline">
+        <summary>本文目录</summary>
+        <nav id="learning-outline-inline">
+  <ol>
+    <li><a href="#用调试器直接看大端与小端顺手管好-16-位标志位">用调试器直接看大端与小端，顺手管好 16 位标志位</a></li>
+    <li><a href="#protobuf-枚举把-0-留给有效业务值会引发什么连锁事故">Protobuf 枚举把 0 留给有效业务值，会引发什么连锁事故</a></li>
+    <li><a href="#头文件和静态库版本脱节编译链接全绿运行期必崩">头文件和静态库版本脱节：编译链接全绿，运行期必崩</a></li>
+    <li><a href="#顺带理解-stdallocator内存从哪来决定局部性与碎片">顺带理解 <code>std::allocator</code>：内存从哪来决定局部性与碎片</a></li>
+    <li><a href="#本章动手练习">本章动手练习</a></li>
+  </ol>
+</nav>
+    </details>
+    
+            <div class="learning-chapter__content article-content">
+                <p>写业务代码时，我们习惯把变量当成抽象的整数、结构体和枚举；但在跨网络传输、链接外部静态库或压榨高频分配时，程序真正读写的是<strong>连续字节流与固定偏移</strong>。一旦两端对字节顺序、默认值语义或对象大小的理解错了一格，编译器往往不会拦你，事故会留到运行期爆发。</p>
+<h2 id="用调试器直接看大端与小端顺手管好-16-位标志位">用调试器直接看大端与小端，<wbr>顺手管好 16 位标志位</h2>
+<p>主流 x86/x64 主机采用<strong>小端序</strong>（低有效字节存在低地址），而 IP 网络协议规定采用<strong>大端序</strong>。<a class="link" href="/p/host-network-byte-order-debugger/" >《主机序、网络序，通过调试器，直接观察》</a> 用 Visual Studio 内存窗口直接观察了同一个 4 字节协议头 <code>body_length_ = 30</code>（<code>0x0000001E</code>）：在刚收到的网络缓冲区 <code>buffer_</code> 里，低地址到高地址依次是 <code>00 00 00 1E</code>；经过 <code>ntohl</code>（或 <code>boost::asio</code> 对应转换）解码到主机整型后，内存里变成了 <code>1E 00 00 00</code>。</p>
+<p>写协议解析时顺带留意一条安全细节：直接用 <code>*(int *)buffer_.data()</code> 强转字节数组存在未对齐访问与严格别名（strict aliasing）风险，工程上优先用 <code>std::memcpy</code> 拷入定宽整型 <code>uint32_t</code> 再做端序转换。</p>
+<p>网络包体里同样常见把多个布尔状态压缩进一个 <code>unsigned short wInfo</code> 的做法。<a class="link" href="/p/cpp-bitwise-operations-flags/" >《C++ 位操作基础：按位取值与标志位设置》</a> 拆解过一套 16 位协议标志位（bit0 失败、bit1 压缩、bit2 增量、bit3 后续包、bit5 注销），规范动作只有三招——按位读 <code>(wInfo &amp; mask) != 0</code>、置位 <code>wInfo |= mask</code>、清位 <code>wInfo &amp;= ~mask</code>，排查时直接用 <code>std::bitset&lt;16&gt;(wInfo)</code> 打印出完整 16 位，比心算十六进制可靠得多。</p>
+<p>下面这个本地实验室复现了调试器内存窗口和 16 位 <code>wInfo</code> 标志位；无法交互时，可直接对照上面的 <code>0x0000001E</code> 字节排布与三类位运算公式。</p>
+<section class="rich-widget rich-interactive">
+    <strong>大小端字节排布与 16 位协议标志位实验室</strong>
+    <div class="rich-interactive__summary"><p>默认展示 32 位整数 30（0x0000001E）在大端网络序（00 00 00 1E）与小端主机序（1E 00 00 00）下的四字节地址布局，以及 16 位协议标志位 wInfo 的实时置位/清位与 C++ 表达式。用于直观建立字节与比特心智模型，不替代具体网络协议的对齐与签名约定。</p>
+</div>
+    <details class="rich-details">
+        <summary>打开交互实验</summary>
+        
+        <iframe src="/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/endian-bits-lab.html" title="大小端字节排布与 16 位协议标志位实验室" height="540" sandbox="allow-scripts" loading="lazy" referrerpolicy="no-referrer"></iframe>
+    </details>
+</section>
+<h2 id="protobuf-枚举把-0-留给有效业务值会引发什么连锁事故">Protobuf 枚举把 0 留给有效业务值，<wbr>会引发什么连锁事故</h2>
+<p>到了结构化序列化协议（如 Protobuf），二进制边界会换一种更隐蔽的方式咬人。<a class="link" href="/p/protobuf-zero-value-trap/" >《枚举值尽量不要从零开始定义》</a> 记录了一起非常真实的生产级踩坑：美股盘前/盘中/盘后增量行情推送里，设计时顺手把有效业务态「盘中」编成了 proto3 枚举值 <code>0</code>。</p>
+<p>问题在于，<strong>proto3 标量字段默认值就是 <code>0</code>，增量推送为了省带宽不会发送未变更字段</strong>。当接收方解出一个值为 <code>0</code> 的状态字段时，根本无法分辨这是“上游明确切到了盘中”，还是“上游这条增量包压根没带这个字段”。</p>
+<p>为了补这个看似微小的设计缺陷，整个构建链触发了一场升级雪崩：</p>
+<pre tabindex="0"><code class="language-mermaid" data-lang="mermaid">flowchart LR
+  accTitle: Protobuf 枚举 0 值引发的编译链升级雪崩
+  accDescr: 增量协议中将盘中定义为 0 导致无法区分未设置，尝试启用 proto3 optional 进而升级 protobuf 与 GCC，最终触发 CentOS 7 GCC 4.8 编译器 Bug 被迫迁移操作系统。
+  E1[&#34;枚举 0 分配给有效业务态「盘中」&#34;] --&gt; E2[&#34;增量包无法区分「盘中」与「未赋值」&#34;]
+  E2 --&gt; E3[&#34;引入 proto3 optional&lt;br/&gt;要求 protobuf ≥ 3.15&#34;]
+  E3 --&gt; E4[&#34;新版 protobuf 静态库&lt;br/&gt;要求 GCC ≥ 7.4&#34;]
+  E4 --&gt; E5[&#34;CentOS 7 GCC 4.8 触发 Bug 82461&lt;br/&gt;被迫整体迁往 CentOS 8 (GCC 8.3)&#34;]:::note
+</code></pre><p>一条零成本就能避开整条雪崩的铁律：<strong>Protobuf 枚举的 <code>0</code> 永远留给 <code>UNKNOWN</code> / <code>UNSPECIFIED</code> 等无效占位态，真实业务值一律从 <code>1</code> 开始。</strong></p>
+<h2 id="头文件和静态库版本脱节编译链接全绿运行期必崩">头文件和静态库版本脱节：<wbr>编译链接全绿，<wbr>运行期必崩</h2>
+<p>如果说协议边界是跨进程的约定，那么头文件与二进制库之间的类内存布局（ABI）就是同进程内的隐形契约。<a class="link" href="/p/memory-layout-and-binary-compatibility/" >《内存布局和二进制兼容性》</a> 复盘过一个经典的 Linux 静态库 <code>.a</code> 事故：底层静态库在 <code>MyClass</code> 里新增了一个成员变量 <code>int b;</code> 并发布了新 <code>.a</code>，而上层服务侧没同步更新头文件，直接拿旧头文件编译并链接了新 <code>.a</code>。</p>
+<p>结果<strong>编译通过、链接也通过</strong>，服务一跑起来立刻崩溃，而且 Core Dump 里的调用栈完全不可信。原因非常简单：两边的机器码对同一个对象算出的 <code>sizeof(MyClass)</code> 和字段偏移完全不同。</p>
+<pre tabindex="0"><code class="language-mermaid" data-lang="mermaid">flowchart TB
+  %% layout: compare
+  accTitle: 静态库与服务侧头文件不一致导致的内存布局错位
+  accDescr: 对比服务侧按旧头文件只为 MyClass 分配 4 字节，与静态库按新头文件向偏移 +4 字节处写入 int b 导致的越界破坏。
+  subgraph B[&#34;静态库新二进制（.a 视角）&#34;]
+    direction TB
+    B1[&#34;偏移 +0：int a (4B)&#34;] --&gt; B2[&#34;偏移 +4：int b (4B)&lt;br/&gt;向邻近栈帧或堆块越界写&#34;]:::note
+  end
+  subgraph A[&#34;上层服务旧头文件（调用方视角）&#34;]
+    direction TB
+    A1[&#34;仅分配 4B 空间：int a&#34;] --&gt; A2[&#34;紧邻字节属于其他局部变量或返回地址&#34;]
+  end
+</code></pre><aside class="rich-callout rich-callout--warning">
+    <strong>避免 ABI 悄悄炸毁运行时的三条纪律</strong>
+    <ol>
+<li>头文件与 <code>.a</code>/<code>.so</code> 制品必须按同一版本号绑定发布，严禁只拷库文件不更新头目录。</li>
+<li>对外暴露的稳定类不要随意增删或重排数据成员；需要长期保持二进制兼容时，用纯虚接口或 Pimpl 隐藏内部字段。</li>
+<li>只要底层库修改了结构体或类布局，所有静态依赖方必须执行全量干净重编。</li>
+</ol>
+
+</aside>
+
+<h2 id="顺带理解-stdallocator内存从哪来决定局部性与碎片">顺带理解 <code>std::allocator</code>：<wbr>内存从哪来决定局部性与碎片</h2>
+<p>聊完单个对象的字节布局，再往外看一层就是“大量对象怎样向操作系统要内存”。<a class="link" href="/p/standard-library-container-memory-allocator/" >《标准库容器的内存分配器：allocator》</a> 总结了自定义分配器的核心动机：STL 默认分配器底层走 <code>new</code>/<code>malloc</code>，对 <code>std::vector</code> 这种偶发大块扩容影响不大，但对链表、树节点容器频繁申请零散小对象时，容易带来碎片和缓存局部性恶化。</p>
+<p>内存池分配器通过预申请大块连续内存、分配时只移动池内指针、最后统一释放来降低开销。但写自定义分配器前要记清两个限制：一是尽量做成<strong>无状态</strong>（例如 <code>std::list::splice</code> 要求两个容器的分配器实例相等，否则跨容器转移节点后释放会踩坏另一块池）；二是很多时候先换用连续内存容器（如 <code>std::vector</code> + <code>reserve</code>）或标准库 <code>std::pmr</code>，比手写老式自定义 <code>allocator</code> 省心得多。</p>
+<h2 id="本章动手练习">本章动手练习</h2>
+<ol>
+<li>在你熟悉的调试器里给一个包含 <code>uint32_t</code> 和 <code>uint16_t</code> 成员的结构体下断点，打开内存视图输入 <code>&amp;obj</code>，对照结构体声明验证字段字节序与编译器插入的内存对齐填充字节（padding）。</li>
+<li>检查你所在项目里的 Protobuf <code>.proto</code> 文件：是否存在某个枚举把有效业务含义写在了 <code>= 0</code> 上？如果是增量更新消息，核对接收端是否会把默认 <code>0</code> 误判为显式状态变更。</li>
+</ol>
+
+            </div>
+
+            
+            
+
+            
+                <nav class="learning-chapter-nav" aria-label="章节导航">
+                    
+                    <a class="learning-chapter-nav__next" href="/learning/cpp-systems-debugging/02-lifetime-containers-and-ub/"><span>下一章</span><strong>生命周期、容器隐式行为与未定义行为 →</strong></a>
+                    
+                </nav>
+            
+        </article>
+        
+    <aside class="learning-page-outline" data-learning-outline aria-label="本页大纲">
+        <p>本文目录</p>
+        <nav id="learning-outline-desktop">
+  <ol>
+    <li><a href="#用调试器直接看大端与小端顺手管好-16-位标志位">用调试器直接看大端与小端，顺手管好 16 位标志位</a></li>
+    <li><a href="#protobuf-枚举把-0-留给有效业务值会引发什么连锁事故">Protobuf 枚举把 0 留给有效业务值，会引发什么连锁事故</a></li>
+    <li><a href="#头文件和静态库版本脱节编译链接全绿运行期必崩">头文件和静态库版本脱节：编译链接全绿，运行期必崩</a></li>
+    <li><a href="#顺带理解-stdallocator内存从哪来决定局部性与碎片">顺带理解 <code>std::allocator</code>：内存从哪来决定局部性与碎片</a></li>
+    <li><a href="#本章动手练习">本章动手练习</a></li>
+  </ol>
+</nav>
+    </aside>
+    
+    </div>
+
+    <script src="/ts/learning-navigation.0f692d0c940380a3e4a838bff900ffe13a0311bdd06919acab36e8f50b1e7a81.js" integrity="sha256-D2ktDJQDgKPkqDi/&#43;QD/4ToDEb3QaRmsqzbo9QseeoE=" defer></script>
+
+</main>
+    <link rel="modulepreload" href="/ts/mermaid-render.36c5997a2146ea20ff52d5244dd8a64e4880c9656860ff63ec26fe84b461c24d.js">
+    <span hidden data-mermaid-runtime="/ts/mermaid-render.36c5997a2146ea20ff52d5244dd8a64e4880c9656860ff63ec26fe84b461c24d.js"></span><script src="/ts/diagram-viewer.9cd5b00e73c6a38eacb9fe753e9bc56c3d08744fd9cffa3dae1bf68e57209a8a.js" integrity="sha256-nNWwDnPGo46suf51PpvFbD0IdE/Zz/o9rhv2jlcgmoo=" defer></script>
+<script src="/ts/article-widgets.93f068af6326933ae4c5c8fc589ccc3cc12971678a17b8a6c7ec85d2b63d0f8a.js" integrity="sha256-k/Bor2Mmkzrkxcj8WJzMPMEpcWeKF7imx&#43;yF0rY9D4o=" defer></script>
+<button
+    class="back-to-top"
+    type="button"
+    data-back-to-top
+    aria-label="回到顶部"
+    title="回到顶部"
+    hidden
+><svg class="ui-icon ui-icon--up" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+
+</button>
+<footer class="site-footer">
+    <nav class="site-footer__nav" aria-label="导航">
+        <a href="/">首页</a>
+        <a href="/archives/">归档</a>
+        <a href="/categories/">分类</a>
+        <a href="/tags/">标签</a>
+        <a href="/search/">搜索</a>
+        <a href="/learning/">学习区</a>
+        <a href="/projects/">项目</a>
+        <a href="/books/">书架</a>
+        <a href="/devices/">设备</a>
+    </nav>
+
+    <section class="copyright">
+        &copy;
+        
+            2019 -
+        
+        2026 向叔记事簿
+    </section>
+
+    <section class="powerby">
+        
+            金融IT程序员的瞎折腾、日常生活的碎碎念 <br/>
+        使用 <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> 构建 <br />
+        主题 <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> 由 <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a> 设计
+    </section>
+</footer>
+<script
+                src="https://cdn.jsdelivr.net/npm/node-vibrant@3.1.6/dist/vibrant.min.js"
+                integrity="sha256-awcR2jno4kI5X0zL8ex0vi2z&#43;KMkF24hUW8WePSA9HM="
+                crossorigin="anonymous"
+                
+            ></script><script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" defer></script>
+
+<script src="/ts/site-shell.04d8df92142d18755c953c87915dda520d3bf02e2f4842b0dd71e6cc4707eacb.js" integrity="sha256-BNjfkhQtGHVclTyHkV3aUg078C4vSEKw3XHmzEcH6ss=" defer></script>
+<template data-ui-icon="copy"><svg class="ui-icon ui-icon--copy" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"></path><path d="M5 15H4V4h11v1"></path></svg>
+</template>
+<template data-ui-icon="check"><svg class="ui-icon ui-icon--check" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 13l4 4 10-10"></path></svg>
+</template>
+<template data-ui-icon="wrap"><svg class="ui-icon ui-icon--wrap" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"></path><path d="M4 12h12a3 3 0 0 1 0 6h-2"></path><path d="M4 18h8"></path><path d="m8 15-3 3 3 3"></path></svg>
+</template>
+<script src="/ts/code-blocks.dbba04541b66fe8e6e2fedfeb7f25a6a6e0ab576c4944d7cbcc9e10af294b2af.js" integrity="sha256-27oEVBtm/o5uL&#43;3&#43;t/Jaam4KtXbElE18vMnhCvKUsq8=" defer></script>
+</body>
+</html>

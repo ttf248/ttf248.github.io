@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+  <title>美债折现与增额寿险 IRR 计算器</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1f2a37;
+      --muted: #526174;
+      --line: #cbd5e1;
+      --soft: #f5f7fa;
+      --accent: #1260b8;
+      --ok: #15803d;
+      --warn: #b45309;
+      --bad: #b91c1c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-scheme="light"]) {
+        --bg: #151d29;
+        --fg: #e8edf6;
+        --muted: #b5c1d1;
+        --line: #3b4b61;
+        --soft: #1e2a3a;
+        --accent: #7cb7ff;
+        --ok: #4ade80;
+        --warn: #fbbf24;
+        --bad: #f87171;
+      }
+    }
+    :root[data-scheme="dark"] {
+      --bg: #151d29;
+      --fg: #e8edf6;
+      --muted: #b5c1d1;
+      --line: #3b4b61;
+      --soft: #1e2a3a;
+      --accent: #7cb7ff;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --bad: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 14px/1.6 system-ui, -apple-system, sans-serif; }
+    h1 { margin: 0 0 6px; font-size: 17px; }
+    .hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .tab {
+      min-height: 36px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px;
+      background: var(--soft); color: var(--fg); font: inherit; cursor: pointer;
+    }
+    .tab[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--soft); }
+    .ctl { margin-bottom: 10px; }
+    .ctl label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+    .ctl output { font-weight: 600; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; min-height: 28px; accent-color: var(--accent); }
+    .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
+    .kpi { border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: var(--bg); }
+    .kpi .k { font-size: 12px; color: var(--muted); }
+    .kpi .v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .note { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+    button.act { min-height: 34px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>现金流拆解实验：美债折现 &amp; 增额寿险 IRR</h1>
+  <p class="hint">教学复算工具，不含税费、汇率波动与再投资利率风险。</p>
+
+  <div id="app" hidden>
+    <div class="tabs" role="group" aria-label="选择计算模式">
+      <button type="button" class="tab" id="tab-ust" aria-pressed="true">美债现值与应计利息</button>
+      <button type="button" class="tab" id="tab-irr" aria-pressed="false">增额寿险真实 IRR</button>
+    </div>
+
+    <div id="pane-ust" class="grid">
+      <section class="card" aria-label="美债参数">
+        <div class="ctl">
+          <label for="u-coupon">票息率 Coupon <output id="u-coupon-out">4.375%</output></label>
+          <input id="u-coupon" type="range" min="1" max="6" step="0.125" value="4.375">
+        </div>
+        <div class="ctl">
+          <label for="u-ytm">到期收益率 YTM <output id="u-ytm-out">4.468%</output></label>
+          <input id="u-ytm" type="range" min="2" max="7" step="0.01" value="4.468">
+        </div>
+        <div class="ctl">
+          <label for="u-years">剩余年限 <output id="u-years-out">10 年（20 期）</output></label>
+          <input id="u-years" type="range" min="1" max="30" step="1" value="10">
+        </div>
+        <div class="ctl">
+          <label for="u-days">本期已过计息天数 <output id="u-days-out">0 天</output></label>
+          <input id="u-days" type="range" min="0" max="182" step="1" value="0">
+        </div>
+        <button type="button" class="act" id="u-reset">恢复 2026-05-12 真实拍卖样本</button>
+      </section>
+      <section class="card" aria-label="美债结果" aria-live="polite">
+        <div class="kpis">
+          <div class="kpi"><div class="k">债券净价（面值 $1,000）</div><div class="v" id="u-clean">-</div></div>
+          <div class="kpi"><div class="k">含应计利息全价</div><div class="v" id="u-dirty">-</div></div>
+          <div class="kpi"><div class="k">每半年固定票息</div><div class="v" id="u-semi">-</div></div>
+          <div class="kpi"><div class="k">到期名义总现金流</div><div class="v" id="u-sum">-</div></div>
+        </div>
+        <p id="u-desc" style="margin:4px 0;"></p>
+        <p class="note">注：应计利息按线性教学口径 半年票息 × (已过天数 / 182.5) 估算；YTM 隐含票息按同等收益率再投资假设。</p>
+      </section>
+    </div>
+
+    <div id="pane-irr" class="grid" hidden>
+      <section class="card" aria-label="增额寿险参数">
+        <div class="ctl">
+          <label for="p-year">选择退保年份节点 <output id="p-year-out">第 20 年末</output></label>
+          <input id="p-year" type="range" min="0" max="4" step="1" value="3">
+        </div>
+        <div class="ctl">
+          <label for="p-prem">每年初缴费金额 <output id="p-prem-out">10 万元（5 年共 50 万）</output></label>
+          <input id="p-prem" type="range" min="2" max="30" step="2" value="10">
+        </div>
+        <button type="button" class="act" id="p-reset">恢复默认（10 万×5 年 / 第 20 年末）</button>
+        <p class="note">节点按教程固定教学现价比例插值：第 3 / 6 / 10 / 20 / 30 年末对应 10 万×5 年的 21.5 / 50.2 / 56.5 / 73.8 / 96.2 万元。</p>
+      </section>
+      <section class="card" aria-label="增额寿险结果" aria-live="polite">
+        <div class="kpis">
+          <div class="kpi"><div class="k">真实年化复利 IRR</div><div class="v" id="p-irr">-</div></div>
+          <div class="kpi"><div class="k">误导性简单平均单利</div><div class="v" id="p-simple">-</div></div>
+          <div class="kpi"><div class="k">累计已交保费</div><div class="v" id="p-paid">-</div></div>
+          <div class="kpi"><div class="k">退保到手现金价值</div><div class="v" id="p-cv">-</div></div>
+        </div>
+        <p id="p-desc" style="margin:4px 0;"></p>
+        <p class="note">注：IRR 由现金流贴现方程二分法精确求解；实际保单务必以合同附表逐年现金价值为准。</p>
+      </section>
+    </div>
+  </div>
+
+  <noscript>
+    <p>默认样本（美国财政部 2026-05-12 10 年期 Note：票息 4.375%、YTM 4.468%）：净价约 $992.57，每半年票息 $21.875，名义累计现金流 $1,437.50。开启 JavaScript 可切换至增额寿险 IRR 模式并拖动参数。</p>
+  </noscript>
+
+  <script>
+    const tabUst = document.getElementById('tab-ust');
+    const tabIrr = document.getElementById('tab-irr');
+    const paneUst = document.getElementById('pane-ust');
+    const paneIrr = document.getElementById('pane-irr');
+
+    function setTab(mode) {
+      const isUst = mode === 'ust';
+      tabUst.setAttribute('aria-pressed', String(isUst));
+      tabIrr.setAttribute('aria-pressed', String(!isUst));
+      paneUst.hidden = !isUst;
+      paneIrr.hidden = isUst;
+    }
+    tabUst.addEventListener('click', () => setTab('ust'));
+    tabIrr.addEventListener('click', () => setTab('irr'));
+
+    // 美债计算
+    const uCoupon = document.getElementById('u-coupon');
+    const uYtm = document.getElementById('u-ytm');
+    const uYears = document.getElementById('u-years');
+    const uDays = document.getElementById('u-days');
+
+    function updateUst() {
+      const c = Number(uCoupon.value);
+      const y = Number(uYtm.value);
+      const n = Number(uYears.value);
+      const d = Number(uDays.value);
+      const m = n * 2;
+      const face = 1000;
+      const semi = face * (c / 100) / 2;
+      const r = (y / 100) / 2;
+      let clean = 0;
+      for (let t = 1; t <= m; t++) clean += semi / Math.pow(1 + r, t);
+      clean += face / Math.pow(1 + r, m);
+      const ai = semi * (d / 182.5);
+      const dirty = clean + ai;
+      const totalCf = semi * m + face;
+
+      document.getElementById('u-coupon-out').textContent = `${c.toFixed(3)}%`;
+      document.getElementById('u-ytm-out').textContent = `${y.toFixed(3)}%`;
+      document.getElementById('u-years-out').textContent = `${n} 年（${m} 期）`;
+      document.getElementById('u-days-out').textContent = `${d} 天`;
+
+      document.getElementById('u-clean').textContent = `$${clean.toFixed(2)}`;
+      document.getElementById('u-dirty').textContent = `$${dirty.toFixed(2)}`;
+      document.getElementById('u-semi').textContent = `$${semi.toFixed(3)}`;
+      document.getElementById('u-sum').textContent = `$${totalCf.toFixed(2)}`;
+
+      const status = clean < face - 0.05 ? '折价交易（因票息率低于市场 YTM）' : (clean > face + 0.05 ? '溢价交易（因票息率高于市场 YTM）' : '接近平价交易');
+      document.getElementById('u-desc').textContent = `当前状态：${status}；需额外垫付应计利息 $${ai.toFixed(2)}。`;
+    }
+    [uCoupon, uYtm, uYears, uDays].forEach(el => el.addEventListener('input', updateUst));
+    document.getElementById('u-reset').addEventListener('click', () => {
+      uCoupon.value = 4.375; uYtm.value = 4.468; uYears.value = 10; uDays.value = 0; updateUst();
+    });
+
+    // 增额寿险 IRR 计算
+    const NODES = [
+      { year: 3, payCount: 3, cvBase: 21.5 },
+      { year: 6, payCount: 5, cvBase: 50.2 },
+      { year: 10, payCount: 5, cvBase: 56.5 },
+      { year: 20, payCount: 5, cvBase: 73.8 },
+      { year: 30, payCount: 5, cvBase: 96.2 }
+    ];
+    const pYear = document.getElementById('p-year');
+    const pPrem = document.getElementById('p-prem');
+
+    function solveIrr(payCount, prem, year, cv) {
+      // 年初 t=0..payCount-1 流出 -prem，第 year 年末流入 +cv
+      const npv = r => {
+        let s = 0;
+        for (let t = 0; t < payCount; t++) s -= prem / Math.pow(1 + r, t);
+        s += cv / Math.pow(1 + r, year);
+        return s;
+      };
+      let lo = -0.6, hi = 0.5;
+      for (let i = 0; i < 80; i++) {
+        const mid = (lo + hi) / 2;
+        if (npv(mid) > 0) lo = mid;
+        else hi = mid;
+      }
+      return (lo + hi) / 2;
+    }
+
+    function updateIrr() {
+      const node = NODES[Number(pYear.value)];
+      const prem = Number(pPrem.value);
+      const scale = prem / 10;
+      const paid = node.payCount * prem;
+      const cv = node.cvBase * scale;
+      const irr = solveIrr(node.payCount, prem, node.year, cv) * 100;
+      const simple = ((cv - paid) / paid / node.year) * 100;
+
+      document.getElementById('p-year-out').textContent = `第 ${node.year} 年末`;
+      document.getElementById('p-prem-out').textContent = `${prem} 万元（5 年总计 ${prem * 5} 万）`;
+      document.getElementById('p-irr').textContent = `${irr.toFixed(2)}%`;
+      document.getElementById('p-simple').textContent = `${simple.toFixed(2)}%`;
+      document.getElementById('p-paid').textContent = `${paid.toFixed(1)} 万元`;
+      document.getElementById('p-cv').textContent = `${cv.toFixed(1)} 万元`;
+
+      const diff = cv - paid;
+      document.getElementById('p-desc').textContent = diff < 0
+        ? `此时退保账面亏损 ${Math.abs(diff).toFixed(1)} 万元（前期扣费尚未摊平，流动性惩罚极大）。`
+        : `此时退保账面盈利 ${diff.toFixed(1)} 万元，但分期缴费资金占用时间短于整笔持有，真实复利 IRR 为 ${irr.toFixed(2)}%。`;
+    }
+    [pYear, pPrem].forEach(el => el.addEventListener('input', updateIrr));
+    document.getElementById('p-reset').addEventListener('click', () => {
+      pYear.value = 3; pPrem.value = 10; updateIrr();
+    });
+
+    document.getElementById('app').hidden = false;
+    updateUst();
+    updateIrr();
+
+    window.addEventListener('message', event => {
+      if (event.data && event.data.type === 'blog-theme' && (event.data.scheme === 'light' || event.data.scheme === 'dark')) {
+        document.documentElement.dataset.scheme = event.data.scheme;
+      }
+    });
+  </script>
+</body>
+</html>

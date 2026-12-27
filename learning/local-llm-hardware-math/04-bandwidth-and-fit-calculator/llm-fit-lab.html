@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+  <title>消费级本地大模型三级落位与速度估算器</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1f2a37;
+      --muted: #526174;
+      --line: #cbd5e1;
+      --soft: #f5f7fa;
+      --accent: #1260b8;
+      --ok: #15803d;
+      --warn: #b45309;
+      --bad: #b91c1c;
+      --c-vram: #1260b8;
+      --c-ram: #d97706;
+      --c-ssd: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-scheme="light"]) {
+        --bg: #151d29;
+        --fg: #e8edf6;
+        --muted: #b5c1d1;
+        --line: #3b4b61;
+        --soft: #1e2a3a;
+        --accent: #7cb7ff;
+        --ok: #4ade80;
+        --warn: #fbbf24;
+        --bad: #f87171;
+        --c-vram: #60a5fa;
+        --c-ram: #fbbf24;
+        --c-ssd: #f87171;
+      }
+    }
+    :root[data-scheme="dark"] {
+      --bg: #151d29;
+      --fg: #e8edf6;
+      --muted: #b5c1d1;
+      --line: #3b4b61;
+      --soft: #1e2a3a;
+      --accent: #7cb7ff;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --c-vram: #60a5fa;
+      --c-ram: #fbbf24;
+      --c-ssd: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 13.5px/1.55 system-ui, -apple-system, sans-serif; }
+    h1 { margin: 0 0 6px; font-size: 16.5px; }
+    .hint { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    button.preset {
+      min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px;
+      background: var(--soft); color: var(--fg); font: 12.5px/1.2 inherit; cursor: pointer;
+    }
+    button.preset[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+    .card { border: 1px solid var(--line); border-radius: 8px; padding: 11px; background: var(--soft); }
+    .ctl { margin-bottom: 8px; }
+    .ctl label { display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; }
+    .ctl output { font-weight: 600; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; min-height: 24px; accent-color: var(--accent); }
+    .chk { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin: 4px 0; cursor: pointer; }
+    .stack { display: flex; height: 14px; border-radius: 999px; overflow: hidden; background: var(--line); margin: 8px 0 6px; }
+    .seg-vram { background: var(--c-vram); }
+    .seg-ram { background: var(--c-ram); }
+    .seg-ssd { background: var(--c-ssd); }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+    .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 8px; }
+    .kpi { border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; background: var(--bg); }
+    .kpi .k { font-size: 11.5px; color: var(--muted); }
+    .kpi .v { font-size: 16.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .alert { border-left: 3px solid var(--ok); background: var(--bg); padding: 7px 10px; border-radius: 4px; font-size: 12.5px; margin-top: 6px; }
+    .alert.warn { border-color: var(--warn); }
+    .alert.bad { border-color: var(--bad); }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>消费级本地大模型：三级存储落位与速度估算器</h1>
+  <p class="hint">一阶带宽屋顶线教学模型，不替代真实引擎日志实测。</p>
+
+  <div id="app" hidden>
+    <div class="presets" role="group" aria-label="真机预设">
+      <button type="button" class="preset" data-preset="cur" aria-pressed="true">现役 3060 12G + 40G 混插</button>
+      <button type="button" class="preset" data-preset="compact" aria-pressed="false">同机切 Compact 2.5-bit</button>
+      <button type="button" class="preset" data-preset="routeA" aria-pressed="false">路线 A：3060 + 64G 双通道</button>
+      <button type="button" class="preset" data-preset="routeB" aria-pressed="false">路线 B：RTX 3090 24G + 40G</button>
+      <button type="button" class="preset" data-preset="mac" aria-pressed="false">Mac 64G 统一内存 (400 GB/s)</button>
+    </div>
+
+    <div class="grid">
+      <section class="card" aria-label="硬件与模型参数">
+        <div class="ctl">
+          <label for="vram">显存 / 统一内存池 <output id="vram-out">12 GB</output></label>
+          <input id="vram" type="range" min="8" max="64" step="2" value="12">
+        </div>
+        <div class="ctl">
+          <label for="vram-bw">显存带宽 <output id="vram-bw-out">360 GB/s</output></label>
+          <input id="vram-bw" type="range" min="150" max="1050" step="10" value="360">
+        </div>
+        <div class="ctl">
+          <label for="ram">物理内存总量 <output id="ram-out">40 GB</output></label>
+          <input id="ram" type="range" min="16" max="128" step="8" value="40">
+        </div>
+        <div class="ctl">
+          <label for="ram-bw">内存/PCIe 瓶颈带宽 <output id="ram-bw-out">11.8 GB/s</output></label>
+          <input id="ram-bw" type="range" min="8" max="64" step="0.2" value="11.8">
+        </div>
+        <div class="ctl">
+          <label for="os-ram">系统常驻已占内存 <output id="os-ram-out">20 GB</output></label>
+          <input id="os-ram" type="range" min="4" max="32" step="2" value="20">
+        </div>
+        <div class="ctl">
+          <label for="total-b">模型总参数 <output id="total-b-out">35 B</output></label>
+          <input id="total-b" type="range" min="4" max="125" step="1" value="35">
+        </div>
+        <div class="ctl">
+          <label for="active-b">单步激活参数（MoE 小于总参） <output id="active-b-out">3 B</output></label>
+          <input id="active-b" type="range" min="2" max="40" step="1" value="3">
+        </div>
+        <div class="ctl">
+          <label for="bits">量化位宽 <output id="bits-out">4.5 bit</output></label>
+          <input id="bits" type="range" min="2.5" max="16" step="0.5" value="4.5">
+        </div>
+        <div class="ctl">
+          <label for="ctx">上下文长度 <output id="ctx-out">128 K</output></label>
+          <input id="ctx" type="range" min="4" max="256" step="4" value="128">
+        </div>
+        <label class="chk">
+          <input id="unified" type="checkbox">
+          <span>统一内存架构（无独立 PCIe 卸载断崖）</span>
+        </label>
+      </section>
+
+      <section class="card" aria-label="落位与估算结果" aria-live="polite">
+        <div class="kpis">
+          <div class="kpi"><div class="k">权重总占用（含 10% 封装）</div><div class="v" id="out-weight">-</div></div>
+          <div class="kpi"><div class="k">KV Cache 粗算</div><div class="v" id="out-kv">-</div></div>
+          <div class="kpi"><div class="k">有效显存命中率（含 MoE 热点）</div><div class="v" id="out-hit">-</div></div>
+          <div class="kpi"><div class="k">一阶 Decode 估算</div><div class="v" id="out-tps">-</div></div>
+        </div>
+
+        <div style="font-size:12.5px; font-weight:600;">三级存储落位切分（VRAM → RAM → SSD）</div>
+        <div class="stack" aria-hidden="true">
+          <div class="seg-vram" id="seg-vram" style="width:40%"></div>
+          <div class="seg-ram" id="seg-ram" style="width:40%"></div>
+          <div class="seg-ssd" id="seg-ssd" style="width:20%"></div>
+        </div>
+        <div class="legend" id="legend"></div>
+        <div class="alert" id="alert-box"></div>
+        <p class="hint" id="ssd-wear" style="margin-top:8px;"></p>
+      </section>
+    </div>
+  </div>
+
+  <noscript>
+    <p>默认情景（3060 12GB + 40GB 混插内存 + 35B/A3B @ 4.5-bit / 128K）：权重约 21.7 GB，扣掉常驻与余量后发生 SSD 溢出警报；切换 Compact 2.5-bit 或 24GB 显存显卡后读盘归零。启用 JavaScript 可自由调整参数。</p>
+  </noscript>
+
+  <script>
+    const PRESETS = {
+      cur:     { vram: 12, vramBw: 360,  ram: 40, ramBw: 11.8, osRam: 20, totalB: 35, activeB: 3, bits: 4.5, ctx: 128, unified: false },
+      compact: { vram: 12, vramBw: 360,  ram: 40, ramBw: 11.8, osRam: 20, totalB: 35, activeB: 3, bits: 2.5, ctx: 128, unified: false },
+      routeA:  { vram: 12, vramBw: 360,  ram: 64, ramBw: 11.8, osRam: 20, totalB: 35, activeB: 3, bits: 4.5, ctx: 128, unified: false },
+      routeB:  { vram: 24, vramBw: 936,  ram: 40, ramBw: 11.8, osRam: 20, totalB: 35, activeB: 3, bits: 4.5, ctx: 128, unified: false },
+      mac:     { vram: 48, vramBw: 400,  ram: 64, ramBw: 400,  osRam: 16, totalB: 35, activeB: 3, bits: 4.5, ctx: 128, unified: true  }
+    };
+
+    const els = {
+      vram: document.getElementById('vram'),
+      vramBw: document.getElementById('vram-bw'),
+      ram: document.getElementById('ram'),
+      ramBw: document.getElementById('ram-bw'),
+      osRam: document.getElementById('os-ram'),
+      totalB: document.getElementById('total-b'),
+      activeB: document.getElementById('active-b'),
+      bits: document.getElementById('bits'),
+      ctx: document.getElementById('ctx'),
+      unified: document.getElementById('unified')
+    };
+
+    function update() {
+      const vram = Number(els.vram.value);
+      const vramBw = Number(els.vramBw.value);
+      const ram = Number(els.ram.value);
+      const ramBw = Number(els.ramBw.value);
+      const osRam = Number(els.osRam.value);
+      const totalB = Number(els.totalB.value);
+      let activeB = Number(els.activeB.value);
+      if (activeB > totalB) { activeB = totalB; els.activeB.value = totalB; }
+      const bits = Number(els.bits.value);
+      const ctx = Number(els.ctx.value);
+      const unified = els.unified.checked;
+
+      document.getElementById('vram-out').textContent = `${vram} GB`;
+      document.getElementById('vram-bw-out').textContent = `${vramBw} GB/s`;
+      document.getElementById('ram-out').textContent = `${ram} GB`;
+      document.getElementById('ram-bw-out').textContent = `${ramBw.toFixed(1)} GB/s`;
+      document.getElementById('os-ram-out').textContent = `${osRam} GB`;
+      document.getElementById('total-b-out').textContent = `${totalB} B`;
+      document.getElementById('active-b-out').textContent = `${activeB} B`;
+      document.getElementById('bits-out').textContent = `${bits} bit`;
+      document.getElementById('ctx-out').textContent = `${ctx} K`;
+
+      const weightGb = totalB * (bits / 8) * 1.1;
+      const activeGb = activeB * (bits / 8) * 1.1;
+      // 参考 Qwen4-35B-A3B 128K ≈ 1.29 GiB 标定 GQA KV 系数
+      const kvGb = Math.max(0.15, (ctx / 128) * 1.29 * (activeB / 3 > 1 ? Math.pow(activeB / 3, 0.5) : 1));
+      const vramOverhead = 1.5;
+      const ramKeep = unified ? 4 : 8;
+
+      let inVram = 0, inRam = 0, inSsd = 0;
+      if (unified) {
+        const availPool = Math.max(0, vram - vramOverhead - kvGb);
+        inVram = Math.min(weightGb, availPool);
+        inSsd = Math.max(0, weightGb - inVram);
+      } else {
+        const availVram = Math.max(0, vram - vramOverhead - kvGb);
+        const availRam = Math.max(0, ram - osRam - ramKeep);
+        inVram = Math.min(weightGb, availVram);
+        const remAfterVram = Math.max(0, weightGb - inVram);
+        inRam = Math.min(remAfterVram, availRam);
+        inSsd = Math.max(0, remAfterVram - inRam);
+      }
+
+      const rawVramRatio = weightGb > 0 ? inVram / weightGb : 1;
+      const rawRamRatio = weightGb > 0 ? inRam / weightGb : 0;
+      const rawSsdRatio = weightGb > 0 ? inSsd / weightGb : 0;
+
+      // 稀疏 MoE 热点专家缓存非线性增益（锚定 Compact 82.5% -> 99.5%）
+      const isMoe = activeB <= totalB * 0.45;
+      let effVramHit = rawVramRatio;
+      if (isMoe && rawVramRatio >= 0.72 && rawVramRatio < 1) {
+        effVramHit = Math.min(0.995, 0.90 + (rawVramRatio - 0.72) * 0.34);
+      }
+      const remHit = Math.max(0, 1 - effVramHit);
+      const nonVramSum = rawRamRatio + rawSsdRatio;
+      const effRamHit = nonVramSum > 0 ? remHit * (rawRamRatio / nonVramSum) : 0;
+      const effSsdHit = nonVramSum > 0 ? remHit * (rawSsdRatio / nonVramSum) : 0;
+
+      const tVram = (activeGb * effVramHit) / (vramBw * 0.75);
+      const tRam = (activeGb * effRamHit) / (ramBw * 0.78);
+      const ssdEffBw = 1.2; // 随机小块有效读速教学估算 (GB/s)
+      const tSsd = (activeGb * effSsdHit) / ssdEffBw;
+      const tps = 1 / Math.max(0.002, tVram + tRam + tSsd);
+
+      document.getElementById('out-weight').textContent = `${weightGb.toFixed(1)} GB`;
+      document.getElementById('out-kv').textContent = `${kvGb.toFixed(2)} GB`;
+      document.getElementById('out-hit').textContent = `${(effVramHit * 100).toFixed(1)}%`;
+      document.getElementById('out-tps').textContent = `~${tps.toFixed(1)} tok/s`;
+
+      document.getElementById('seg-vram').style.width = `${(rawVramRatio * 100).toFixed(1)}%`;
+      document.getElementById('seg-ram').style.width = `${(rawRamRatio * 100).toFixed(1)}%`;
+      document.getElementById('seg-ssd').style.width = `${(rawSsdRatio * 100).toFixed(1)}%`;
+
+      document.getElementById('legend').innerHTML =
+        `<span><i class="dot" style="background:var(--c-vram)"></i>VRAM ${inVram.toFixed(1)} GB</span>` +
+        `<span><i class="dot" style="background:var(--c-ram)"></i>RAM ${inRam.toFixed(1)} GB</span>` +
+        `<span><i class="dot" style="background:var(--c-ssd)"></i>SSD 溢出 ${inSsd.toFixed(1)} GB</span>`;
+
+      const alertBox = document.getElementById('alert-box');
+      const ssdWear = document.getElementById('ssd-wear');
+      if (inSsd > 0.05) {
+        alertBox.className = 'alert bad';
+        alertBox.textContent = `警报：已击穿物理内存（溢出 ${inSsd.toFixed(1)} GB），推理将触发 SSD 无缓冲直读或系统换页风暴！建议降低量化位宽、收紧上下文或清理常驻内存。`;
+        const per1kGb = activeGb * effSsdHit * 1000;
+        ssdWear.textContent = `按此溢出比例粗算，每输出 1,000 个 Token 将额外触发约 ${per1kGb.toFixed(0)} GB 级别 SSD 读取压力（尚未计入词表与换页放大）。`;
+      } else if (effVramHit < 0.85 && !unified) {
+        alertBox.className = 'alert warn';
+        alertBox.textContent = `处于显存断崖区：虽未击穿物理内存（0 读盘），但每步需跨 PCIe / 内存搬运权重，吞吐明显受限于 ${ramBw.toFixed(1)} GB/s 瓶颈。`;
+        ssdWear.textContent = '推理期理论专家读盘：0 GB（建议仍观察系统 pagefile 活动）。';
+      } else {
+        alertBox.className = 'alert';
+        alertBox.textContent = unified
+          ? '状态良好：工作集完全落在统一内存池内，0 读盘，吞吐由统一内存带宽主导。'
+          : '状态极佳：工作集几乎完全驻留高速显存（或 MoE 热专家命中极高），0 读盘、接近单卡带宽甜点。';
+        ssdWear.textContent = '推理期理论专家读盘：0 GB。';
+      }
+    }
+
+    Object.values(els).forEach(el => el.addEventListener('input', () => {
+      document.querySelectorAll('.preset').forEach(b => b.setAttribute('aria-pressed', 'false'));
+      update();
+    }));
+
+    document.querySelectorAll('.preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = PRESETS[btn.dataset.preset];
+        els.vram.value = p.vram;
+        els.vramBw.value = p.vramBw;
+        els.ram.value = p.ram;
+        els.ramBw.value = p.ramBw;
+        els.osRam.value = p.osRam;
+        els.totalB.value = p.totalB;
+        els.activeB.value = p.activeB;
+        els.bits.value = p.bits;
+        els.ctx.value = p.ctx;
+        els.unified.checked = p.unified;
+        document.querySelectorAll('.preset').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        update();
+      });
+    });
+
+    document.getElementById('app').hidden = false;
+    update();
+
+    window.addEventListener('message', event => {
+      if (event.data && event.data.type === 'blog-theme' && (event.data.scheme === 'light' || event.data.scheme === 'dark')) {
+        document.documentElement.dataset.scheme = event.data.scheme;
+      }
+    });
+  </script>
+</body>
+</html>

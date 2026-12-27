@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+  <title>港股 T+0 往返交易摩擦计算器</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1f2a37;
+      --muted: #526174;
+      --line: #cbd5e1;
+      --soft: #f5f7fa;
+      --accent: #1260b8;
+      --warn: #b45309;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-scheme="light"]) {
+        --bg: #151d29;
+        --fg: #e8edf6;
+        --muted: #b5c1d1;
+        --line: #3b4b61;
+        --soft: #1e2a3a;
+        --accent: #7cb7ff;
+        --warn: #fbbf24;
+      }
+    }
+    :root[data-scheme="dark"] {
+      --bg: #151d29;
+      --fg: #e8edf6;
+      --muted: #b5c1d1;
+      --line: #3b4b61;
+      --soft: #1e2a3a;
+      --accent: #7cb7ff;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 14px/1.6 system-ui, -apple-system, sans-serif; }
+    h1 { margin: 0 0 6px; font-size: 17px; }
+    .hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--soft); }
+    .ctl { margin-bottom: 10px; }
+    .ctl label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+    .ctl output { font-weight: 600; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; min-height: 28px; accent-color: var(--accent); }
+    .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0; cursor: pointer; }
+    .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
+    .kpi { border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: var(--bg); }
+    .kpi .k { font-size: 12px; color: var(--muted); }
+    .kpi .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .kpi .v.hl { color: var(--warn); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 5px 4px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+    td.num, th.num { text-align: right; }
+    button { min-height: 34px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>港股一买一卖（T+0）真实摩擦计算器</h1>
+  <p class="hint">按单边成交金额与拆单笔数测算双向成本（印花税 0.1% 不足 1 港元向上取整；交收费按 0.002%、下限 2 港元/上限 100 港元）。</p>
+
+  <div id="app" hidden>
+    <div class="grid">
+      <section class="card" aria-label="参数设置">
+        <div class="ctl">
+          <label for="amount">单边成交总额 <output id="amount-out">20,000 港元</output></label>
+          <input id="amount" type="range" min="2000" max="200000" step="2000" value="20000">
+        </div>
+        <div class="ctl">
+          <label for="splits">单边拆单笔数 <output id="splits-out">1 笔</output></label>
+          <input id="splits" type="range" min="1" max="10" step="1" value="1">
+        </div>
+        <div class="ctl">
+          <label for="platform">单笔平台费 <output id="platform-out">15 港元</output></label>
+          <input id="platform" type="range" min="0" max="30" step="1" value="15">
+        </div>
+        <div class="ctl">
+          <label for="comm-min">最低佣金 <output id="comm-min-out">3 港元</output></label>
+          <input id="comm-min" type="range" min="0" max="50" step="1" value="3">
+        </div>
+        <label class="chk">
+          <input id="merge-comm" type="checkbox" checked>
+          <span>同日同股同向启用「合并佣金」（佣金率按 0.03% 计）</span>
+        </label>
+        <button type="button" id="reset-btn">恢复默认（2 万港元 / 1 笔）</button>
+      </section>
+
+      <section class="card" aria-label="测算结果" aria-live="polite">
+        <div class="kpis">
+          <div class="kpi">
+            <div class="k">买 + 卖总摩擦</div>
+            <div class="v" id="total-cost">-</div>
+          </div>
+          <div class="kpi">
+            <div class="k">T+0 最低保本涨幅</div>
+            <div class="v hl" id="breakeven">-</div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>费用构成（双向合计）</th><th class="num">金额（港元）</th></tr>
+          </thead>
+          <tbody id="breakdown"></tbody>
+        </table>
+      </section>
+    </div>
+  </div>
+
+  <noscript>
+    <p>默认情景（单边 20,000 港元、1 笔、合并佣金最低 3 港元、平台费 15 港元/笔）：双向总摩擦约 83.24 港元，T+0 保本需涨约 0.42%。启用 JavaScript 后可调整成交额与拆单笔数。</p>
+  </noscript>
+
+  <script>
+    const elAmount = document.getElementById('amount');
+    const elSplits = document.getElementById('splits');
+    const elPlatform = document.getElementById('platform');
+    const elCommMin = document.getElementById('comm-min');
+    const elMerge = document.getElementById('merge-comm');
+
+    function calcSide(total, n, plat, cMin, merged) {
+      const per = total / n;
+      // 印花税每笔不足 1 港元向上取整
+      let stamp = 0;
+      for (let i = 0; i < n; i++) stamp += Math.ceil(per * 0.001);
+      const sfc = total * 0.000027;
+      const hkex = total * 0.0000565;
+      const afrc = total * 0.0000015;
+      const ccass = Math.min(100, Math.max(2, total * 0.00002));
+      const commRate = 0.0003;
+      const comm = merged
+        ? Math.max(total * commRate, cMin)
+        : n * Math.max(per * commRate, cMin);
+      const platformFee = n * plat;
+      return { stamp, levies: sfc + hkex + afrc, ccass, comm, platformFee };
+    }
+
+    function update() {
+      const amount = Number(elAmount.value);
+      const splits = Number(elSplits.value);
+      const plat = Number(elPlatform.value);
+      const cMin = Number(elCommMin.value);
+      const merged = elMerge.checked;
+
+      document.getElementById('amount-out').textContent = `${amount.toLocaleString('zh-CN')} 港元`;
+      document.getElementById('splits-out').textContent = `${splits} 笔`;
+      document.getElementById('platform-out').textContent = `${plat} 港元`;
+      document.getElementById('comm-min-out').textContent = `${cMin} 港元`;
+
+      const one = calcSide(amount, splits, plat, cMin, merged);
+      const stamp2 = one.stamp * 2;
+      const levies2 = one.levies * 2;
+      const ccass2 = one.ccass * 2;
+      const comm2 = one.comm * 2;
+      const plat2 = one.platformFee * 2;
+      const total = stamp2 + levies2 + ccass2 + comm2 + plat2;
+      const pct = (total / amount) * 100;
+
+      document.getElementById('total-cost').textContent = `${total.toFixed(2)} 港元`;
+      document.getElementById('breakeven').textContent = `+${pct.toFixed(2)}%`;
+
+      const rows = [
+        ['政府印花税（0.1% 向上取整）', stamp2],
+        ['证监会/港交所/会财局三项征费', levies2],
+        ['中央结算股份交收费（0.002%）', ccass2],
+        ['券商佣金', comm2],
+        ['券商平台费', plat2]
+      ];
+      const tbody = document.getElementById('breakdown');
+      tbody.innerHTML = '';
+      rows.forEach(([name, val]) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${name}</td><td class="num">${val.toFixed(2)}</td>`;
+        tbody.append(tr);
+      });
+    }
+
+    [elAmount, elSplits, elPlatform, elCommMin, elMerge].forEach(el => el.addEventListener('input', update));
+    document.getElementById('reset-btn').addEventListener('click', () => {
+      elAmount.value = 20000;
+      elSplits.value = 1;
+      elPlatform.value = 15;
+      elCommMin.value = 3;
+      elMerge.checked = true;
+      update();
+    });
+
+    document.getElementById('app').hidden = false;
+    update();
+
+    window.addEventListener('message', event => {
+      if (event.data && event.data.type === 'blog-theme' && (event.data.scheme === 'light' || event.data.scheme === 'dark')) {
+        document.documentElement.dataset.scheme = event.data.scheme;
+      }
+    });
+  </script>
+</body>
+</html>
