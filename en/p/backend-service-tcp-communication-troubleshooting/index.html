@@ -1,903 +1,145 @@
-<!DOCTYPE html>
-<html lang="en" dir="ltr" data-theme="editorial" data-code-copy="Copy code" data-code-copied="Copied" data-code-copy-failed="Copy failed" data-code-expand="Expand all" data-code-collapse="Collapse code" data-code-wrap="Wrap lines">
-<head><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="Business model: the backend service establishes a connection with the group&rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.\nThen one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.\n">
-<title>Backend Service TCP Communication Troubleshooting</title>
-
-<link rel='canonical' href='https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/'><link rel="stylesheet" href="/scss/style.min.465c04d0fa7e744a003f918574c4d5553c0fb56ce952bbbc51e37b2a0ef190fc.css" integrity="sha256-RlwE0Pp&#43;dEoAP5GFdMTVVTwPtWzpUru8UeN7Kg7xkPw=">
-<meta property='og:title' content="Backend Service TCP Communication Troubleshooting">
-<meta property='og:description' content="Business model: the backend service establishes a connection with the group&rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.\nThen one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.\n">
-<meta property='og:url' content='https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/'>
-<meta property='og:site_name' content='Uncle Xiang&#39;s Notebook'>
-<meta property='og:type' content='article'><meta property='article:section' content='Post' /><meta property='article:tag' content='TCP' /><meta property='article:tag' content='network' /><meta property='article:tag' content='debugging' /><meta property='article:tag' content='troubleshooting' /><meta property='article:published_time' content='2025-02-14T22:54:13&#43;08:00'/><meta property='article:modified_time' content='2026-12-09T10:01:36&#43;08:00'/>
-<meta name="twitter:title" content="Backend Service TCP Communication Troubleshooting">
-<meta name="twitter:description" content="Business model: the backend service establishes a connection with the group&rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.\nThen one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.\n">
-    <link rel="shortcut icon" href="/favicon-16x16.png" />
-<script>
-(function(id){
-  var dnt = navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack;
-  if (dnt === '1' || dnt === 'yes') return;
-  var load = function(){
-    window.dataLayer = window.dataLayer || [];
-    window.gtag = function(){ window.dataLayer.push(arguments); };
-    window.gtag('js', new Date());
-    window.gtag('config', id);
-    var s = document.createElement('script');
-    s.async = true;
-    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(id);
-    document.head.appendChild(s);
-  };
-  var schedule = function(){
-    if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 3000 });
-    else setTimeout(load, 100);
-  };
-  if (document.readyState === 'complete') schedule();
-  else window.addEventListener('load', schedule, { once: true });
-})("G-73CVP7MPC8");
-</script><link rel="stylesheet" href="/scss/post-review.min.bfc54d2be217f7b62c728f83fa15e927e589ca6b65af2bc2188541ba8853f873.css" integrity="sha256-v8VNK&#43;IX97Ysco&#43;D&#43;hXpJ&#43;WJymtlryvCGIVBuohT&#43;HM=">
-<link rel="stylesheet" href="/scss/rich-content.min.546cd9823b2382bc8c9ba6f031ff2f06c614a35b2091bbd92f73a8318b713aee.css" integrity="sha256-VGzZgjsjgryMm6bwMf8vBsYUo1sgkbvZL3OoMYtxOu4=">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/en/","name":"Uncle Xiang's Notebook","position":1},{"@type":"ListItem","item":"https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/","name":"Backend Service TCP Communication Troubleshooting","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2026-12-09T10:01:36+08:00","datePublished":"2025-02-14T22:54:13+08:00","headline":"Backend Service TCP Communication Troubleshooting","inLanguage":"en","mainEntityOfPage":"https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/"}</script></head>
-<body class="
-    article-page"><script>
-(function() {
-    const key = 'StackColorScheme';
-    let scheme = "auto";
-    try {
-        const saved = localStorage.getItem(key);
-        if (saved) scheme = saved;
-        else localStorage.setItem(key, scheme);
-    } catch {}
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
-    document.documentElement.dataset.scheme = (scheme === 'dark' || (scheme === 'auto' && prefersDark)) ? 'dark' : 'light';
-})();
-</script>
-
-    <a class="skip-link" href="#main-content">Skip to main content</a><header class="site-header">
-    <div class="site-header__inner" data-mobile-header>
-        <a class="site-header__brand" href="/en/" aria-label="Uncle Xiang&#39;s Notebook Home">
-            <span class="site-header__title">Uncle Xiang&#39;s Notebook</span>
-            <span class="site-header__subtitle">Collecting Moments, Marking Time</span>
-        </a>
-        
-        <span class="site-header__current-title" data-site-header-title></span>
-        <nav class="site-header__nav" aria-label="Navigation"><div class="site-header__nav-group" role="group" aria-label="Browse">
-                <a href="/en/">Home</a>
-                <div class="site-header__source-toggle" data-source-toggle>
-                    <button
-                        type="button"
-                        class="site-header__source-toggle-button is-active"
-                        aria-haspopup="true"
-                        aria-expanded="false"
-                        aria-controls="site-header-blog-menu"
-                        aria-label="Toggle blog navigation"
-                        data-source-toggle-button>
-                        Blog
-                        <span class="site-header__source-toggle-caret" aria-hidden="true"><svg class="ui-icon ui-icon--chevron-down" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"></path></svg>
-</span>
-                    </button>
-                    <ul class="site-header__source-toggle-menu" id="site-header-blog-menu" role="menu" hidden data-source-toggle-menu>
-                        <li role="none">
-                            <a role="menuitem" href="/en/archives/" class="site-header__source-toggle-option">
-                                Archives
-                                
-                            </a>
-                        </li>
-                        <li role="none">
-                            <a role="menuitem" href="/en/categories/" class="site-header__source-toggle-option">
-                                Categories
-                                
-                            </a>
-                        </li>
-                        <li role="none">
-                            <a role="menuitem" href="/en/tags/" class="site-header__source-toggle-option">
-                                Tags
-                                
-                            </a>
-                        </li>
-                        <li class="site-header__source-toggle-divider" role="separator" aria-hidden="true"></li>
-                        <li role="none">
-                            <a role="menuitem" href="/en/writing/author/" class="site-header__source-toggle-option">
-                                Author writing
-                                
-                            </a>
-                        </li>
-                        <li role="none">
-                            <a role="menuitem" href="/en/writing/ai/" class="site-header__source-toggle-option">
-                                AI writing
-                                
-                            </a>
-                        </li>
-                    </ul>
-                </div>
-            </div><div class="site-header__nav-group site-header__nav-group--areas" role="group" aria-label="Areas">
-                
-                
-                <a class="site-header__nav-area" href="/en/projects/" aria-label="Projects">
-                    <span>Projects</span>
-                </a>
-                
-                
-                
-            </div></nav>
-        <div class="site-header__tools">
-            
-            <a class="site-header__search" href="/en/search/" aria-label="Search" title="Search">
-                <svg class="ui-icon ui-icon--search" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z"></path><path d="M20 20l-4.35-4.35"></path></svg>
-
-            </a>
-            
-                <select class="site-header__language" aria-label="Switch language" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/backend-service-tcp-communication-troubleshooting/">中文</option><option value="/en/p/backend-service-tcp-communication-troubleshooting/" selected>English</option><option value="/ja/p/backend-service-tcp-communication-troubleshooting/">日本語</option></select>
-
-            
-            
-                <button class="site-header__theme" id="dark-mode-toggle" data-theme-toggle type="button" aria-label="Switch color mode">
-                    <svg class="ui-icon ui-icon--sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z"></path><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M4.93 4.93l1.41 1.41"></path><path d="M17.66 17.66l1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="M4.93 19.07l1.41-1.41"></path><path d="M17.66 6.34l1.41-1.41"></path></svg>
-
-                    <svg class="ui-icon ui-icon--moon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg>
-
-                </button>
-            
-            
-            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="Open navigation menu" data-label-open="Open navigation menu" data-label-close="Close navigation menu">
-                <span aria-hidden="true"></span>
-                <span aria-hidden="true"></span>
-                <span aria-hidden="true"></span>
-            </button>
-        </div>
-    </div>
-</header>
-
-<div class="mobile-navigation" id="mobile-navigation" hidden>
-    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
-    <nav class="mobile-navigation__panel" aria-label="Navigation">
-        
-        <div class="mobile-navigation__search">
-            <form class="mobile-navigation__search-form" action="/en/search/" method="get" role="search">
-                <p class="mobile-navigation__search-field">
-                    <label class="mobile-navigation__search-label" for="mobile-navigation-search">Search</label>
-                    <input
-                        id="mobile-navigation-search"
-                        type="search"
-                        name="keyword"
-                        required
-                        placeholder="Type something..."
-                        inputmode="search"
-                        enterkeyhint="search"
-                        autocomplete="off"
-                        autocapitalize="off"
-                        spellcheck="false"
-                    />
-                </p>
-                <button type="submit" title="Search" aria-label="Search">
-                    <svg class="ui-icon ui-icon--search" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z"></path><path d="M20 20l-4.35-4.35"></path></svg>
-
-                </button>
-            </form>
-        </div><div class="mobile-navigation__links">
-            <div class="mobile-navigation__group mobile-navigation__group--index" role="group" aria-label="Browse">
-                <div class="mobile-navigation__group-label">Browse</div>
-                
-                <div class="mobile-navigation__index">
-                    <a href="/en/">
-                        <svg class="ui-icon ui-icon--home" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7"></path><path d="M6 10v10h12V10"></path></svg>
-
-                        <span class="mobile-navigation__label">Home</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    <a href="/en/archives/">
-                        <svg class="ui-icon ui-icon--archive" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v4H4z"></path><path d="M6 9v10h12V9"></path><path d="M10 13h4"></path></svg>
-
-                        <span class="mobile-navigation__label">Archives</span>
-                        <span class="mobile-navigation__count">249 posts</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    <a href="/en/categories/">
-                        <svg class="ui-icon ui-icon--category" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4z"></path><path d="M13 4h7v7h-7z"></path><path d="M4 13h7v7H4z"></path><path d="M13 13h7v7h-7z"></path></svg>
-
-                        <span class="mobile-navigation__label">Categories</span>
-                        <span class="mobile-navigation__count">19 categories</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    <a href="/en/tags/">
-                        <svg class="ui-icon ui-icon--tag" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12V4h8l10 10-8 8z"></path><path d="M7.5 7.5h.01"></path></svg>
-
-                        <span class="mobile-navigation__label">Tags</span>
-                        <span class="mobile-navigation__count">744 tags</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                </div>
-            </div>
-            <div class="mobile-navigation__group mobile-navigation__group--areas" role="group" aria-label="Areas">
-                <div class="mobile-navigation__group-label">Areas</div>
-                <div class="mobile-navigation__tiles">
-                    
-                    
-                    <a class="mobile-navigation__area" href="/en/projects/">
-                        <svg class="ui-icon ui-icon--folder" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
-
-                        <span class="mobile-navigation__label">Projects</span>
-                        <span class="mobile-navigation__count">4 projects</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    
-                    
-                    
-                </div>
-            </div>
-            <div class="mobile-navigation__group mobile-navigation__group--writing" role="group" aria-label="Writing">
-                <div class="mobile-navigation__group-label">Writing</div>
-                
-                <div class="mobile-navigation__split">
-                    <a href="/en/writing/author/">Author writing</a>
-                    <a href="/en/writing/ai/">AI writing</a>
-                </div>
-            </div>
-            <div class="mobile-navigation__group mobile-navigation__group--recent" role="group" aria-label="Recently updated">
-                <div class="mobile-navigation__group-label">Recently updated</div>
-                <div class="mobile-navigation__recent">
-                    
-                        <a href="/en/p/china-consumption-tax-reform-and-transfer-payments/">
-                            <span class="mobile-navigation__recent-date">12-15</span>
-                            <span class="mobile-navigation__recent-title">The Consumption Tax Moves to Retail, but Tobacco and Fuel Stay Put</span>
-                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
-                        </a>
-                    
-                        <a href="/en/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/">
-                            <span class="mobile-navigation__recent-date">12-11</span>
-                            <span class="mobile-navigation__recent-title">After One Strata Run Read 3.35 TB from the Disk, I Went to Check the Memory Sticks First</span>
-                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
-                        </a>
-                    
-                        <a href="/en/p/why-strata-requires-adapted-models/">
-                            <span class="mobile-navigation__recent-date">12-11</span>
-                            <span class="mobile-navigation__recent-title">Why You Can&#39;t Just Drag a Hugging Face Model into Strata and Run It</span>
-                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
-                        </a>
-                    
-                </div>
-            </div>
-            
-        </div>
-        
-        <div class="mobile-navigation__footer">
-            <a class="mobile-navigation__trash-link" href="/en/trash/">
-                <svg class="ui-icon ui-icon--trash" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16"></path><path d="M9 7V4h6v3"></path><path d="M6 7l1 13h10l1-13"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
-
-                Trash
-            </a>
-            
-            <div class="mobile-navigation__tools">
-                
-                    <div class="mobile-navigation__language">
-                        <select aria-label="Switch language" onchange="window.location.href = this.selectedOptions[0].value"><option value="/p/backend-service-tcp-communication-troubleshooting/">中文</option><option value="/en/p/backend-service-tcp-communication-troubleshooting/" selected>English</option><option value="/ja/p/backend-service-tcp-communication-troubleshooting/">日本語</option></select>
-
-                    </div>
-                
-                
-                    <button class="mobile-navigation__theme" data-theme-toggle type="button" hidden aria-label="Switch color mode" title="Switch color mode">
-                        <svg class="ui-icon ui-icon--sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z"></path><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M4.93 4.93l1.41 1.41"></path><path d="M17.66 17.66l1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="M4.93 19.07l1.41-1.41"></path><path d="M17.66 6.34l1.41-1.41"></path></svg>
-
-                        <svg class="ui-icon ui-icon--moon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg>
-
-                    </button>
-                
-            </div>
-        </div>
-    </nav>
-</div>
-
-<main class="editorial-main" id="main-content" tabindex="-1">
-    
-<div class="reading-progress" id="reading-progress"></div>
-<div class="article-mobile-toolbar" aria-label="Article reading tools">
-    
-    
-    
-    
-    <a class="article-mobile-toolbar__back" href="/en/archives/" data-article-back>
-        <span class="article-mobile-toolbar__back-icon"><svg class="ui-icon ui-icon--back" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 12H5"></path><path d="m12 19-7-7 7-7"></path></svg>
-</span>
-        <span class="article-mobile-toolbar__back-label">Back</span>
-    </a>
-    <div class="article-mobile-toolbar__actions">
-        
-            <button type="button" class="article-mobile-toolbar__button" aria-label="Table of contents" data-article-toc-toggle aria-controls="article-toc" aria-expanded="false"><svg class="ui-icon ui-icon--toc" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h10"></path></svg>
-<span class="toolbar-full">Table of contents</span><span class="toolbar-short" aria-hidden="true">Contents</span></button>
-        
-        <button type="button" class="article-mobile-toolbar__button" aria-label="Font size" data-reading-settings-toggle aria-controls="article-reading-settings" aria-expanded="false"><svg class="ui-icon ui-icon--font" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 19l5.5-14 5.5 14"></path><path d="M5 14.5h7"></path><path d="M15.5 19l2.5-7 2.5 7"></path><path d="M16.5 16.5h3"></path></svg>
-<span class="toolbar-full">Font size</span><span class="toolbar-short" aria-hidden="true">Size</span></button>
-    </div>
-    <div class="article-reading-settings" id="article-reading-settings" hidden>
-        <span class="article-reading-settings__label">Reading font size</span>
-        <div class="article-reading-settings__options" role="group" aria-label="Reading font size">
-            <button type="button" data-reading-size="small" aria-pressed="false">Small</button>
-            <button type="button" data-reading-size="default" aria-pressed="true">Default</button>
-            <button type="button" data-reading-size="large" aria-pressed="false">Large</button>
-        </div>
-        <label class="article-reading-settings__focus">
-            <input type="checkbox" data-reading-focus>
-            Hide header while scrolling down
-        </label>
-    </div>
-</div>
-
-<aside class="article-toc-rail" data-article-toc-rail aria-label="Table of contents">
-    <button type="button" class="article-toc-rail__toggle" id="article-toc-rail-toggle" data-article-toc-rail-toggle aria-controls="article-toc-rail-panel" aria-expanded="false">
-        <span class="article-toc-rail__label">Table of contents</span>
-        <span class="article-toc-rail__progress" role="progressbar" aria-label="Reading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <span data-article-toc-progress></span>
-        </span>
-        <span class="article-toc-rail__progress-label" data-article-toc-progress-label>0%</span>
-    </button>
-    <section class="article-toc-rail__panel" id="article-toc-rail-panel" data-article-toc-rail-panel aria-labelledby="article-toc-rail-toggle" hidden>
-        
-        <div class="article-toc-rail__header">
-            <small data-article-reading-remaining data-template="About #MINUTES min left">About 2 min left</small>
-        </div>
-        <nav id="article-toc-navigation">
-  <ol>
-    <li><a href="#field-summary">Field Summary</a></li>
-    <li><a href="#analyzing-network-packets">Analyzing Network Packets</a></li>
-    <li><a href="#common-flag-bit-explanations">Common Flag Bit Explanations</a>
-      <ol>
-        <li><a href="#1-psh-push-flag"><strong>1. PSH (Push Flag)</strong></a></li>
-        <li><a href="#2-ack-acknowledgment-flag"><strong>2. ACK (Acknowledgment Flag)</strong></a></li>
-        <li><a href="#3-combining-psh-and-ack"><strong>3. Combining PSH and ACK</strong></a></li>
-        <li><a href="#4-related-flags"><strong>4. Related Flags</strong></a></li>
-        <li><a href="#summary"><strong>Summary</strong></a></li>
-      </ol>
-    </li>
-  </ol>
-</nav>
-    </section>
-</aside>
-
-<article class="main-article has-lead" data-reading-minutes="2">
-    <header class="article-header">
-    <div class="article-details">
-    <div class="article-title-wrapper">
-        
-            <h1 class="article-title">Backend Service TCP Communication Troubleshooting</h1>
-        
-    
-        
-        
-    </div>
-
-    
-    
-    
-    
-    
-    
-    
-    <div class="article-meta">
-        
-        <footer class="article-time"><span class="article-time__item">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-calendar-time" width="56" height="56" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path stroke="none" d="M0 0h24v24H0z"/>
-  <path d="M11.795 21h-6.795a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v4" />
-  <circle cx="18" cy="18" r="4" />
-  <path d="M15 3v4" />
-  <path d="M7 3v4" />
-  <path d="M3 11h16" />
-  <path d="M18 16.496v1.504l1 1" />
-</svg>
-                    <time class="article-time--published">Feb 14, 2025</time>
-                    
-                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-clock" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path stroke="none" d="M0 0h24v24H0z"/>
-  <circle cx="12" cy="12" r="9" />
-  <polyline points="12 7 12 12 15 15" />
-</svg>
-
-
-
-                    <time class="article-time--reading">4 minute read</time>
-                    
-                </span><span class="article-time__sep" aria-hidden="true">·</span><span class="article-time__item">
-                    <svg  xmlns="http://www.w3.org/2000/svg"  width="24"  height="24"  viewBox="0 0 24 24"  fill="currentColor"  class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2a5 5 0 1 1 -5 5l.005 -.217a5 5 0 0 1 4.995 -4.783z" /><path d="M14 14a5 5 0 0 1 5 5v1a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-1a5 5 0 0 1 5 -5h4z" /></svg>
-                    <span class="article-time--author">tianlong.xiang</span>
-                </span></footer>
-        
-
-        
-        
-        <footer class="article-translations">
-            <span class="article-translations__label">Languages:</span>
-            
-                <a href="/p/backend-service-tcp-communication-troubleshooting/" class="link">中文</a>
-            
-                <a href="/ja/p/backend-service-tcp-communication-troubleshooting/" class="link">日本語</a>
-            
-        </footer>
-        
-    </div>
-    
-    
-    
-    <footer class="article-meta-tags" aria-label="Article metadata tags">
-        
-        <div class="article-meta-tags__group article-meta-tags__group--categories">
-            <span class="article-meta-tags__label">Category</span>
-            <ul class="article-meta-tags__chips">
-                
-                    <li><a class="article-tag article-tag--category" href="/en/categories/computer/">Computer</a></li>
-                
-            </ul>
-        </div>
-        
-
-        <div class="article-meta-tags__group article-meta-tags__group--source">
-            
-            
-            <span class="article-tag article-tag--source article-tag--source--author content-source content-source--author">Author writing</span>
-        </div>
-    </footer>
-    
-
-    
-        
-    <details id="post-archive-versions" class="post-archive-versions">
-        <summary>Version history · 5</summary>
-        
-            
-    <button type="button" class="post-review-button" data-review-open hidden
-        aria-controls="post-review" aria-expanded="false">Review changes</button>
-    <section id="post-review" class="post-review" aria-labelledby="post-review-title" hidden
-        data-viewing="current"
-        data-unchanged="The visible article content is identical."
-        data-loading="Loading versions…"
-        data-error="Could not load the versions. Exit and reopen the review to retry."
-        data-same="Choose two different versions.">
-        <header class="post-review__header">
-            <h1 id="post-review-title">Review changes</h1>
-            <button type="button" class="post-review-button" data-review-close>Exit review</button>
-        </header>
-        <div class="post-review__controls">
-            
-                <label class="post-review__choice"><span id="post-review-label-0">Base version</span>
-                    <select aria-labelledby="post-review-label-0">
-                        <option value="current" data-url="/en/p/backend-service-tcp-communication-troubleshooting/">Current version</option>
-                        
-                            
-                            <option value="06bbd1cc1a8afbb0cb89d749adb803c14649ecce" data-url="/en/post-history/c47cc9c1bd461701f559/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/">Jun 02, 2025 20:54 · 06bbd1cc</option>
-                        
-                            
-                            <option value="014d98495108316899811ac3b7d474801fcc23a9" data-url="/en/post-history/c47cc9c1bd461701f559/014d98495108316899811ac3b7d474801fcc23a9/">Jun 02, 2025 19:00 · 014d9849</option>
-                        
-                            
-                            <option value="bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e" data-url="/en/post-history/c47cc9c1bd461701f559/bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e/">Jun 02, 2025 07:41 · bdd7bcdd</option>
-                        
-                            
-                            <option value="64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc" data-url="/en/post-history/c47cc9c1bd461701f559/64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc/">May 28, 2025 09:47 · 64434a6a</option>
-                        
-                            
-                            <option value="1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd" data-url="/en/post-history/c47cc9c1bd461701f559/1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd/">May 25, 2025 02:57 · 1b1cd1c9</option>
-                        
-                    </select>
-                </label>
-            
-                <label class="post-review__choice"><span id="post-review-label-1">Target version</span>
-                    <select aria-labelledby="post-review-label-1">
-                        <option value="current" data-url="/en/p/backend-service-tcp-communication-troubleshooting/">Current version</option>
-                        
-                            
-                            <option value="06bbd1cc1a8afbb0cb89d749adb803c14649ecce" data-url="/en/post-history/c47cc9c1bd461701f559/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/">Jun 02, 2025 20:54 · 06bbd1cc</option>
-                        
-                            
-                            <option value="014d98495108316899811ac3b7d474801fcc23a9" data-url="/en/post-history/c47cc9c1bd461701f559/014d98495108316899811ac3b7d474801fcc23a9/">Jun 02, 2025 19:00 · 014d9849</option>
-                        
-                            
-                            <option value="bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e" data-url="/en/post-history/c47cc9c1bd461701f559/bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e/">Jun 02, 2025 07:41 · bdd7bcdd</option>
-                        
-                            
-                            <option value="64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc" data-url="/en/post-history/c47cc9c1bd461701f559/64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc/">May 28, 2025 09:47 · 64434a6a</option>
-                        
-                            
-                            <option value="1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd" data-url="/en/post-history/c47cc9c1bd461701f559/1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd/">May 25, 2025 02:57 · 1b1cd1c9</option>
-                        
-                    </select>
-                </label>
-            
-        </div>
-        <div class="post-review__legend">
-            <del class="post-review-inline--del">− Removed</del>
-            <ins class="post-review-inline--ins">&#43; Added</ins>
-            <mark class="post-review-inline--format">Formatting or link change</mark>
-            <label><input type="checkbox" data-review-all> Show all content</label>
-        </div>
-        <p class="post-review__status" role="status"></p>
-        <div class="post-review__diff" aria-label="Version differences" role="region"
-            data-folded-label="Expand #COUNT# unchanged blocks"></div>
-    </section><script src="/ts/post-review.48f1289f8d8aa2f39816f84588d91315a6e1856ef5c3074c6559f55aa40c4798.js" integrity="sha256-SPEon42KovOYFvhFiNkTFabhhW71wwdMZVn1WqQMR5g=" defer></script>
-
-
-        
-        
-            <ul class="post-archive-list">
-                
-                    <li>
-                        
-                            <a href="/en/post-history/c47cc9c1bd461701f559/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/">Background Service TCP Communication Anomaly Troubleshooting</a>
-                        
-                        <span class="post-archive-meta">
-                            <time datetime="2025-06-02T20:54:02&#43;08:00">Jun 02, 2025 20:54</time>
-
-                            <code>06bbd1cc</code>
-                        </span>
-                    </li>
-                
-                    <li>
-                        
-                            <a href="/en/post-history/c47cc9c1bd461701f559/014d98495108316899811ac3b7d474801fcc23a9/">Background Service TCP Communication Anomaly Troubleshooting</a>
-                        
-                        <span class="post-archive-meta">
-                            <time datetime="2025-06-02T19:00:25&#43;08:00">Jun 02, 2025 19:00</time>
-
-                            <code>014d9849</code>
-                        </span>
-                    </li>
-                
-                    <li>
-                        
-                            <a href="/en/post-history/c47cc9c1bd461701f559/bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e/">Background Service TCP Communication Anomaly Troubleshooting</a>
-                        
-                        <span class="post-archive-meta">
-                            <time datetime="2025-06-02T07:41:32&#43;08:00">Jun 02, 2025 07:41</time>
-
-                            <code>bdd7bcdd</code>
-                        </span>
-                    </li>
-                
-                    <li>
-                        
-                            <a href="/en/post-history/c47cc9c1bd461701f559/64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc/">Troubleshooting TCP Communication Anomalies in Backend Services</a>
-                        
-                        <span class="post-archive-meta">
-                            <time datetime="2025-05-28T09:47:38&#43;08:00">May 28, 2025 09:47</time>
-
-                            <code>64434a6a</code>
-                        </span>
-                    </li>
-                
-                    <li>
-                        
-                            <a href="/en/post-history/c47cc9c1bd461701f559/1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd/">Troubleshooting TCP Communication Abnormalities in Backend Services</a>
-                        
-                        <span class="post-archive-meta">
-                            <time datetime="2025-05-25T02:57:45&#43;08:00">May 25, 2025 02:57</time>
-
-                            <code>1b1cd1c9</code>
-                        </span>
-                    </li>
-                
-            </ul>
-        
-    </details>
-
-    
-
-    
-    <div class="article-lead article-prose" data-lead-expand="Expand intro" data-lead-collapse="Collapse intro">
-        <p>Business model: the backend service establishes a connection with the group&rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.</p>
-<p>Then one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.</p>
-    </div>
-    
-</div>
-
-</header>
-
-
-    
-    <details class="article-toc" id="article-toc" data-toc-expand="Expand all" data-toc-collapse="Collapse">
-        <summary>On this page</summary>
-        <nav id="TableOfContents">
-  <ol>
-    <li><a href="#field-summary">Field Summary</a></li>
-    <li><a href="#analyzing-network-packets">Analyzing Network Packets</a></li>
-    <li><a href="#common-flag-bit-explanations">Common Flag Bit Explanations</a>
-      <ol>
-        <li><a href="#1-psh-push-flag"><strong>1. PSH (Push Flag)</strong></a></li>
-        <li><a href="#2-ack-acknowledgment-flag"><strong>2. ACK (Acknowledgment Flag)</strong></a></li>
-        <li><a href="#3-combining-psh-and-ack"><strong>3. Combining PSH and ACK</strong></a></li>
-        <li><a href="#4-related-flags"><strong>4. Related Flags</strong></a></li>
-        <li><a href="#summary"><strong>Summary</strong></a></li>
-      </ol>
-    </li>
-  </ol>
-</nav>
-    </details>
-    
-
-    <section class="article-content">
-    
-    
-    <h2 id="field-summary">Field Summary</h2>
-<p>I was working late at the office pushing the project along when an alert suddenly popped up in the work group. At first glance I assumed it was the same old problem — most likely a network timeout made the heartbeat fail to send, which then broke the connection. But after digging carefully through the logs, the actual situation turned out to be something else. The backend had sent its authorization login message, yet never received a reply; at the same time the heartbeat packets kept going out, and the other end never answered with a single heartbeat. Digging into the logs surfaced the following key problems:</p>
-<ol>
-<li><strong>No reply to the authorization message:</strong> most likely the other system was restarting, so the authorization message never got processed in time.</li>
-<li><strong>Heartbeat data sent without a successful authorization:</strong> digging into this, it turned out to be a hole in the program&rsquo;s logic. The check inside the heartbeat function is defective: it only validates the connection state and misses the check on the authorization state.</li>
-<li><strong>The service did not disconnect:</strong> if it could have disconnected, that would have triggered the reconnection mechanism and the authorization message would have been sent again.</li>
-</ol>
-<p>For now, one last pressing question remains — why the service didn&rsquo;t disconnect. Settling it calls for deeper and more painstaking troubleshooting.</p>
-<h2 id="analyzing-network-packets">Analyzing Network Packets</h2>
-<p><code>tcpdump</code> is a very powerful packet capture tool and can be used to capture network packets. By analyzing the packets, we can understand the details of the network communication far more directly. Here we can use <code>tcpdump</code> to capture the packets so that we can analyze them further.</p>
-<p><img src="/p/backend-service-tcp-communication-troubleshooting/20250220151952.png" width="1126" height="202"loading="lazy"
-    decoding="async" alt="tcpdump"
-    class="gallery-image"
-    data-flex-grow="557"
-    data-flex-basis="1337px">
-</p>
-<p>Looking at the data in the image, I can see the heartbeat is being sent normally all along; the server on the other side isn&rsquo;t replying with any data, but it does send an <code>ACK</code>, and that is what keeps the connection from tearing itself down.</p>
-<h2 id="common-flag-bit-explanations">Common Flag Bit Explanations</h2>
-<p>In the TCP protocol, <code>PSH</code> (Push) and <code>ACK</code> (Acknowledgment) are two important flag bits, used to control data transmission and flow acknowledgment respectively. Their roles are as follows:</p>
-<hr>
-<h3 id="1-psh-push-flag"><strong>1. PSH (Push Flag)</strong></h3>
-<ul>
-<li>
-<p><strong>Function:</strong><br>
-The <code>PSH</code> flag is there to <strong>ask the receiver to push the data in its buffer up to the application layer right away</strong> (rather than waiting for the buffer to fill up). That means that once a segment carrying the <code>PSH</code> flag arrives, the receiver processes it and hands it over to the application as fast as it can, instead of parking it in the operating system&rsquo;s buffer.</p>
-</li>
-<li>
-<p><strong>Typical scenarios:</strong></p>
-<ul>
-<li><strong>HTTP/HTTPS requests:</strong> when a client sends a request (such as <code>GET /index.html</code>) it sets <code>PSH</code>, hoping the server responds right away.</li>
-<li><strong>SSH protocol:</strong> every keystroke triggers a <code>PSH</code>, making sure the typed characters go out in real time.</li>
-<li><strong>Real-time communication:</strong> low-latency scenarios such as video streaming or online games may use <code>PSH</code> to cut latency.</li>
-</ul>
-</li>
-<li>
-<p><strong>Note:</strong></p>
-<ul>
-<li><code>PSH</code> is not mandatory; the receiver is free to ignore the flag (but it still has to process the data normally).</li>
-<li>The sender may not set <code>PSH</code> at all, in which case the receiver decides when to push the data according to its own buffering strategy.</li>
-</ul>
-</li>
-</ul>
-<hr>
-<h3 id="2-ack-acknowledgment-flag"><strong>2. ACK (Acknowledgment Flag)</strong></h3>
-<ul>
-<li>
-<p><strong>Function:</strong><br>
-The <code>ACK</code> flag means <strong>that the preceding data segment has been correctly received</strong>. Every <code>ACK</code> carries an acknowledgment number (<code>Acknowledgment Number</code>), which is the sequence number of the next byte expected. It is the core mechanism behind TCP&rsquo;s reliable delivery.</p>
-</li>
-<li>
-<p><strong>How it works:</strong></p>
-<ul>
-<li>When the sender sends a data segment, it carries the <code>ACK</code> value it expects the receiver to have (for example <code>ACK = sequence number + data length</code>).</li>
-<li>After receiving the data, the receiver generates an <code>ACK</code> segment confirming the sequence number of what it has received.</li>
-<li>Only once the matching <code>ACK</code> comes back does the sender retransmit the unacknowledged data.</li>
-</ul>
-</li>
-<li>
-<p><strong>Example:</strong></p>
-<ul>
-<li>If the sender sends a segment numbered <code>100~199</code>, the <code>ACK</code> it expects back from the receiver should be <code>200</code>.</li>
-<li>If the receiver didn&rsquo;t get some of the data in <code>100~199</code>, it tells the sender to retransmit with <code>ACK=150</code>.</li>
-</ul>
-</li>
-</ul>
-<hr>
-<h3 id="3-combining-psh-and-ack"><strong>3. Combining PSH and ACK</strong></h3>
-<p>In a TCP segment, <code>PSH</code> and <code>ACK</code> can show up together, commonly in the following scenarios:</p>
-<ul>
-<li>
-<p><strong>HTTP request/response:</strong><br>
-When a client sends a <code>POST</code> request (with a body), it sets both <code>PSH</code> and <code>ACK</code> (acknowledging the previous response).</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plaintext" data-lang="plaintext"><span class="line"><span class="cl">Client → Server: SYN, ACK=1 → 建立连接
-</span></span><span class="line"><span class="cl">Client → Server: PSH, ACK=1, 数据 → 发送请求数据
-</span></span><span class="line"><span class="cl">Server → Client: PSH, ACK=数据长度+1 → 返回响应
-</span></span></code></pre></div></li>
-<li>
-<p><strong>Sending commands after the SSH handshake:</strong><br>
-After the client types a command, it sends a data segment carrying <code>PSH</code> and <code>ACK</code>, making sure the command goes out immediately and gets processed by the server.</p>
-</li>
-</ul>
-<hr>
-<h3 id="4-related-flags"><strong>4. Related Flags</strong></h3>
-<div class="table-wrapper"><table>
-    <thead>
-        <tr><th scope="col">Flag</th><th scope="col">Name</th><th scope="col">Brief Description</th>
-        </tr>
-    </thead>
-    <tbody>
-        <tr><td data-label="Flag">
-                <span class="is-nowrap">SYN</span>
-            </td><td data-label="Name">
-                <span class="is-nowrap">Synchronize</span>
-            </td><td data-label="Brief Description">
-                <span>Initialize the connection <span class="cell-note">(three-way handshake)</span></span>
-            </td>
-        </tr>
-        <tr><td data-label="Flag">
-                <span class="is-nowrap">FIN</span>
-            </td><td data-label="Name">
-                <span class="is-nowrap">Finish</span>
-            </td><td data-label="Brief Description">
-                <span>Gracefully close the connection</span>
-            </td>
-        </tr>
-        <tr><td data-label="Flag">
-                <span class="is-nowrap">RST</span>
-            </td><td data-label="Name">
-                <span class="is-nowrap">Reset</span>
-            </td><td data-label="Brief Description">
-                <span>Forcefully terminate the connection <span class="cell-note">(abnormal cases)</span></span>
-            </td>
-        </tr>
-        <tr><td data-label="Flag">
-                <span class="is-nowrap">URG</span>
-            </td><td data-label="Name">
-                <span class="is-nowrap">Urgent</span>
-            </td><td data-label="Brief Description">
-                <span>Marks the urgent pointer <span class="cell-note">(very rarely used)</span></span>
-            </td>
-        </tr>
-    </tbody>
-</table></div>
-<hr>
-<h3 id="summary"><strong>Summary</strong></h3>
-<ul>
-<li><strong>PSH</strong> is about <strong>getting the data up to the application layer as fast as possible</strong>, lowering latency.</li>
-<li><strong>ACK</strong> is about <strong>reliable delivery of the data</strong>, avoiding packet loss and out-of-order arrival.</li>
-</ul>
-<p>The two work together, balancing the efficiency and the reliability of the TCP protocol.</p>
-</section>
-
-
-    
-    <footer class="article-footer">
-    
-    
-    
-    <section class="article-footer-tags" aria-label="Tags">
-        
-        <span class="article-footer-tags__label">Tags</span>
-        
-            <a class="article-tag article-tag--tag" href="/en/tags/tcp/">TCP</a>
-        
-            <a class="article-tag article-tag--tag" href="/en/tags/network/">Network</a>
-        
-            <a class="article-tag article-tag--tag" href="/en/tags/debugging/">Debugging</a>
-        
-            <a class="article-tag article-tag--tag" href="/en/tags/troubleshooting/">Troubleshooting</a>
-        
-    </section>
-
-
-    
-</footer>
-
-
-    </article>
-
-
-
-<dialog class="article-toc-dialog bottom-sheet" id="article-toc-dialog" aria-labelledby="article-toc-dialog-title">
-    <div class="bottom-sheet__handle" data-bottom-sheet-handle aria-hidden="true"></div>
-    <div class="article-toc-dialog__header bottom-sheet__header" data-bottom-sheet-handle>
-        <div class="article-toc-dialog__heading">
-            <h2 id="article-toc-dialog-title">Table of contents</h2>
-            <p class="article-toc-dialog__context">Backend Service TCP Communication Troubleshooting</p>
-        </div>
-        <button type="button" data-article-toc-close data-bottom-sheet-close aria-label="Close table of contents">
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
-                <path d="M6 6l12 12"></path>
-                <path d="M18 6 6 18"></path>
-            </svg>
-        </button>
-    </div>
-    <div class="article-toc-dialog__body bottom-sheet__body" data-article-toc-slot data-bottom-sheet-body></div>
-    <div class="article-toc-dialog__footer bottom-sheet__footer">
-        <span class="article-toc-dialog__footer-current"><span class="article-toc-dialog__footer-label">Current: </span><span data-article-toc-current>On this page</span></span>
-        <small data-article-reading-remaining data-template="About #MINUTES min left">About 2 min left</small>
-    </div>
-</dialog>
-<script src="/ts/article-tools.d1a705fc2e2c2e6dd7c5edff12c3302370dc30a9c290b13c593a79330fd25295.js" integrity="sha256-0acF/C4sLm3Xxe3/EsMwI3DcMKnCkLE8WTp5Mw/SUpU=" defer></script>
-<script src="/ts/table-fit.7a901fe93e400b4cdb34903e3a095f07e2dcabf8a41a6a7f94edd799e604a4c5.js" integrity="sha256-epAf6T5AC0zbNJA&#43;OglfB&#43;Lcq/ikGmp/lO3XmeYEpMU=" defer></script>
-<template data-ui-icon="copy"><svg class="ui-icon ui-icon--copy" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"></path><path d="M5 15H4V4h11v1"></path></svg>
-</template>
-<template data-ui-icon="check"><svg class="ui-icon ui-icon--check" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 13l4 4 10-10"></path></svg>
-</template>
-<template data-ui-icon="wrap"><svg class="ui-icon ui-icon--wrap" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"></path><path d="M4 12h12a3 3 0 0 1 0 6h-2"></path><path d="M4 18h8"></path><path d="m8 15-3 3 3 3"></path></svg>
-</template>
-<script src="/ts/code-blocks.dbba04541b66fe8e6e2fedfeb7f25a6a6e0ab576c4944d7cbcc9e10af294b2af.js" integrity="sha256-27oEVBtm/o5uL&#43;3&#43;t/Jaam4KtXbElE18vMnhCvKUsq8=" defer></script>
-
-    
-    
-<section class="related-content--wrapper" aria-label="Related content" data-related-mode="related">
-    <header class="related-content__header">
-        <h2 class="section-title">Related content</h2>
-        <span class="related-content__count">05</span>
-    </header>
-    <ol class="related-content__list">
-            
-                <li class="related-content__item">
-                    <a href="/en/p/102435268-also-belongs-to-the-local-area-network/" class="related-content__link">
-                        <span class="related-content__index">01</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">10.243.52.68 also belongs to the local area network.</h3>
-                            
-                            <time class="related-content__date" datetime='2025-06-06T18:46:55&#43;08:00'>2025.06.06</time>
-                        </div>
-                    </a>
-                </li>
-            
-                <li class="related-content__item">
-                    <a href="/en/p/a-network-repair-incident-caused-by-being-too-lazytroublesome/" class="related-content__link">
-                        <span class="related-content__index">02</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">A network repair incident caused by “being too lazy/troublesome”</h3>
-                            
-                            <time class="related-content__date" datetime='2025-10-15T18:46:26&#43;08:00'>2025.10.15</time>
-                        </div>
-                    </a>
-                </li>
-            
-                <li class="related-content__item">
-                    <a href="/en/p/desktop-boot-loader-failure/" class="related-content__link">
-                        <span class="related-content__index">03</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">Desktop Boot Loader Failure</h3>
-                            
-                            <time class="related-content__date" datetime='2025-09-24T21:25:37&#43;08:00'>2025.09.24</time>
-                        </div>
-                    </a>
-                </li>
-            
-                <li class="related-content__item">
-                    <a href="/en/p/cross-machine-computation-time-difference/" class="related-content__link">
-                        <span class="related-content__index">04</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">Cross-machine Computation Time Difference</h3>
-                            
-                            <time class="related-content__date" datetime='2025-06-19T09:45:36&#43;08:00'>2025.06.19</time>
-                        </div>
-                    </a>
-                </li>
-            
-                <li class="related-content__item">
-                    <a href="/en/p/protobuf-zero-value-trap/" class="related-content__link">
-                        <span class="related-content__index">05</span>
-                        <div class="related-content__body">
-                            <h3 class="related-content__title">Protobuf Zero Value Pitfalls: When Default Values Become an Invisible Killer of Business Logic</h3>
-                            
-                            <time class="related-content__date" datetime='2025-02-20T15:26:51&#43;08:00'>2025.02.20</time>
-                        </div>
-                    </a>
-                </li>
-            
-    </ol>
-</section>
-
-
-    <section class="article-comments" aria-labelledby="article-comments-title">
-    <header class="article-comments__header">
-        <h2 id="article-comments-title" class="article-comments__title">Comments</h2>
-    </header>
-    <div id="waline" class="waline-container" aria-live="polite" aria-busy="true">
-        <p class="waline-container__status">Comments will load when you scroll here.</p>
-    </div>
-    <noscript><p>Comments require JavaScript.</p></noscript>
-</section><script type="module">
+<!doctype html><html lang=en dir=ltr data-theme=editorial data-code-copy="Copy code" data-code-copied=Copied data-code-copy-failed="Copy failed" data-code-expand="Expand all" data-code-collapse="Collapse code" data-code-wrap="Wrap lines"><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=description content="Business model: the backend service establishes a connection with the group&rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.\nThen one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.\n"><title>Backend Service TCP Communication Troubleshooting</title><link rel=canonical href=https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/><link rel=alternate hreflang=zh-CN href=https://ttf248.life/p/backend-service-tcp-communication-troubleshooting/><link rel=alternate hreflang=en href=https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/><link rel=alternate hreflang=ja href=https://ttf248.life/ja/p/backend-service-tcp-communication-troubleshooting/><link rel=alternate hreflang=x-default href=https://ttf248.life/p/backend-service-tcp-communication-troubleshooting/><link rel=stylesheet href=/scss/style.min.465c04d0fa7e744a003f918574c4d5553c0fb56ce952bbbc51e37b2a0ef190fc.css integrity="sha256-RlwE0Pp+dEoAP5GFdMTVVTwPtWzpUru8UeN7Kg7xkPw="><meta property='og:title' content="Backend Service TCP Communication Troubleshooting"><meta property='og:description' content="Business model: the backend service establishes a connection with the group&rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.\nThen one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.\n"><meta property='og:url' content='https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/'><meta property='og:site_name' content="Uncle Xiang's Notebook"><meta property='og:type' content='article'><meta property='article:section' content='Post'><meta property='article:tag' content='TCP'><meta property='article:tag' content='network'><meta property='article:tag' content='debugging'><meta property='article:tag' content='troubleshooting'><meta property='article:published_time' content='2025-02-14T22:54:13+08:00'><meta property='article:modified_time' content='2026-12-09T10:01:36+08:00'><meta name=twitter:title content="Backend Service TCP Communication Troubleshooting"><meta name=twitter:description content="Business model: the backend service establishes a connection with the group&rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.\nThen one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.\n"><link rel="shortcut icon" href=/favicon-16x16.png><script>(function(e){var t,n,s=navigator.doNotTrack||window.doNotTrack||navigator.msDoNotTrack;if(s==="1"||s==="yes")return;t=function(){window.dataLayer=window.dataLayer||[],window.gtag=function(){window.dataLayer.push(arguments)},window.gtag("js",new Date),window.gtag("config",e);var t=document.createElement("script");t.async=!0,t.src="https://www.googletagmanager.com/gtag/js?id="+encodeURIComponent(e),document.head.appendChild(t)},n=function(){"requestIdleCallback"in window?requestIdleCallback(t,{timeout:3e3}):setTimeout(t,100)},document.readyState==="complete"?n():window.addEventListener("load",n,{once:!0})})("G-73CVP7MPC8")</script><script type=speculationrules>{"prerender":[{"eagerness":"moderate","where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/post-history/*"}},{"not":{"href_matches":"/*/post-history/*"}},{"not":{"href_matches":"/search/*"}},{"not":{"href_matches":"/*/search/*"}},{"not":{"href_matches":"/trash/*"}},{"not":{"href_matches":"/*/trash/*"}},{"not":{"href_matches":"/*?(.+)"}},{"not":{"selector_matches":"[download], [target=\"_blank\"], [rel~=\"external\"], [data-no-prerender]"}}]}}]}</script><script type=application/ld+json>{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/en/","name":"Uncle Xiang's Notebook","position":1},{"@type":"ListItem","item":"https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/","name":"Backend Service TCP Communication Troubleshooting","position":2}]}</script><script type=application/ld+json>{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2026-12-09T10:01:36+08:00","datePublished":"2025-02-14T22:54:13+08:00","headline":"Backend Service TCP Communication Troubleshooting","inLanguage":"en","mainEntityOfPage":"https://ttf248.life/en/p/backend-service-tcp-communication-troubleshooting/"}</script></head><body class=article-page><script>(function(){const t="StackColorScheme";let e="auto";try{const n=localStorage.getItem(t);n?e=n:localStorage.setItem(t,e)}catch{}const n=window.matchMedia("(prefers-color-scheme: dark)").matches===!0;document.documentElement.dataset.scheme=e==="dark"||e==="auto"&&n?"dark":"light"})()</script><a class=skip-link href=#main-content>Skip to main content</a><header class=site-header><div class=site-header__inner data-mobile-header><a class=site-header__brand href=/en/ aria-label="Uncle Xiang's Notebook Home"><span class=site-header__title>Uncle Xiang's Notebook</span>
+<span class=site-header__subtitle>Collecting Moments, Marking Time</span>
+</a><span class=site-header__current-title data-site-header-title></span><nav class=site-header__nav aria-label=Navigation><div class=site-header__nav-group role=group aria-label=Browse><a href=/en/>Home</a><div class=site-header__source-toggle data-source-toggle><button type=button class="site-header__source-toggle-button is-active" aria-haspopup=true aria-expanded=false aria-controls=site-header-blog-menu aria-label="Toggle blog navigation" data-source-toggle-button>
+Blog
+<span class=site-header__source-toggle-caret aria-hidden=true><svg class="ui-icon ui-icon--chevron-down" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></span></button><ul class=site-header__source-toggle-menu id=site-header-blog-menu role=menu hidden data-source-toggle-menu><li role=none><a role=menuitem href=/en/archives/ class=site-header__source-toggle-option>Archives</a></li><li role=none><a role=menuitem href=/en/categories/ class=site-header__source-toggle-option>Categories</a></li><li role=none><a role=menuitem href=/en/tags/ class=site-header__source-toggle-option>Tags</a></li><li class=site-header__source-toggle-divider role=separator aria-hidden=true></li><li role=none><a role=menuitem href=/en/writing/author/ class=site-header__source-toggle-option>Author writing</a></li><li role=none><a role=menuitem href=/en/writing/ai/ class=site-header__source-toggle-option>AI writing</a></li></ul></div></div><div class="site-header__nav-group site-header__nav-group--areas" role=group aria-label=Areas><a class=site-header__nav-area href=/en/projects/ aria-label=Projects><span>Projects</span></a></div></nav><div class=site-header__tools><a class=site-header__search href=/en/search/ aria-label=Search title=Search><svg class="ui-icon ui-icon--search" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 100 14 7 7 0 000-14z"/><path d="M20 20l-4.35-4.35"/></svg>
+</a><select class=site-header__language aria-label="Switch language" onchange="window.location.href=this.selectedOptions[0].value"><option value=/p/backend-service-tcp-communication-troubleshooting/>中文</option><option value=/en/p/backend-service-tcp-communication-troubleshooting/ selected>English</option><option value=/ja/p/backend-service-tcp-communication-troubleshooting/>日本語</option></select>
+<button class=site-header__theme id=dark-mode-toggle data-theme-toggle type=button aria-label="Switch color mode">
+<svg class="ui-icon ui-icon--sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 100 8 4 4 0 000-8z"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.93 19.07l1.41-1.41"/><path d="M17.66 6.34l1.41-1.41"/></svg>
+<svg class="ui-icon ui-icon--moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5.0 019.5 4 8.5 8.5.0 1020 14.5z"/></svg>
+</button>
+<button class=site-header__menu-toggle type=button aria-controls=mobile-navigation aria-expanded=false aria-label="Open navigation menu" data-label-open="Open navigation menu" data-label-close="Close navigation menu">
+<span aria-hidden=true></span>
+<span aria-hidden=true></span>
+<span aria-hidden=true></span></button></div></div></header><div class=mobile-navigation id=mobile-navigation hidden><div class=mobile-navigation__backdrop data-mobile-menu-close></div><nav class=mobile-navigation__panel aria-label=Navigation><div class=mobile-navigation__search><form class=mobile-navigation__search-form action=/en/search/ method=get role=search><p class=mobile-navigation__search-field><label class=mobile-navigation__search-label for=mobile-navigation-search>Search</label>
+<input id=mobile-navigation-search type=search name=keyword required placeholder="Type something..." inputmode=search enterkeyhint=search autocomplete=off autocapitalize=off spellcheck=false></p><button type=submit title=Search aria-label=Search>
+<svg class="ui-icon ui-icon--search" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 100 14 7 7 0 000-14z"/><path d="M20 20l-4.35-4.35"/></svg></button></form></div><div class=mobile-navigation__links><div class="mobile-navigation__group mobile-navigation__group--index" role=group aria-label=Browse><div class=mobile-navigation__group-label>Browse</div><div class=mobile-navigation__index><a href=/en/><svg class="ui-icon ui-icon--home" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg>
+<span class=mobile-navigation__label>Home</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a href=/en/archives/><svg class="ui-icon ui-icon--archive" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v4H4z"/><path d="M6 9v10h12V9"/><path d="M10 13h4"/></svg>
+<span class=mobile-navigation__label>Archives</span>
+<span class=mobile-navigation__count>249 posts</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a href=/en/categories/><svg class="ui-icon ui-icon--category" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4z"/><path d="M13 4h7v7h-7z"/><path d="M4 13h7v7H4z"/><path d="M13 13h7v7h-7z"/></svg>
+<span class=mobile-navigation__label>Categories</span>
+<span class=mobile-navigation__count>19 categories</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a href=/en/tags/><svg class="ui-icon ui-icon--tag" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12V4h8l10 10-8 8z"/><path d="M7.5 7.5h.01"/></svg>
+<span class=mobile-navigation__label>Tags</span>
+<span class=mobile-navigation__count>744 tags</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg></a></div></div><div class="mobile-navigation__group mobile-navigation__group--areas" role=group aria-label=Areas><div class=mobile-navigation__group-label>Areas</div><div class=mobile-navigation__tiles><a class=mobile-navigation__area href=/en/projects/><svg class="ui-icon ui-icon--folder" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+<span class=mobile-navigation__label>Projects</span>
+<span class=mobile-navigation__count>4 projects</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg></a></div></div><div class="mobile-navigation__group mobile-navigation__group--writing" role=group aria-label=Writing><div class=mobile-navigation__group-label>Writing</div><div class=mobile-navigation__split><a href=/en/writing/author/>Author writing</a>
+<a href=/en/writing/ai/>AI writing</a></div></div><div class="mobile-navigation__group mobile-navigation__group--recent" role=group aria-label="Recently updated"><div class=mobile-navigation__group-label>Recently updated</div><div class=mobile-navigation__recent><a href=/en/p/china-consumption-tax-reform-and-transfer-payments/><span class=mobile-navigation__recent-date>12-15</span>
+<span class=mobile-navigation__recent-title>The Consumption Tax Moves to Retail, but Tobacco and Fuel Stay Put</span>
+<span class=mobile-navigation__recent-arrow aria-hidden=true>→</span>
+</a><a href=/en/p/strata-3tb-ssd-read-tuning-and-hardware-analysis/><span class=mobile-navigation__recent-date>12-11</span>
+<span class=mobile-navigation__recent-title>After One Strata Run Read 3.35 TB from the Disk, I Went to Check the Memory Sticks First</span>
+<span class=mobile-navigation__recent-arrow aria-hidden=true>→</span>
+</a><a href=/en/p/why-strata-requires-adapted-models/><span class=mobile-navigation__recent-date>12-11</span>
+<span class=mobile-navigation__recent-title>Why You Can't Just Drag a Hugging Face Model into Strata and Run It</span>
+<span class=mobile-navigation__recent-arrow aria-hidden=true>→</span></a></div></div></div><div class=mobile-navigation__footer><a class=mobile-navigation__trash-link href=/en/trash/><svg class="ui-icon ui-icon--trash" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+Trash</a><div class=mobile-navigation__tools><div class=mobile-navigation__language><select aria-label="Switch language" onchange="window.location.href=this.selectedOptions[0].value"><option value=/p/backend-service-tcp-communication-troubleshooting/>中文</option><option value=/en/p/backend-service-tcp-communication-troubleshooting/ selected>English</option><option value=/ja/p/backend-service-tcp-communication-troubleshooting/>日本語</option></select></div><button class=mobile-navigation__theme data-theme-toggle type=button hidden aria-label="Switch color mode" title="Switch color mode">
+<svg class="ui-icon ui-icon--sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 100 8 4 4 0 000-8z"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.93 19.07l1.41-1.41"/><path d="M17.66 6.34l1.41-1.41"/></svg>
+<svg class="ui-icon ui-icon--moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5.0 019.5 4 8.5 8.5.0 1020 14.5z"/></svg></button></div></div></nav></div><main class=editorial-main id=main-content tabindex=-1><div class=reading-progress id=reading-progress></div><div class=article-mobile-toolbar aria-label="Article reading tools"><a class=article-mobile-toolbar__back href=/en/archives/ data-article-back><span class=article-mobile-toolbar__back-icon><svg class="ui-icon ui-icon--back" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+</span><span class=article-mobile-toolbar__back-label>Back</span></a><div class=article-mobile-toolbar__actions><button type=button class=article-mobile-toolbar__button aria-label="Table of contents" data-article-toc-toggle aria-controls=article-toc aria-expanded=false><svg class="ui-icon ui-icon--toc" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+<span class=toolbar-full>Table of contents</span><span class=toolbar-short aria-hidden=true>Contents</span></button>
+<button type=button class=article-mobile-toolbar__button aria-label="Font size" data-reading-settings-toggle aria-controls=article-reading-settings aria-expanded=false><svg class="ui-icon ui-icon--font" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 19 8.5 5 14 19"/><path d="M5 14.5h7"/><path d="M15.5 19l2.5-7 2.5 7"/><path d="M16.5 16.5h3"/></svg>
+<span class=toolbar-full>Font size</span><span class=toolbar-short aria-hidden=true>Size</span></button></div><div class=article-reading-settings id=article-reading-settings hidden><span class=article-reading-settings__label>Reading font size</span><div class=article-reading-settings__options role=group aria-label="Reading font size"><button type=button data-reading-size=small aria-pressed=false>Small</button>
+<button type=button data-reading-size=default aria-pressed=true>Default</button>
+<button type=button data-reading-size=large aria-pressed=false>Large</button></div><label class=article-reading-settings__focus><input type=checkbox data-reading-focus>
+Hide header while scrolling down</label></div></div><aside class=article-toc-rail data-article-toc-rail aria-label="Table of contents"><button type=button class=article-toc-rail__toggle id=article-toc-rail-toggle data-article-toc-rail-toggle aria-controls=article-toc-rail-panel aria-expanded=false>
+<span class=article-toc-rail__label>Table of contents</span>
+<span class=article-toc-rail__progress role=progressbar aria-label="Reading progress" aria-valuemin=0 aria-valuemax=100 aria-valuenow=0><span data-article-toc-progress></span>
+</span><span class=article-toc-rail__progress-label data-article-toc-progress-label>0%</span></button><section class=article-toc-rail__panel id=article-toc-rail-panel data-article-toc-rail-panel aria-labelledby=article-toc-rail-toggle hidden><div class=article-toc-rail__header><small data-article-reading-remaining data-template="About #MINUTES min left">About 2 min left</small></div><nav id=article-toc-navigation><ol><li><a href=#field-summary>Field Summary</a></li><li><a href=#analyzing-network-packets>Analyzing Network Packets</a></li><li><a href=#common-flag-bit-explanations>Common Flag Bit Explanations</a><ol><li><a href=#1-psh-push-flag><strong>1. PSH (Push Flag)</strong></a></li><li><a href=#2-ack-acknowledgment-flag><strong>2. ACK (Acknowledgment Flag)</strong></a></li><li><a href=#3-combining-psh-and-ack><strong>3. Combining PSH and ACK</strong></a></li><li><a href=#4-related-flags><strong>4. Related Flags</strong></a></li><li><a href=#summary><strong>Summary</strong></a></li></ol></li></ol></nav></section></aside><article class="main-article has-lead" data-reading-minutes=2><header class=article-header><div class=article-details><div class=article-title-wrapper><h1 class=article-title>Backend Service TCP Communication Troubleshooting</h1></div><div class=article-meta><footer class=article-time><span class=article-time__item><svg class="icon icon-tabler icon-tabler-calendar-time" width="56" height="56" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z"/><path d="M11.795 21H5a2 2 0 01-2-2V7a2 2 0 012-2h12a2 2 0 012 2v4"/><circle cx="18" cy="18" r="4"/><path d="M15 3v4"/><path d="M7 3v4"/><path d="M3 11h16"/><path d="M18 16.496V18l1 1"/></svg>
+<time class=article-time--published>Feb 14, 2025</time>
+</span><span class=article-time__sep aria-hidden=true>·</span><span class=article-time__item>
+<svg class="icon icon-tabler icon-tabler-clock" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z"/><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+<time class=article-time--reading>4 minute read</time>
+</span><span class=article-time__sep aria-hidden=true>·</span><span class=article-time__item>
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" class="icon icon-tabler icons-tabler-filled icon-tabler-user"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2A5 5 0 117 7l.005-.217A5 5 0 0112 2z"/><path d="M14 14a5 5 0 015 5v1a2 2 0 01-2 2H7a2 2 0 01-2-2v-1a5 5 0 015-5h4z"/></svg>
+<span class=article-time--author>tianlong.xiang</span></span></footer><footer class=article-translations><span class=article-translations__label>Languages:</span>
+<a href=/p/backend-service-tcp-communication-troubleshooting/ class=link>中文</a>
+<a href=/ja/p/backend-service-tcp-communication-troubleshooting/ class=link>日本語</a></footer></div><footer class=article-meta-tags aria-label="Article metadata tags"><div class="article-meta-tags__group article-meta-tags__group--categories"><span class=article-meta-tags__label>Category</span><ul class=article-meta-tags__chips><li><a class="article-tag article-tag--category" href=/en/categories/computer/>Computer</a></li></ul></div><div class="article-meta-tags__group article-meta-tags__group--source"><span class="article-tag article-tag--source article-tag--source--author content-source content-source--author">Author writing</span></div></footer><details id=post-archive-versions class=post-archive-versions><summary>Version history · 5</summary><button type=button class=post-review-button data-review-open hidden aria-controls=post-review aria-expanded=false>Review changes</button><section id=post-review class=post-review aria-labelledby=post-review-title hidden data-viewing=current data-review-style=/scss/post-review.min.bfc54d2be217f7b62c728f83fa15e927e589ca6b65af2bc2188541ba8853f873.css data-rich-style=/scss/rich-content.min.546cd9823b2382bc8c9ba6f031ff2f06c614a35b2091bbd92f73a8318b713aee.css data-unchanged="The visible article content is identical." data-loading="Loading versions…" data-error="Could not load the versions. Exit and reopen the review to retry." data-same="Choose two different versions."><header class=post-review__header><h1 id=post-review-title>Review changes</h1><button type=button class=post-review-button data-review-close>Exit review</button></header><div class=post-review__controls><label class=post-review__choice><span id=post-review-label-0>Base version</span>
+<select aria-labelledby=post-review-label-0><option value=current data-url=/en/p/backend-service-tcp-communication-troubleshooting/>Current version</option><option value=06bbd1cc1a8afbb0cb89d749adb803c14649ecce data-url=/en/post-history/c47cc9c1bd461701f559/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/>Jun 02, 2025 20:54 · 06bbd1cc</option><option value=014d98495108316899811ac3b7d474801fcc23a9 data-url=/en/post-history/c47cc9c1bd461701f559/014d98495108316899811ac3b7d474801fcc23a9/>Jun 02, 2025 19:00 · 014d9849</option><option value=bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e data-url=/en/post-history/c47cc9c1bd461701f559/bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e/>Jun 02, 2025 07:41 · bdd7bcdd</option><option value=64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc data-url=/en/post-history/c47cc9c1bd461701f559/64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc/>May 28, 2025 09:47 · 64434a6a</option><option value=1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd data-url=/en/post-history/c47cc9c1bd461701f559/1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd/>May 25, 2025 02:57 · 1b1cd1c9</option></select>
+</label><label class=post-review__choice><span id=post-review-label-1>Target version</span>
+<select aria-labelledby=post-review-label-1><option value=current data-url=/en/p/backend-service-tcp-communication-troubleshooting/>Current version</option><option value=06bbd1cc1a8afbb0cb89d749adb803c14649ecce data-url=/en/post-history/c47cc9c1bd461701f559/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/>Jun 02, 2025 20:54 · 06bbd1cc</option><option value=014d98495108316899811ac3b7d474801fcc23a9 data-url=/en/post-history/c47cc9c1bd461701f559/014d98495108316899811ac3b7d474801fcc23a9/>Jun 02, 2025 19:00 · 014d9849</option><option value=bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e data-url=/en/post-history/c47cc9c1bd461701f559/bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e/>Jun 02, 2025 07:41 · bdd7bcdd</option><option value=64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc data-url=/en/post-history/c47cc9c1bd461701f559/64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc/>May 28, 2025 09:47 · 64434a6a</option><option value=1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd data-url=/en/post-history/c47cc9c1bd461701f559/1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd/>May 25, 2025 02:57 · 1b1cd1c9</option></select></label></div><div class=post-review__legend><del class=post-review-inline--del>− Removed</del>
+<ins class=post-review-inline--ins>+ Added</ins>
+<mark class=post-review-inline--format>Formatting or link change</mark>
+<label><input type=checkbox data-review-all> Show all content</label></div><p class=post-review__status role=status></p><div class=post-review__diff aria-label="Version differences" role=region data-folded-label="Expand #COUNT# unchanged blocks"></div></section><script src=/ts/post-review.993719e743cbf62d25cf22841bc6dc312ba8d9d8c081492a272630acec51e02b.js integrity="sha256-mTcZ50PL9i0lzyKEG8bcMSuo2djAgUkqJyYwrOxR4Cs=" defer></script><ul class=post-archive-list><li><a href=/en/post-history/c47cc9c1bd461701f559/06bbd1cc1a8afbb0cb89d749adb803c14649ecce/>Background Service TCP Communication Anomaly Troubleshooting</a>
+<span class=post-archive-meta><time datetime=2025-06-02T20:54:02+08:00>Jun 02, 2025 20:54</time>
+<code>06bbd1cc</code></span></li><li><a href=/en/post-history/c47cc9c1bd461701f559/014d98495108316899811ac3b7d474801fcc23a9/>Background Service TCP Communication Anomaly Troubleshooting</a>
+<span class=post-archive-meta><time datetime=2025-06-02T19:00:25+08:00>Jun 02, 2025 19:00</time>
+<code>014d9849</code></span></li><li><a href=/en/post-history/c47cc9c1bd461701f559/bdd7bcdd8e6a97c1c127861a5c7bebb2a749fa5e/>Background Service TCP Communication Anomaly Troubleshooting</a>
+<span class=post-archive-meta><time datetime=2025-06-02T07:41:32+08:00>Jun 02, 2025 07:41</time>
+<code>bdd7bcdd</code></span></li><li><a href=/en/post-history/c47cc9c1bd461701f559/64434a6a5b6a0417c99ac4ae123e6c3a0b1893dc/>Troubleshooting TCP Communication Anomalies in Backend Services</a>
+<span class=post-archive-meta><time datetime=2025-05-28T09:47:38+08:00>May 28, 2025 09:47</time>
+<code>64434a6a</code></span></li><li><a href=/en/post-history/c47cc9c1bd461701f559/1b1cd1c9e81dc11e1bdac4bea8f714f8248179cd/>Troubleshooting TCP Communication Abnormalities in Backend Services</a>
+<span class=post-archive-meta><time datetime=2025-05-25T02:57:45+08:00>May 25, 2025 02:57</time>
+<code>1b1cd1c9</code></span></li></ul></details><div class="article-lead article-prose" data-lead-expand="Expand intro" data-lead-collapse="Collapse intro"><p>Business model: the backend service establishes a connection with the group&rsquo;s market data gateway over TCP. On every connection it has to send an authorization request first, and then keep sending heartbeat packets to hold the connection state.</p><p>Then one day we got an alert saying the service had disconnected. After going through the logs carefully, it turned out that the backend service kept sending heartbeat packets all along, but the other end gave no response whatsoever, and yet the connection never actually dropped.</p></div></div></header><details class=article-toc id=article-toc data-toc-expand="Expand all" data-toc-collapse=Collapse><summary>On this page</summary><nav id=TableOfContents><ol><li><a href=#field-summary>Field Summary</a></li><li><a href=#analyzing-network-packets>Analyzing Network Packets</a></li><li><a href=#common-flag-bit-explanations>Common Flag Bit Explanations</a><ol><li><a href=#1-psh-push-flag><strong>1. PSH (Push Flag)</strong></a></li><li><a href=#2-ack-acknowledgment-flag><strong>2. ACK (Acknowledgment Flag)</strong></a></li><li><a href=#3-combining-psh-and-ack><strong>3. Combining PSH and ACK</strong></a></li><li><a href=#4-related-flags><strong>4. Related Flags</strong></a></li><li><a href=#summary><strong>Summary</strong></a></li></ol></li></ol></nav></details><section class=article-content><h2 id=field-summary>Field Summary</h2><p>I was working late at the office pushing the project along when an alert suddenly popped up in the work group. At first glance I assumed it was the same old problem — most likely a network timeout made the heartbeat fail to send, which then broke the connection. But after digging carefully through the logs, the actual situation turned out to be something else. The backend had sent its authorization login message, yet never received a reply; at the same time the heartbeat packets kept going out, and the other end never answered with a single heartbeat. Digging into the logs surfaced the following key problems:</p><ol><li><strong>No reply to the authorization message:</strong> most likely the other system was restarting, so the authorization message never got processed in time.</li><li><strong>Heartbeat data sent without a successful authorization:</strong> digging into this, it turned out to be a hole in the program&rsquo;s logic. The check inside the heartbeat function is defective: it only validates the connection state and misses the check on the authorization state.</li><li><strong>The service did not disconnect:</strong> if it could have disconnected, that would have triggered the reconnection mechanism and the authorization message would have been sent again.</li></ol><p>For now, one last pressing question remains — why the service didn&rsquo;t disconnect. Settling it calls for deeper and more painstaking troubleshooting.</p><h2 id=analyzing-network-packets>Analyzing Network Packets</h2><p><code>tcpdump</code> is a very powerful packet capture tool and can be used to capture network packets. By analyzing the packets, we can understand the details of the network communication far more directly. Here we can use <code>tcpdump</code> to capture the packets so that we can analyze them further.</p><p><img src=/p/backend-service-tcp-communication-troubleshooting/20250220151952.png width=1126 height=202 loading=lazy decoding=async alt=tcpdump class=gallery-image data-flex-grow=557 data-flex-basis=1337px></p><p>Looking at the data in the image, I can see the heartbeat is being sent normally all along; the server on the other side isn&rsquo;t replying with any data, but it does send an <code>ACK</code>, and that is what keeps the connection from tearing itself down.</p><h2 id=common-flag-bit-explanations>Common Flag Bit Explanations</h2><p>In the TCP protocol, <code>PSH</code> (Push) and <code>ACK</code> (Acknowledgment) are two important flag bits, used to control data transmission and flow acknowledgment respectively. Their roles are as follows:</p><hr><h3 id=1-psh-push-flag><strong>1. PSH (Push Flag)</strong></h3><ul><li><p><strong>Function:</strong><br>The <code>PSH</code> flag is there to <strong>ask the receiver to push the data in its buffer up to the application layer right away</strong> (rather than waiting for the buffer to fill up). That means that once a segment carrying the <code>PSH</code> flag arrives, the receiver processes it and hands it over to the application as fast as it can, instead of parking it in the operating system&rsquo;s buffer.</p></li><li><p><strong>Typical scenarios:</strong></p><ul><li><strong>HTTP/HTTPS requests:</strong> when a client sends a request (such as <code>GET /index.html</code>) it sets <code>PSH</code>, hoping the server responds right away.</li><li><strong>SSH protocol:</strong> every keystroke triggers a <code>PSH</code>, making sure the typed characters go out in real time.</li><li><strong>Real-time communication:</strong> low-latency scenarios such as video streaming or online games may use <code>PSH</code> to cut latency.</li></ul></li><li><p><strong>Note:</strong></p><ul><li><code>PSH</code> is not mandatory; the receiver is free to ignore the flag (but it still has to process the data normally).</li><li>The sender may not set <code>PSH</code> at all, in which case the receiver decides when to push the data according to its own buffering strategy.</li></ul></li></ul><hr><h3 id=2-ack-acknowledgment-flag><strong>2. ACK (Acknowledgment Flag)</strong></h3><ul><li><p><strong>Function:</strong><br>The <code>ACK</code> flag means <strong>that the preceding data segment has been correctly received</strong>. Every <code>ACK</code> carries an acknowledgment number (<code>Acknowledgment Number</code>), which is the sequence number of the next byte expected. It is the core mechanism behind TCP&rsquo;s reliable delivery.</p></li><li><p><strong>How it works:</strong></p><ul><li>When the sender sends a data segment, it carries the <code>ACK</code> value it expects the receiver to have (for example <code>ACK = sequence number + data length</code>).</li><li>After receiving the data, the receiver generates an <code>ACK</code> segment confirming the sequence number of what it has received.</li><li>Only once the matching <code>ACK</code> comes back does the sender retransmit the unacknowledged data.</li></ul></li><li><p><strong>Example:</strong></p><ul><li>If the sender sends a segment numbered <code>100~199</code>, the <code>ACK</code> it expects back from the receiver should be <code>200</code>.</li><li>If the receiver didn&rsquo;t get some of the data in <code>100~199</code>, it tells the sender to retransmit with <code>ACK=150</code>.</li></ul></li></ul><hr><h3 id=3-combining-psh-and-ack><strong>3. Combining PSH and ACK</strong></h3><p>In a TCP segment, <code>PSH</code> and <code>ACK</code> can show up together, commonly in the following scenarios:</p><ul><li><p><strong>HTTP request/response:</strong><br>When a client sends a <code>POST</code> request (with a body), it sets both <code>PSH</code> and <code>ACK</code> (acknowledging the previous response).</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-plaintext data-lang=plaintext><span class=line><span class=cl>Client → Server: SYN, ACK=1 → 建立连接
+</span></span><span class=line><span class=cl>Client → Server: PSH, ACK=1, 数据 → 发送请求数据
+</span></span><span class=line><span class=cl>Server → Client: PSH, ACK=数据长度+1 → 返回响应
+</span></span></code></pre></div></li><li><p><strong>Sending commands after the SSH handshake:</strong><br>After the client types a command, it sends a data segment carrying <code>PSH</code> and <code>ACK</code>, making sure the command goes out immediately and gets processed by the server.</p></li></ul><hr><h3 id=4-related-flags><strong>4. Related Flags</strong></h3><div class=table-wrapper><table><thead><tr><th scope=col>Flag</th><th scope=col>Name</th><th scope=col>Brief Description</th></tr></thead><tbody><tr><td data-label=Flag><span class=is-nowrap>SYN</span></td><td data-label=Name><span class=is-nowrap>Synchronize</span></td><td data-label="Brief Description"><span>Initialize the connection <span class=cell-note>(three-way handshake)</span></span></td></tr><tr><td data-label=Flag><span class=is-nowrap>FIN</span></td><td data-label=Name><span class=is-nowrap>Finish</span></td><td data-label="Brief Description"><span>Gracefully close the connection</span></td></tr><tr><td data-label=Flag><span class=is-nowrap>RST</span></td><td data-label=Name><span class=is-nowrap>Reset</span></td><td data-label="Brief Description"><span>Forcefully terminate the connection <span class=cell-note>(abnormal cases)</span></span></td></tr><tr><td data-label=Flag><span class=is-nowrap>URG</span></td><td data-label=Name><span class=is-nowrap>Urgent</span></td><td data-label="Brief Description"><span>Marks the urgent pointer <span class=cell-note>(very rarely used)</span></span></td></tr></tbody></table></div><hr><h3 id=summary><strong>Summary</strong></h3><ul><li><strong>PSH</strong> is about <strong>getting the data up to the application layer as fast as possible</strong>, lowering latency.</li><li><strong>ACK</strong> is about <strong>reliable delivery of the data</strong>, avoiding packet loss and out-of-order arrival.</li></ul><p>The two work together, balancing the efficiency and the reliability of the TCP protocol.</p></section><footer class=article-footer><section class=article-footer-tags aria-label=Tags><span class=article-footer-tags__label>Tags</span>
+<a class="article-tag article-tag--tag" href=/en/tags/tcp/>TCP</a>
+<a class="article-tag article-tag--tag" href=/en/tags/network/>Network</a>
+<a class="article-tag article-tag--tag" href=/en/tags/debugging/>Debugging</a>
+<a class="article-tag article-tag--tag" href=/en/tags/troubleshooting/>Troubleshooting</a></section></footer></article><dialog class="article-toc-dialog bottom-sheet" id=article-toc-dialog aria-labelledby=article-toc-dialog-title><div class=bottom-sheet__handle data-bottom-sheet-handle aria-hidden=true></div><div class="article-toc-dialog__header bottom-sheet__header" data-bottom-sheet-handle><div class=article-toc-dialog__heading><h2 id=article-toc-dialog-title>Table of contents</h2><p class=article-toc-dialog__context>Backend Service TCP Communication Troubleshooting</p></div><button type=button data-article-toc-close data-bottom-sheet-close aria-label="Close table of contents">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button></div><div class="article-toc-dialog__body bottom-sheet__body" data-article-toc-slot data-bottom-sheet-body></div><div class="article-toc-dialog__footer bottom-sheet__footer"><span class=article-toc-dialog__footer-current><span class=article-toc-dialog__footer-label>Current: </span><span data-article-toc-current>On this page</span></span>
+<small data-article-reading-remaining data-template="About #MINUTES min left">About 2 min left</small></div></dialog><script src=/ts/article-tools.d1a705fc2e2c2e6dd7c5edff12c3302370dc30a9c290b13c593a79330fd25295.js integrity="sha256-0acF/C4sLm3Xxe3/EsMwI3DcMKnCkLE8WTp5Mw/SUpU=" defer></script><script src=/ts/table-fit.7a901fe93e400b4cdb34903e3a095f07e2dcabf8a41a6a7f94edd799e604a4c5.js integrity="sha256-epAf6T5AC0zbNJA+OglfB+Lcq/ikGmp/lO3XmeYEpMU=" defer></script><template data-ui-icon=copy><svg class="ui-icon ui-icon--copy" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"/><path d="M5 15H4V4h11v1"/></svg>
+</template><template data-ui-icon=check><svg class="ui-icon ui-icon--check" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 13l4 4L19 7"/></svg>
+</template><template data-ui-icon=wrap><svg class="ui-icon ui-icon--wrap" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"/><path d="M4 12h12a3 3 0 010 6h-2"/><path d="M4 18h8"/><path d="m8 15-3 3 3 3"/></svg>
+</template><script src=/ts/code-blocks.dbba04541b66fe8e6e2fedfeb7f25a6a6e0ab576c4944d7cbcc9e10af294b2af.js integrity="sha256-27oEVBtm/o5uL+3+t/Jaam4KtXbElE18vMnhCvKUsq8=" defer></script><section class=related-content--wrapper aria-label="Related content" data-related-mode=related><header class=related-content__header><h2 class=section-title>Related content</h2><span class=related-content__count>05</span></header><ol class=related-content__list><li class=related-content__item><a href=/en/p/102435268-also-belongs-to-the-local-area-network/ class=related-content__link><span class=related-content__index>01</span><div class=related-content__body><h3 class=related-content__title>10.243.52.68 also belongs to the local area network.</h3><time class=related-content__date datetime=2025-06-06T18:46:55+08:00>2025.06.06</time></div></a></li><li class=related-content__item><a href=/en/p/a-network-repair-incident-caused-by-being-too-lazytroublesome/ class=related-content__link><span class=related-content__index>02</span><div class=related-content__body><h3 class=related-content__title>A network repair incident caused by “being too lazy/troublesome”</h3><time class=related-content__date datetime=2025-10-15T18:46:26+08:00>2025.10.15</time></div></a></li><li class=related-content__item><a href=/en/p/desktop-boot-loader-failure/ class=related-content__link><span class=related-content__index>03</span><div class=related-content__body><h3 class=related-content__title>Desktop Boot Loader Failure</h3><time class=related-content__date datetime=2025-09-24T21:25:37+08:00>2025.09.24</time></div></a></li><li class=related-content__item><a href=/en/p/cross-machine-computation-time-difference/ class=related-content__link><span class=related-content__index>04</span><div class=related-content__body><h3 class=related-content__title>Cross-machine Computation Time Difference</h3><time class=related-content__date datetime=2025-06-19T09:45:36+08:00>2025.06.19</time></div></a></li><li class=related-content__item><a href=/en/p/protobuf-zero-value-trap/ class=related-content__link><span class=related-content__index>05</span><div class=related-content__body><h3 class=related-content__title>Protobuf Zero Value Pitfalls: When Default Values Become an Invisible Killer of Business Logic</h3><time class=related-content__date datetime=2025-02-20T15:26:51+08:00>2025.02.20</time></div></a></li></ol></section><section class=article-comments aria-labelledby=article-comments-title><header class=article-comments__header><h2 id=article-comments-title class=article-comments__title>Comments</h2></header><div id=waline class=waline-container aria-live=polite aria-busy=true><p class=waline-container__status>Comments will load when you scroll here.</p></div><noscript><p>Comments require JavaScript.</p></noscript></section><script type=module>
     const container = document.getElementById('waline');
     const unavailableMessage = "Comment service is temporarily unavailable. Please try again later.";
+    
+    const cdnBases = [
+        'https://cdn.jsdelivr.net/npm/@waline/client@v3/dist',
+        'https://unpkg.com/@waline/client@v3/dist',
+    ];
+    let styleLoaded = false;
+    const loadStyle = (index = 0) => {
+        if (styleLoaded || index >= cdnBases.length) return;
+        if (document.head.querySelector(`link[data-waline-css="${index}"]`)) return;
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = `${cdnBases[index]}/waline.css`;
+        link.dataset.walineCss = String(index);
+        link.onload = () => { styleLoaded = true; };
+        link.onerror = () => {
+            link.remove();
+            loadStyle(index + 1);
+        };
+        document.head.append(link);
+    };
+    const importWithTimeout = (url, timeoutMs) => {
+        let timer;
+        return Promise.race([
+            import(url),
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Waline CDN timeout')), timeoutMs);
+            }),
+        ]).finally(() => clearTimeout(timer));
+    };
+    const loadWalineModule = async () => {
+        let lastError;
+        for (let i = 0; i < cdnBases.length; i++) {
+            try {
+                const mod = await importWithTimeout(`${cdnBases[i]}/waline.js`, i === 0 ? 6000 : 10000);
+                if (i > 0 && !styleLoaded) loadStyle(i);
+                return mod;
+            } catch (err) {
+                lastError = err;
+            }
+        }
+        throw lastError || new Error('Waline unavailable');
+    };
     const loadWaline = async () => {
         if (!container || container.dataset.loaded) return;
         container.dataset.loaded = 'true';
-        const stylesheet = document.createElement('link');
-        stylesheet.rel = 'stylesheet';
-        stylesheet.href = 'https://unpkg.com/@waline/client@v3/dist/waline.css';
-        document.head.append(stylesheet);
+        loadStyle(0);
         try {
-            const { init } = await import('https://unpkg.com/@waline/client@v3/dist/waline.js');
+            const { init } = await loadWalineModule();
             container.replaceChildren();
             init({"avatar":"","comment":true,"dark":"html[data-scheme=\"dark\"]","el":"#waline","emoji":["https://cdn.jsdelivr.net/gh/walinejs/emojis/weibo","https://cdn.jsdelivr.net/gh/walinejs/emojis@1.0.0/tieba","https://cdn.jsdelivr.net/gh/walinejs/emojis/qq"],"lang":"en","locale":{"admin":"ttf248"},"pageview":true,"placeholder":"","requiredMeta":["nick","mail"],"serverURL":"https://waline.ttf248.life/"});
             container.setAttribute('aria-busy', 'false');
@@ -916,129 +158,17 @@ After the client types a command, it sends a data segment carrying <code>PSH</co
     } else {
         loadWaline();
     }
-</script>
-    <footer class="site-footer">
-    <nav class="site-footer__nav" aria-label="Navigation">
-        <a href="/en/">Home</a>
-        <a href="/en/archives/">Archives</a>
-        <a href="/en/categories/">Categories</a>
-        <a href="/en/tags/">Tags</a>
-        <a href="/en/search/">Search</a>
-        
-        <a href="/en/projects/">Projects</a>
-        
-        
-    </nav>
-
-    <section class="copyright">
-        &copy;
-        
-            2019 -
-        
-        2026 Uncle Xiang&#39;s Notebook
-    </section>
-
-    <section class="powerby">
-        
-            A financial IT programmer's tinkering and daily life musings <br/>
-        Built with <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> <br />
-        Theme <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> designed by <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a>
-    </section>
-</footer>
-
-    <dialog class="article-image-preview" aria-label="Image preview">
-
-<div class="pswp" tabindex="-1" aria-hidden="true">
-
-    
-    <div class="pswp__bg"></div>
-
-    
-    <div class="pswp__scroll-wrap">
-
-        
-        <div class="pswp__container">
-            <div class="pswp__item"></div>
-            <div class="pswp__item"></div>
-            <div class="pswp__item"></div>
-        </div>
-
-        
-        <div class="pswp__ui pswp__ui--hidden">
-
-            <div class="pswp__top-bar">
-
-                
-
-                <div class="pswp__counter"></div>
-
-                <button type="button" class="pswp__button pswp__button--close" aria-label="Close image preview" title="Close image preview"></button>
-
-                <button type="button" class="pswp__button pswp__button--share" aria-label="Share image" title="Share image"></button>
-
-                <button type="button" class="pswp__button pswp__button--zoom" aria-label="Zoom image" title="Zoom image"></button>
-
-                
-                
-                <div class="pswp__preloader">
-                    <div class="pswp__preloader__icn">
-                        <div class="pswp__preloader__cut">
-                            <div class="pswp__preloader__donut"></div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="pswp__share-modal pswp__share-modal--hidden pswp__single-tap">
-                <div class="pswp__share-tooltip"></div>
-            </div>
-
-            <button type="button" class="pswp__button pswp__button--arrow--left" aria-label="Previous image" title="Previous image">
-            </button>
-
-            <button type="button" class="pswp__button pswp__button--arrow--right" aria-label="Next image" title="Next image">
-            </button>
-
-            <div class="pswp__caption">
-                <div class="pswp__caption__center"></div>
-            </div>
-
-        </div>
-
-    </div>
-
-</div>
-</dialog><script
-                src="https://cdn.jsdelivr.net/npm/photoswipe@4.1.3/dist/photoswipe.min.js"
-                integrity="sha256-ePwmChbbvXbsO02lbM3HoHbSHTHFAeChekF1xKJdleo="
-                crossorigin="anonymous"
-                defer
-            ></script><script
-                src="https://cdn.jsdelivr.net/npm/photoswipe@4.1.3/dist/photoswipe-ui-default.min.js"
-                integrity="sha256-UKkzOn/w1mBxRmLLGrSeyB4e1xbrp4xylgAWb3M42pU="
-                crossorigin="anonymous"
-                defer
-            ></script><link
-                rel="stylesheet"
-                href="https://cdn.jsdelivr.net/npm/photoswipe@4.1.3/dist/default-skin/default-skin.min.css"
-                crossorigin="anonymous"
-            ><link
-                rel="stylesheet"
-                href="https://cdn.jsdelivr.net/npm/photoswipe@4.1.3/dist/photoswipe.min.css"
-                crossorigin="anonymous"
-            >
-</main><button
-    class="back-to-top"
-    type="button"
-    data-back-to-top
-    aria-label="Back to top"
-    title="Back to top"
-    hidden
-><svg class="ui-icon ui-icon--up" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
-
+</script><footer class=site-footer><nav class=site-footer__nav aria-label=Navigation><a href=/en/>Home</a>
+<a href=/en/archives/>Archives</a>
+<a href=/en/categories/>Categories</a>
+<a href=/en/tags/>Tags</a>
+<a href=/en/search/>Search</a>
+<a href=/en/projects/>Projects</a></nav><section class=copyright>&copy;
+2019 -
+2026 Uncle Xiang's Notebook</section><section class=powerby>A financial IT programmer's tinkering and daily life musings<br>Built with <a href=https://gohugo.io/ target=_blank rel=noopener>Hugo</a><br>Theme <b><a href=https://github.com/CaiJimmy/hugo-theme-stack target=_blank rel=noopener data-version=3.30.0>Stack</a></b> designed by <a href=https://jimmycai.com target=_blank rel=noopener>Jimmy</a></section></footer><dialog class=article-image-preview aria-label="Image preview"><div class=pswp tabindex=-1 aria-hidden=true><div class=pswp__bg></div><div class=pswp__scroll-wrap><div class=pswp__container><div class=pswp__item></div><div class=pswp__item></div><div class=pswp__item></div></div><div class="pswp__ui pswp__ui--hidden"><div class=pswp__top-bar><div class=pswp__counter></div><button type=button class="pswp__button pswp__button--close" aria-label="Close image preview" title="Close image preview"></button>
+<button type=button class="pswp__button pswp__button--share" aria-label="Share image" title="Share image"></button>
+<button type=button class="pswp__button pswp__button--zoom" aria-label="Zoom image" title="Zoom image"></button><div class=pswp__preloader><div class=pswp__preloader__icn><div class=pswp__preloader__cut><div class=pswp__preloader__donut></div></div></div></div></div><div class="pswp__share-modal pswp__share-modal--hidden pswp__single-tap"><div class=pswp__share-tooltip></div></div><button type=button class="pswp__button pswp__button--arrow--left" aria-label="Previous image" title="Previous image">
 </button>
-<script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" integrity="sha256-&#43;yj9fWoZXct3dFZpMIHX38N12he8VuTIGJ8cr2mBL50=" defer></script>
-
-<script src="/ts/site-shell.4031da190e3d2dfccd9d32788abd1e9d7fc41e2f28aded09c552e0af1f589242.js" integrity="sha256-QDHaGQ49LfzNnTJ4ir0enX/EHi8ore0JxVLgrx9YkkI=" defer></script>
-</body>
-</html>
+<button type=button class="pswp__button pswp__button--arrow--right" aria-label="Next image" title="Next image"></button><div class=pswp__caption><div class=pswp__caption__center></div></div></div></div></div></dialog><script src=https://cdn.jsdelivr.net/npm/photoswipe@4.1.3/dist/photoswipe.min.js integrity="sha256-ePwmChbbvXbsO02lbM3HoHbSHTHFAeChekF1xKJdleo=" crossorigin=anonymous defer></script><script src=https://cdn.jsdelivr.net/npm/photoswipe@4.1.3/dist/photoswipe-ui-default.min.js integrity="sha256-UKkzOn/w1mBxRmLLGrSeyB4e1xbrp4xylgAWb3M42pU=" crossorigin=anonymous defer></script><link rel=stylesheet href=https://cdn.jsdelivr.net/npm/photoswipe@4.1.3/dist/default-skin/default-skin.min.css crossorigin=anonymous><link rel=stylesheet href=https://cdn.jsdelivr.net/npm/photoswipe@4.1.3/dist/photoswipe.min.css crossorigin=anonymous></main><button class=back-to-top type=button data-back-to-top aria-label="Back to top" title="Back to top" hidden><svg class="ui-icon ui-icon--up" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+</button>
+<script type=text/javascript src=/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js integrity="sha256-+yj9fWoZXct3dFZpMIHX38N12he8VuTIGJ8cr2mBL50=" defer></script><script src=/ts/site-shell.4031da190e3d2dfccd9d32788abd1e9d7fc41e2f28aded09c552e0af1f589242.js integrity="sha256-QDHaGQ49LfzNnTJ4ir0enX/EHi8ore0JxVLgrx9YkkI=" defer></script></body></html>

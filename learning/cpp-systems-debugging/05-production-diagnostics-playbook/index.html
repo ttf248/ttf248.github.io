@@ -1,426 +1,76 @@
-<!DOCTYPE html>
-<html class="learning-document" lang="zh-cn" dir="ltr" data-theme="editorial" data-code-copy="复制代码" data-code-copied="已复制" data-code-copy-failed="复制失败" data-code-expand="展开全部" data-code-collapse="折叠代码" data-code-wrap="自动换行">
-<head><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'><meta name='description' content="把 pstack 查假死、tcpdump 分段抓包、不可信 Core Dump 反推与 ChkMatch 对齐 PDB 串成一套先分诊再动手的现场手册。">
-<title>Linux 与 Windows 线上故障排障实战手册</title>
-
-<link rel='canonical' href='https://ttf248.life/learning/cpp-systems-debugging/05-production-diagnostics-playbook/'><link rel="stylesheet" href="/scss/style.min.465c04d0fa7e744a003f918574c4d5553c0fb56ce952bbbc51e37b2a0ef190fc.css" integrity="sha256-RlwE0Pp&#43;dEoAP5GFdMTVVTwPtWzpUru8UeN7Kg7xkPw=">
-<meta property='og:title' content="Linux 与 Windows 线上故障排障实战手册">
-<meta property='og:description' content="把 pstack 查假死、tcpdump 分段抓包、不可信 Core Dump 反推与 ChkMatch 对齐 PDB 串成一套先分诊再动手的现场手册。">
-<meta property='og:url' content='https://ttf248.life/learning/cpp-systems-debugging/05-production-diagnostics-playbook/'>
-<meta property='og:site_name' content='向叔记事簿'>
-<meta property='og:type' content='article'><meta property='article:section' content='Learning' /><meta property='article:modified_time' content='2026-12-27T02:11:30&#43;08:00'/>
-<meta name="twitter:title" content="Linux 与 Windows 线上故障排障实战手册">
-<meta name="twitter:description" content="把 pstack 查假死、tcpdump 分段抓包、不可信 Core Dump 反推与 ChkMatch 对齐 PDB 串成一套先分诊再动手的现场手册。">
-    <link rel="shortcut icon" href="/favicon-16x16.png" />
-<script>
-(function(id){
-  var dnt = navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack;
-  if (dnt === '1' || dnt === 'yes') return;
-  var load = function(){
-    window.dataLayer = window.dataLayer || [];
-    window.gtag = function(){ window.dataLayer.push(arguments); };
-    window.gtag('js', new Date());
-    window.gtag('config', id);
-    var s = document.createElement('script');
-    s.async = true;
-    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(id);
-    document.head.appendChild(s);
-  };
-  var schedule = function(){
-    if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 3000 });
-    else setTimeout(load, 100);
-  };
-  if (document.readyState === 'complete') schedule();
-  else window.addEventListener('load', schedule, { once: true });
-})("G-73CVP7MPC8");
-</script><link rel="stylesheet" href="/scss/learning.min.6d7e750629e388aca6c92f5bfce9b17281680391353ea772fe99f43af54f5db0.css" integrity="sha256-bX51BinjiKymyS9b/OmxcoFoA5E1Pqdy/pn0OvVPXbA=">
-<link rel="stylesheet" href="/scss/post-review.min.bfc54d2be217f7b62c728f83fa15e927e589ca6b65af2bc2188541ba8853f873.css" integrity="sha256-v8VNK&#43;IX97Ysco&#43;D&#43;hXpJ&#43;WJymtlryvCGIVBuohT&#43;HM=">
-<link rel="stylesheet" href="/scss/rich-content.min.546cd9823b2382bc8c9ba6f031ff2f06c614a35b2091bbd92f73a8318b713aee.css" integrity="sha256-VGzZgjsjgryMm6bwMf8vBsYUo1sgkbvZL3OoMYtxOu4=">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/","name":"向叔记事簿","position":1},{"@type":"ListItem","item":"https://ttf248.life/learning/cpp-systems-debugging/05-production-diagnostics-playbook/","name":"Linux 与 Windows 线上故障排障实战手册","position":2}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2026-12-27T02:11:30+08:00","datePublished":"0001-01-01T00:00:00Z","headline":"Linux 与 Windows 线上故障排障实战手册","inLanguage":"zh-cn","mainEntityOfPage":"https://ttf248.life/learning/cpp-systems-debugging/05-production-diagnostics-playbook/"}</script>
-    <script>
-        try {
-            const size = localStorage.getItem('learning-font-size');
-            if (size === 'small' || size === 'large') document.documentElement.dataset.learningFont = size;
-        } catch {}
-    </script>
-</head>
-<body class="learning-site template-learning learning-page"><script>
-(function() {
-    const key = 'StackColorScheme';
-    let scheme = "auto";
-    try {
-        const saved = localStorage.getItem(key);
-        if (saved) scheme = saved;
-        else localStorage.setItem(key, scheme);
-    } catch {}
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches === true;
-    document.documentElement.dataset.scheme = (scheme === 'dark' || (scheme === 'auto' && prefersDark)) ? 'dark' : 'light';
-})();
-</script>
-
-    <a class="skip-link" href="#main-content">跳到主要内容</a><script type="application/json" id="site-rich-i18n">{"closeDialog":"关闭","costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"虚线","diagramCanvas":"图形画布；方向键移动，加减号缩放，0 复位","diagramCanvasTouch":"图形画布；可拖动查看，使用按钮缩放","diagramCaption":"流程与关系图 {{ .index }}","diagramFailed":"图形暂未绘制成功，请阅读源码或重试。","diagramFullscreen":"全屏","diagramHintWide":"图形较宽，可左右拖动查看完整流程，或点全屏。","diagramLoading":"正在加载并绘制流程图…","diagramPreparing":"正在准备流程图…","diagramSource":"图形源码","diagramZoom":"缩放 {{ .scale }}% · 方向键移动，加减号缩放，0 复位。","diagramZoomTouch":"缩放 {{ .scale }}% ·","lessBy":"{{ .name }}少 {{ .amount }} {{ .unit }}","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"重新绘图","sameCost":"两方案成本相同","selectedPoint":"当前选中 {{ .label }}：{{ .value }} {{ .unit }}","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"实线","tapPointHint":"点选数据点可查看具体数值。","zoomIn":"放大","zoomOut":"缩小","zoomReset":"复位"}</script><header class="learning-site-header">
-    <div class="learning-site-header__inner">
-        <a class="learning-site-header__brand" href="/" aria-label="返回博客">
-            <span class="learning-site-header__back-chevron" aria-hidden="true">
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="m12 19-7-7 7-7"></path>
-                    <path d="M19 12H5"></path>
-                </svg>
-            </span>
-            <span class="learning-site-header__brand-title">向叔记事簿</span>
-            <small class="learning-site-header__brand-hint">返回博客</small>
-        </a>
-        <nav class="learning-site-header__nav" aria-label="导航">
-            
-                <a href="/learning/">学习区</a>
-            
-            
-                <span class="learning-site-header__collection">
-                    <a href="/learning/cpp-systems-debugging/">C&#43;&#43; 底层原理、性能实测与排障实战</a>
-                </span>
-            
-        </nav><div class="learning-site-header__tools"><span class="learning-site-header__progress-pill" aria-label="章节 5 / 6">5 / 6</span><details class="learning-font" data-learning-font-picker>
-                    <summary aria-label="阅读字号" title="阅读字号"><svg class="ui-icon ui-icon--font" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 19l5.5-14 5.5 14"></path><path d="M5 14.5h7"></path><path d="M15.5 19l2.5-7 2.5 7"></path><path d="M16.5 16.5h3"></path></svg>
-</summary>
-                    <fieldset>
-                        <legend>阅读字号</legend>
-                        
-                            <label>
-                                <input type="radio" name="learning-font" value="small">
-                                <span>小</span>
-                            </label>
-                        
-                            <label>
-                                <input type="radio" name="learning-font" value="default" checked>
-                                <span>标准</span>
-                            </label>
-                        
-                            <label>
-                                <input type="radio" name="learning-font" value="large">
-                                <span>大</span>
-                            </label>
-                        
-                    </fieldset>
-                </details>
-                <button class="learning-doc-toggle" type="button" data-learning-tree-toggle aria-controls="learning-course-navigation" aria-expanded="false" aria-label="打开目录">
-                    <svg class="ui-icon ui-icon--toc" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h10"></path></svg>
+<!doctype html><html class=learning-document lang=zh-cn dir=ltr data-theme=editorial data-code-copy=复制代码 data-code-copied=已复制 data-code-copy-failed=复制失败 data-code-expand=展开全部 data-code-collapse=折叠代码 data-code-wrap=自动换行><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=description content="把 pstack 查假死、tcpdump 分段抓包、不可信 Core Dump 反推与 ChkMatch 对齐 PDB 串成一套先分诊再动手的现场手册。"><title>Linux 与 Windows 线上故障排障实战手册</title><link rel=canonical href=https://ttf248.life/learning/cpp-systems-debugging/05-production-diagnostics-playbook/><link rel=stylesheet href=/scss/style.min.465c04d0fa7e744a003f918574c4d5553c0fb56ce952bbbc51e37b2a0ef190fc.css integrity="sha256-RlwE0Pp+dEoAP5GFdMTVVTwPtWzpUru8UeN7Kg7xkPw="><meta property='og:title' content="Linux 与 Windows 线上故障排障实战手册"><meta property='og:description' content="把 pstack 查假死、tcpdump 分段抓包、不可信 Core Dump 反推与 ChkMatch 对齐 PDB 串成一套先分诊再动手的现场手册。"><meta property='og:url' content='https://ttf248.life/learning/cpp-systems-debugging/05-production-diagnostics-playbook/'><meta property='og:site_name' content='向叔记事簿'><meta property='og:type' content='article'><meta property='article:section' content='Learning'><meta property='article:modified_time' content='2026-12-27T02:11:30+08:00'><meta name=twitter:title content="Linux 与 Windows 线上故障排障实战手册"><meta name=twitter:description content="把 pstack 查假死、tcpdump 分段抓包、不可信 Core Dump 反推与 ChkMatch 对齐 PDB 串成一套先分诊再动手的现场手册。"><link rel="shortcut icon" href=/favicon-16x16.png><script>(function(e){var t,n,s=navigator.doNotTrack||window.doNotTrack||navigator.msDoNotTrack;if(s==="1"||s==="yes")return;t=function(){window.dataLayer=window.dataLayer||[],window.gtag=function(){window.dataLayer.push(arguments)},window.gtag("js",new Date),window.gtag("config",e);var t=document.createElement("script");t.async=!0,t.src="https://www.googletagmanager.com/gtag/js?id="+encodeURIComponent(e),document.head.appendChild(t)},n=function(){"requestIdleCallback"in window?requestIdleCallback(t,{timeout:3e3}):setTimeout(t,100)},document.readyState==="complete"?n():window.addEventListener("load",n,{once:!0})})("G-73CVP7MPC8")</script><link rel=stylesheet href=/scss/learning.min.6d7e750629e388aca6c92f5bfce9b17281680391353ea772fe99f43af54f5db0.css integrity="sha256-bX51BinjiKymyS9b/OmxcoFoA5E1Pqdy/pn0OvVPXbA="><link rel=stylesheet href=/scss/rich-content.min.546cd9823b2382bc8c9ba6f031ff2f06c614a35b2091bbd92f73a8318b713aee.css integrity="sha256-VGzZgjsjgryMm6bwMf8vBsYUo1sgkbvZL3OoMYtxOu4="><script type=speculationrules>{"prerender":[{"eagerness":"moderate","where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/post-history/*"}},{"not":{"href_matches":"/*/post-history/*"}},{"not":{"href_matches":"/search/*"}},{"not":{"href_matches":"/*/search/*"}},{"not":{"href_matches":"/trash/*"}},{"not":{"href_matches":"/*/trash/*"}},{"not":{"href_matches":"/*?(.+)"}},{"not":{"selector_matches":"[download], [target=\"_blank\"], [rel~=\"external\"], [data-no-prerender]"}}]}}]}</script><script type=application/ld+json>{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://ttf248.life/","name":"向叔记事簿","position":1},{"@type":"ListItem","item":"https://ttf248.life/learning/cpp-systems-debugging/05-production-diagnostics-playbook/","name":"Linux 与 Windows 线上故障排障实战手册","position":2}]}</script><script type=application/ld+json>{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"tianlong.xiang"},"dateModified":"2026-12-27T02:11:30+08:00","datePublished":"0001-01-01T00:00:00Z","headline":"Linux 与 Windows 线上故障排障实战手册","inLanguage":"zh-cn","mainEntityOfPage":"https://ttf248.life/learning/cpp-systems-debugging/05-production-diagnostics-playbook/"}</script><script>try{const e=localStorage.getItem("learning-font-size");(e==="small"||e==="large")&&(document.documentElement.dataset.learningFont=e)}catch{}</script></head><body class="learning-site template-learning learning-page"><script>(function(){const t="StackColorScheme";let e="auto";try{const n=localStorage.getItem(t);n?e=n:localStorage.setItem(t,e)}catch{}const n=window.matchMedia("(prefers-color-scheme: dark)").matches===!0;document.documentElement.dataset.scheme=e==="dark"||e==="auto"&&n?"dark":"light"})()</script><a class=skip-link href=#main-content>跳到主要内容</a><script type=application/json id=site-rich-i18n>{"closeDialog":"关闭","costResult":"{{ .label }} {{ .quantity }}：{{ .plans }}。{{ .comparison }}。","dashedLine":"虚线","diagramCanvas":"图形画布；方向键移动，加减号缩放，0 复位","diagramCanvasTouch":"图形画布；可拖动查看，使用按钮缩放","diagramCaption":"流程与关系图 {{ .index }}","diagramFailed":"图形暂未绘制成功，请阅读源码或重试。","diagramFullscreen":"全屏","diagramHintWide":"图形较宽，可左右拖动查看完整流程，或点全屏。","diagramLoading":"正在加载并绘制流程图…","diagramPreparing":"正在准备流程图…","diagramSource":"图形源码","diagramZoom":"缩放 {{ .scale }}% · 方向键移动，加减号缩放，0 复位。","diagramZoomTouch":"缩放 {{ .scale }}% ·","lessBy":"{{ .name }}少 {{ .amount }} {{ .unit }}","listSeparator":"；","planCost":"{{ .name }} {{ .value }} {{ .unit }}","redraw":"重新绘图","sameCost":"两方案成本相同","selectedPoint":"当前选中 {{ .label }}：{{ .value }} {{ .unit }}","seriesLabel":"{{ .line }}：{{ .name }}","solidLine":"实线","tapPointHint":"点选数据点可查看具体数值。","zoomIn":"放大","zoomOut":"缩小","zoomReset":"复位"}</script><header class=learning-site-header><div class=learning-site-header__inner><a class=learning-site-header__brand href=/ aria-label=返回博客><span class=learning-site-header__back-chevron aria-hidden=true><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+</span><span class=learning-site-header__brand-title>向叔记事簿</span>
+<small class=learning-site-header__brand-hint>返回博客</small></a><nav class=learning-site-header__nav aria-label=导航><a href=/learning/>学习区</a>
+<span class=learning-site-header__collection><a href=/learning/cpp-systems-debugging/>C++ 底层原理、性能实测与排障实战</a></span></nav><div class=learning-site-header__tools><span class=learning-site-header__progress-pill aria-label="章节 5 / 6">5 / 6</span><details class=learning-font data-learning-font-picker><summary aria-label=阅读字号 title=阅读字号><svg class="ui-icon ui-icon--font" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 19 8.5 5 14 19"/><path d="M5 14.5h7"/><path d="M15.5 19l2.5-7 2.5 7"/><path d="M16.5 16.5h3"/></svg></summary><fieldset><legend>阅读字号</legend><label><input type=radio name=learning-font value=small>
+<span>小</span>
+</label><label><input type=radio name=learning-font value=default checked>
+<span>标准</span>
+</label><label><input type=radio name=learning-font value=large>
+<span>大</span></label></fieldset></details><button class=learning-doc-toggle type=button data-learning-tree-toggle aria-controls=learning-course-navigation aria-expanded=false aria-label=打开目录>
+<svg class="ui-icon ui-icon--toc" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
 <span>目录</span>
-                </button>
-                <button
-                    class="learning-site-header__focus"
-                    type="button"
-                    data-learning-focus-toggle
-                    data-label-enter="专注"
-                    data-label-exit="退出专注"
-                    aria-pressed="false"
-                    aria-label="切换专注阅读（快捷键 F）"
-                    title="切换专注阅读（快捷键 F）">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M4 9V5a1 1 0 0 1 1-1h4"></path>
-                        <path d="M20 9V5a1 1 0 0 0-1-1h-4"></path>
-                        <path d="M4 15v4a1 1 0 0 0 1 1h4"></path>
-                        <path d="M20 15v4a1 1 0 0 1-1 1h-4"></path>
-                    </svg>
-                    <span data-learning-focus-label>专注</span>
-                </button><a class="learning-site-header__search" href="/search/" aria-label="搜索" title="搜索">
-                <svg class="ui-icon ui-icon--search" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z"></path><path d="M20 20l-4.35-4.35"></path></svg>
-
-            </a>
-            
-                <button class="learning-site-header__theme" id="dark-mode-toggle" data-theme-toggle type="button" aria-label="切换深浅色模式">
-                    <svg class="ui-icon ui-icon--sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z"></path><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M4.93 4.93l1.41 1.41"></path><path d="M17.66 17.66l1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="M4.93 19.07l1.41-1.41"></path><path d="M17.66 6.34l1.41-1.41"></path></svg>
-
-                    <svg class="ui-icon ui-icon--moon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg>
-
-                </button>
-            
-            <button class="site-header__menu-toggle" type="button" aria-controls="mobile-navigation" aria-expanded="false" aria-label="打开导航菜单" data-label-open="打开导航菜单" data-label-close="关闭导航菜单">
-                <span aria-hidden="true"></span>
-                <span aria-hidden="true"></span>
-                <span aria-hidden="true"></span>
-            </button>
-        </div>
-    </div><div class="learning-reading-progress" data-learning-progress aria-hidden="true"><span></span></div></header>
-<div class="mobile-navigation" id="mobile-navigation" hidden>
-    <div class="mobile-navigation__backdrop" data-mobile-menu-close></div>
-    <nav class="mobile-navigation__panel" aria-label="导航">
-        
-        <div class="mobile-navigation__search">
-            <form class="mobile-navigation__search-form" action="/search/" method="get" role="search">
-                <p class="mobile-navigation__search-field">
-                    <label class="mobile-navigation__search-label" for="mobile-navigation-search">搜索</label>
-                    <input
-                        id="mobile-navigation-search"
-                        type="search"
-                        name="keyword"
-                        required
-                        placeholder="输入关键词..."
-                        inputmode="search"
-                        enterkeyhint="search"
-                        autocomplete="off"
-                        autocapitalize="off"
-                        spellcheck="false"
-                    />
-                </p>
-                <button type="submit" title="搜索" aria-label="搜索">
-                    <svg class="ui-icon ui-icon--search" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z"></path><path d="M20 20l-4.35-4.35"></path></svg>
-
-                </button>
-            </form>
-        </div>
-                <a class="learning-search-link" href="/learning/#learning-search-keyword"><svg class="ui-icon ui-icon--search-book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v9"></path><path d="M8.5 7h7"></path><path d="M8.5 10.5h3.5"></path><path d="M15.5 12a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z"></path><path d="m18.2 18.2 2.8 2.8"></path></svg>
-在学习区查找</a>
-            <div class="mobile-navigation__links">
-            <div class="mobile-navigation__group mobile-navigation__group--index" role="group" aria-label="浏览">
-                <div class="mobile-navigation__group-label">浏览</div>
-                
-                <div class="mobile-navigation__index">
-                    <a href="/">
-                        <svg class="ui-icon ui-icon--home" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7"></path><path d="M6 10v10h12V10"></path></svg>
-
-                        <span class="mobile-navigation__label">首页</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    <a href="/archives/">
-                        <svg class="ui-icon ui-icon--archive" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v4H4z"></path><path d="M6 9v10h12V9"></path><path d="M10 13h4"></path></svg>
-
-                        <span class="mobile-navigation__label">归档</span>
-                        <span class="mobile-navigation__count">254 篇</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    <a href="/categories/">
-                        <svg class="ui-icon ui-icon--category" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4z"></path><path d="M13 4h7v7h-7z"></path><path d="M4 13h7v7H4z"></path><path d="M13 13h7v7h-7z"></path></svg>
-
-                        <span class="mobile-navigation__label">分类</span>
-                        <span class="mobile-navigation__count">11 个分类</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    <a href="/tags/">
-                        <svg class="ui-icon ui-icon--tag" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12V4h8l10 10-8 8z"></path><path d="M7.5 7.5h.01"></path></svg>
-
-                        <span class="mobile-navigation__label">标签</span>
-                        <span class="mobile-navigation__count">729 个标签</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                </div>
-            </div>
-            <div class="mobile-navigation__group mobile-navigation__group--areas" role="group" aria-label="区域">
-                <div class="mobile-navigation__group-label">区域</div>
-                <div class="mobile-navigation__tiles">
-                    
-                    <a class="mobile-navigation__area" href="/learning/" aria-current="page">
-                        <svg class="ui-icon ui-icon--book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3z"></path><path d="M21 18a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-7a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h7z"></path></svg>
-
-                        <span class="mobile-navigation__label">学习区</span>
-                        <span class="mobile-navigation__count">5 个集合</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    
-                    
-                    <a class="mobile-navigation__area" href="/projects/">
-                        <svg class="ui-icon ui-icon--folder" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
-
-                        <span class="mobile-navigation__label">项目</span>
-                        <span class="mobile-navigation__count">4 个项目</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    
-                    
-                    <a class="mobile-navigation__area" href="/books/">
-                        <svg class="ui-icon ui-icon--book-closed" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-
-                        <span class="mobile-navigation__label">书架</span>
-                        <span class="mobile-navigation__count">2 本</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    
-                    
-                    <a class="mobile-navigation__area" href="/devices/">
-                        <svg class="ui-icon ui-icon--cpu" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h6v6H9z"></path><path d="M4 4h16v16H4z"></path><path d="M9 1v3"></path><path d="M15 1v3"></path><path d="M9 20v3"></path><path d="M15 20v3"></path><path d="M1 9h3"></path><path d="M1 15h3"></path><path d="M20 9h3"></path><path d="M20 15h3"></path></svg>
-
-                        <span class="mobile-navigation__label">设备</span>
-                        <svg class="ui-icon ui-icon--chevron" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"></path></svg>
-
-                    </a>
-                    
-                </div>
-            </div>
-            <div class="mobile-navigation__group mobile-navigation__group--writing" role="group" aria-label="写作">
-                <div class="mobile-navigation__group-label">写作</div>
-                
-                <div class="mobile-navigation__split">
-                    <a href="/writing/author/">作者写作</a>
-                    <a href="/writing/ai/">AI 写作</a>
-                </div>
-            </div>
-            <div class="mobile-navigation__group mobile-navigation__group--recent" role="group" aria-label="最近更新">
-                <div class="mobile-navigation__group-label">最近更新</div>
-                <div class="mobile-navigation__recent">
-                    
-                        <a href="/p/pag-history-portfolio-and-distressed-buyout-math/">
-                            <span class="mobile-navigation__recent-date">12-25</span>
-                            <span class="mobile-navigation__recent-title"><span class="title-balance">万达恒大雅居乐交出商业和物业之后太盟算的是一笔什么账</span></span>
-                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
-                        </a>
-                    
-                        <a href="/p/from-online-classes-to-100-dollar-ai-universities/">
-                            <span class="mobile-navigation__recent-date">12-24</span>
-                            <span class="mobile-navigation__recent-title"><span class="title-balance">从网课到百美元订阅名校为什么又把纸笔搬回了考场</span></span>
-                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
-                        </a>
-                    
-                        <a href="/p/astra-2026-year-end-letter/">
-                            <span class="mobile-navigation__recent-date">12-23</span>
-                            <span class="mobile-navigation__recent-title">Astra 模型写给向叔的 2026 年末信</span>
-                            <span class="mobile-navigation__recent-arrow" aria-hidden="true">→</span>
-                        </a>
-                    
-                </div>
-            </div>
-            
-        </div>
-        
-        <div class="mobile-navigation__footer">
-            <a class="mobile-navigation__trash-link" href="/trash/">
-                <svg class="ui-icon ui-icon--trash" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16"></path><path d="M9 7V4h6v3"></path><path d="M6 7l1 13h10l1-13"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
-
-                废纸篓
-            </a>
-            
-            <div class="mobile-navigation__tools">
-                
-                    <div class="mobile-navigation__language">
-                        <select aria-label="切换语言" onchange="window.location.href = this.selectedOptions[0].value"><option value="/learning/cpp-systems-debugging/05-production-diagnostics-playbook/" selected>中文</option><option value="/en/">English</option><option value="/ja/">日本語</option></select>
-
-                    </div>
-                
-                
-                    <button class="mobile-navigation__theme" data-theme-toggle type="button" hidden aria-label="切换深浅色模式" title="切换深浅色模式">
-                        <svg class="ui-icon ui-icon--sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z"></path><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M4.93 4.93l1.41 1.41"></path><path d="M17.66 17.66l1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="M4.93 19.07l1.41-1.41"></path><path d="M17.66 6.34l1.41-1.41"></path></svg>
-
-                        <svg class="ui-icon ui-icon--moon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></svg>
-
-                    </button>
-                
-            </div>
-        </div>
-    </nav>
-</div>
-<main class="learning-main" id="main-content" tabindex="-1">
-    
-    
-    
-    
-
-    <div class="learning-doc-shell">
-        <div class="learning-navigation-backdrop" data-learning-tree-close data-learning-tree-backdrop aria-hidden="true"></div>
-        <aside class="learning-sidebar" id="learning-course-navigation" data-learning-tree-panel aria-label="目录">
-    <div class="learning-sidebar__mobile-heading">
-        <span class="learning-sidebar__eyebrow">目录</span>
-        <button type="button" class="learning-sidebar__close" data-learning-tree-close aria-label="关闭目录">
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
-                <path d="M6 6l12 12"></path>
-                <path d="M18 6 6 18"></path>
-            </svg>
-        </button>
-    </div>
-    <div class="learning-sidebar__heading">
-        <a href="/learning/cpp-systems-debugging/">C&#43;&#43; 底层原理、性能实测与排障实战</a>
-        <span>课程已完结</span>
-    </div>
-    <div class="learning-sidebar__chapters">全部章节</div>
-    <ul class="learning-tree learning-tree--nested"><li class="learning-tree__item">
-                
-                <a href="/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/">
-                    <span>内存布局、字节序与协议二进制边界</span>
-                </a>
-                
-            </li><li class="learning-tree__item">
-                
-                <a href="/learning/cpp-systems-debugging/02-lifetime-containers-and-ub/">
-                    <span>生命周期、容器隐式行为与未定义行为</span>
-                </a>
-                
-            </li><li class="learning-tree__item">
-                
-                <a href="/learning/cpp-systems-debugging/03-concurrency-time-and-scheduling/">
-                    <span>并发初始化、时钟语义与微秒级调度</span>
-                </a>
-                
-            </li><li class="learning-tree__item">
-                
-                <a href="/learning/cpp-systems-debugging/04-performance-benchmarks-and-hardware/">
-                    <span>性能实测方法论：从语法抽象到硬件上限</span>
-                </a>
-                
-            </li><li class="learning-tree__item is-current">
-                
-                <a href="/learning/cpp-systems-debugging/05-production-diagnostics-playbook/" aria-current="page">
-                    <span>Linux 与 Windows 线上故障排障实战手册</span>
-                </a>
-                
-            </li><li class="learning-tree__item">
-                
-                <a href="/learning/cpp-systems-debugging/06-modern-cpp-debugging-and-architecture/">
-                    <span>日常调试闭环与可维护的 C&#43;&#43; 模块组织</span>
-                </a>
-                
-            </li></ul>
-    <div class="learning-sidebar__footer">
-        
-            <a class="learning-search-link" href="/learning/#learning-search-keyword"><svg class="ui-icon ui-icon--search-book" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v9"></path><path d="M8.5 7h7"></path><path d="M8.5 10.5h3.5"></path><path d="M15.5 12a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z"></path><path d="m18.2 18.2 2.8 2.8"></path></svg>
-在学习区查找</a>
-        
-    </div>
-</aside>
-
-        <article class="learning-chapter" data-learning-content
-            data-learning-course="/learning/cpp-systems-debugging/" data-learning-path="/learning/cpp-systems-debugging/05-production-diagnostics-playbook/">
-            
-            <header class="learning-chapter__header">
-                
-                    <p class="learning-chapter__eyebrow">最后更新 <time datetime="2026-12-27">2026年12月27日</time></p>
-                
-                <h1>Linux 与 Windows 线上故障排障实战手册</h1>
-                <p class="learning-chapter__description">把 pstack 查假死、tcpdump 分段抓包、不可信 Core Dump 反推与 ChkMatch 对齐 PDB 串成一套先分诊再动手的现场手册。</p>
-                <div class="learning-chapter__meta">
-                    <a href="/learning/cpp-systems-debugging/">C&#43;&#43; 底层原理、性能实测与排障实战</a>
-                    <time datetime="2026-12-27" aria-label="最后更新 2026-12-27">2026年12月27日</time>
-                </div>
-            </header>
-
-            
-    <details class="learning-inline-outline">
-        <summary>本文目录</summary>
-        <nav id="learning-outline-inline">
-  <ol>
-    <li><a href="#五类常见线上症状的分诊树">五类常见线上症状的分诊树</a></li>
-    <li><a href="#linux-现场三板斧pstacktcpdump-与辨识损坏堆栈">Linux 现场三板斧：<code>pstack</code>、<code>tcpdump</code> 与辨识损坏堆栈</a>
-      <ol>
-        <li><a href="#1-进程假死或严重卡顿先留两三份-pstack-快照">1. 进程假死或严重卡顿：先留两三份 <code>pstack</code> 快照</a></li>
-        <li><a href="#2-跨机通讯与耗时异常分段-tcpdump-别凭嘴争论">2. 跨机通讯与耗时异常：分段 <code>tcpdump</code> 别凭嘴争论</a></li>
-        <li><a href="#3-core-dump-出现-0--in--不要顺着假栈硬猜">3. Core Dump 出现 <code>#0 ... in ?? ()</code>：不要顺着假栈硬猜</a></li>
-      </ol>
-    </li>
-    <li><a href="#windows-线上-dump-缺符号用-chkmatch-强行对齐-pdb">Windows 线上 Dump 缺符号：用 <code>ChkMatch</code> 强行对齐 PDB</a></li>
-    <li><a href="#本章动手练习">本章动手练习</a></li>
-  </ol>
-</nav>
-    </details>
-    
-            <div class="learning-chapter__content article-content">
-                <p>线上服务一旦出事，最忌讳两件事：一是还没拿到现场证据就匆忙重启，把唯一的堆栈和内存状态洗得干干净净；二是盲目改代码重新发版碰运气。</p>
-<p>把前四章涉及的 Linux 与 Windows 真实事故收拢到一起，你会发现绝大多数棘手故障都可以先靠症状快速分诊，再拿对应的一两个工具直接拿到铁证。</p>
-<h2 id="五类常见线上症状的分诊树">五类常见线上症状的分诊树</h2>
-<pre tabindex="0"><code class="language-mermaid" data-lang="mermaid">flowchart TD
+</button>
+<button class=learning-site-header__focus type=button data-learning-focus-toggle data-label-enter=专注 data-label-exit=退出专注 aria-pressed=false aria-label="切换专注阅读（快捷键 F）" title="切换专注阅读（快捷键 F）">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 011-1h4"/><path d="M20 9V5a1 1 0 00-1-1h-4"/><path d="M4 15v4a1 1 0 001 1h4"/><path d="M20 15v4a1 1 0 01-1 1h-4"/></svg>
+<span data-learning-focus-label>专注</span>
+</button><a class=learning-site-header__search href=/search/ aria-label=搜索 title=搜索>
+<svg class="ui-icon ui-icon--search" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 100 14 7 7 0 000-14z"/><path d="M20 20l-4.35-4.35"/></svg>
+</a><button class=learning-site-header__theme id=dark-mode-toggle data-theme-toggle type=button aria-label=切换深浅色模式>
+<svg class="ui-icon ui-icon--sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 100 8 4 4 0 000-8z"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.93 19.07l1.41-1.41"/><path d="M17.66 6.34l1.41-1.41"/></svg>
+<svg class="ui-icon ui-icon--moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5.0 019.5 4 8.5 8.5.0 1020 14.5z"/></svg>
+</button>
+<button class=site-header__menu-toggle type=button aria-controls=mobile-navigation aria-expanded=false aria-label=打开导航菜单 data-label-open=打开导航菜单 data-label-close=关闭导航菜单>
+<span aria-hidden=true></span>
+<span aria-hidden=true></span>
+<span aria-hidden=true></span></button></div></div><div class=learning-reading-progress data-learning-progress aria-hidden=true><span></span></div></header><div class=mobile-navigation id=mobile-navigation hidden><div class=mobile-navigation__backdrop data-mobile-menu-close></div><nav class=mobile-navigation__panel aria-label=导航><div class=mobile-navigation__search><form class=mobile-navigation__search-form action=/search/ method=get role=search><p class=mobile-navigation__search-field><label class=mobile-navigation__search-label for=mobile-navigation-search>搜索</label>
+<input id=mobile-navigation-search type=search name=keyword required placeholder=输入关键词... inputmode=search enterkeyhint=search autocomplete=off autocapitalize=off spellcheck=false></p><button type=submit title=搜索 aria-label=搜索>
+<svg class="ui-icon ui-icon--search" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4a7 7 0 100 14 7 7 0 000-14z"/><path d="M20 20l-4.35-4.35"/></svg></button></form></div><a class=learning-search-link href=/learning/#learning-search-keyword><svg class="ui-icon ui-icon--search-book" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17H6.5A2.5 2.5.0 014 19.5v-15A2.5 2.5.0 016.5 2H20v9"/><path d="M8.5 7h7"/><path d="M8.5 10.5H12"/><path d="M15.5 12a3.5 3.5.0 100 7 3.5 3.5.0 000-7z"/><path d="m18.2 18.2L21 21"/></svg>
+在学习区查找</a><div class=mobile-navigation__links><div class="mobile-navigation__group mobile-navigation__group--index" role=group aria-label=浏览><div class=mobile-navigation__group-label>浏览</div><div class=mobile-navigation__index><a href=/><svg class="ui-icon ui-icon--home" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg>
+<span class=mobile-navigation__label>首页</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a href=/archives/><svg class="ui-icon ui-icon--archive" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v4H4z"/><path d="M6 9v10h12V9"/><path d="M10 13h4"/></svg>
+<span class=mobile-navigation__label>归档</span>
+<span class=mobile-navigation__count>254 篇</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a href=/categories/><svg class="ui-icon ui-icon--category" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4z"/><path d="M13 4h7v7h-7z"/><path d="M4 13h7v7H4z"/><path d="M13 13h7v7h-7z"/></svg>
+<span class=mobile-navigation__label>分类</span>
+<span class=mobile-navigation__count>11 个分类</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a href=/tags/><svg class="ui-icon ui-icon--tag" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12V4h8l10 10-8 8z"/><path d="M7.5 7.5h.01"/></svg>
+<span class=mobile-navigation__label>标签</span>
+<span class=mobile-navigation__count>729 个标签</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg></a></div></div><div class="mobile-navigation__group mobile-navigation__group--areas" role=group aria-label=区域><div class=mobile-navigation__group-label>区域</div><div class=mobile-navigation__tiles><a class=mobile-navigation__area href=/learning/ aria-current=page><svg class="ui-icon ui-icon--book" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 7v14"/><path d="M3 18a1 1 0 01-1-1V6a1 1 0 011-1h7a3 3 0 013 3v13a3 3 0 00-3-3H3z"/><path d="M21 18a1 1 0 001-1V6a1 1 0 00-1-1h-7a3 3 0 00-3 3v13a3 3 0 013-3h7z"/></svg>
+<span class=mobile-navigation__label>学习区</span>
+<span class=mobile-navigation__count>5 个集合</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a class=mobile-navigation__area href=/projects/><svg class="ui-icon ui-icon--folder" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+<span class=mobile-navigation__label>项目</span>
+<span class=mobile-navigation__count>4 个项目</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a class=mobile-navigation__area href=/books/><svg class="ui-icon ui-icon--book-closed" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5.0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5.0 014 19.5v-15A2.5 2.5.0 016.5 2z"/></svg>
+<span class=mobile-navigation__label>书架</span>
+<span class=mobile-navigation__count>2 本</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg>
+</a><a class=mobile-navigation__area href=/devices/><svg class="ui-icon ui-icon--cpu" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h6v6H9z"/><path d="M4 4h16v16H4z"/><path d="M9 1v3"/><path d="M15 1v3"/><path d="M9 20v3"/><path d="M15 20v3"/><path d="M1 9h3"/><path d="M1 15h3"/><path d="M20 9h3"/><path d="M20 15h3"/></svg>
+<span class=mobile-navigation__label>设备</span>
+<svg class="ui-icon ui-icon--chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg></a></div></div><div class="mobile-navigation__group mobile-navigation__group--writing" role=group aria-label=写作><div class=mobile-navigation__group-label>写作</div><div class=mobile-navigation__split><a href=/writing/author/>作者写作</a>
+<a href=/writing/ai/>AI 写作</a></div></div><div class="mobile-navigation__group mobile-navigation__group--recent" role=group aria-label=最近更新><div class=mobile-navigation__group-label>最近更新</div><div class=mobile-navigation__recent><a href=/p/pag-history-portfolio-and-distressed-buyout-math/><span class=mobile-navigation__recent-date>12-25</span>
+<span class=mobile-navigation__recent-title><span class=title-balance>万达恒大雅居乐交出商业和物业之后太盟算的是一笔什么账</span></span>
+<span class=mobile-navigation__recent-arrow aria-hidden=true>→</span>
+</a><a href=/p/from-online-classes-to-100-dollar-ai-universities/><span class=mobile-navigation__recent-date>12-24</span>
+<span class=mobile-navigation__recent-title><span class=title-balance>从网课到百美元订阅名校为什么又把纸笔搬回了考场</span></span>
+<span class=mobile-navigation__recent-arrow aria-hidden=true>→</span>
+</a><a href=/p/astra-2026-year-end-letter/><span class=mobile-navigation__recent-date>12-23</span>
+<span class=mobile-navigation__recent-title>Astra 模型写给向叔的 2026 年末信</span>
+<span class=mobile-navigation__recent-arrow aria-hidden=true>→</span></a></div></div></div><div class=mobile-navigation__footer><a class=mobile-navigation__trash-link href=/trash/><svg class="ui-icon ui-icon--trash" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+废纸篓</a><div class=mobile-navigation__tools><div class=mobile-navigation__language><select aria-label=切换语言 onchange="window.location.href=this.selectedOptions[0].value"><option value=/learning/cpp-systems-debugging/05-production-diagnostics-playbook/ selected>中文</option><option value=/en/>English</option><option value=/ja/>日本語</option></select></div><button class=mobile-navigation__theme data-theme-toggle type=button hidden aria-label=切换深浅色模式 title=切换深浅色模式>
+<svg class="ui-icon ui-icon--sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 100 8 4 4 0 000-8z"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.93 19.07l1.41-1.41"/><path d="M17.66 6.34l1.41-1.41"/></svg>
+<svg class="ui-icon ui-icon--moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 14.5A8.5 8.5.0 019.5 4 8.5 8.5.0 1020 14.5z"/></svg></button></div></div></nav></div><main class=learning-main id=main-content tabindex=-1><div class=learning-doc-shell><div class=learning-navigation-backdrop data-learning-tree-close data-learning-tree-backdrop aria-hidden=true></div><aside class=learning-sidebar id=learning-course-navigation data-learning-tree-panel aria-label=目录><div class=learning-sidebar__mobile-heading><span class=learning-sidebar__eyebrow>目录</span>
+<button type=button class=learning-sidebar__close data-learning-tree-close aria-label=关闭目录>
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button></div><div class=learning-sidebar__heading><a href=/learning/cpp-systems-debugging/>C++ 底层原理、性能实测与排障实战</a>
+<span>课程已完结</span></div><div class=learning-sidebar__chapters>全部章节</div><ul class="learning-tree learning-tree--nested"><li class=learning-tree__item><a href=/learning/cpp-systems-debugging/01-memory-layout-and-wire-protocol/><span>内存布局、字节序与协议二进制边界</span></a></li><li class=learning-tree__item><a href=/learning/cpp-systems-debugging/02-lifetime-containers-and-ub/><span>生命周期、容器隐式行为与未定义行为</span></a></li><li class=learning-tree__item><a href=/learning/cpp-systems-debugging/03-concurrency-time-and-scheduling/><span>并发初始化、时钟语义与微秒级调度</span></a></li><li class=learning-tree__item><a href=/learning/cpp-systems-debugging/04-performance-benchmarks-and-hardware/><span>性能实测方法论：从语法抽象到硬件上限</span></a></li><li class="learning-tree__item is-current"><a href=/learning/cpp-systems-debugging/05-production-diagnostics-playbook/ aria-current=page><span>Linux 与 Windows 线上故障排障实战手册</span></a></li><li class=learning-tree__item><a href=/learning/cpp-systems-debugging/06-modern-cpp-debugging-and-architecture/><span>日常调试闭环与可维护的 C++ 模块组织</span></a></li></ul><div class=learning-sidebar__footer><a class=learning-search-link href=/learning/#learning-search-keyword><svg class="ui-icon ui-icon--search-book" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17H6.5A2.5 2.5.0 014 19.5v-15A2.5 2.5.0 016.5 2H20v9"/><path d="M8.5 7h7"/><path d="M8.5 10.5H12"/><path d="M15.5 12a3.5 3.5.0 100 7 3.5 3.5.0 000-7z"/><path d="m18.2 18.2L21 21"/></svg>
+在学习区查找</a></div></aside><article class=learning-chapter data-learning-content data-learning-course=/learning/cpp-systems-debugging/ data-learning-path=/learning/cpp-systems-debugging/05-production-diagnostics-playbook/><header class=learning-chapter__header><p class=learning-chapter__eyebrow>最后更新 <time datetime=2026-12-27>2026年12月27日</time></p><h1>Linux 与 Windows 线上故障排障实战手册</h1><p class=learning-chapter__description>把 pstack 查假死、tcpdump 分段抓包、不可信 Core Dump 反推与 ChkMatch 对齐 PDB 串成一套先分诊再动手的现场手册。</p><div class=learning-chapter__meta><a href=/learning/cpp-systems-debugging/>C++ 底层原理、性能实测与排障实战</a>
+<time datetime=2026-12-27 aria-label="最后更新 2026-12-27">2026年12月27日</time></div></header><details class=learning-inline-outline><summary>本文目录</summary><nav id=learning-outline-inline><ol><li><a href=#五类常见线上症状的分诊树>五类常见线上症状的分诊树</a></li><li><a href=#linux-现场三板斧pstacktcpdump-与辨识损坏堆栈>Linux 现场三板斧：<code>pstack</code>、<code>tcpdump</code> 与辨识损坏堆栈</a><ol><li><a href=#1-进程假死或严重卡顿先留两三份-pstack-快照>1. 进程假死或严重卡顿：先留两三份 <code>pstack</code> 快照</a></li><li><a href=#2-跨机通讯与耗时异常分段-tcpdump-别凭嘴争论>2. 跨机通讯与耗时异常：分段 <code>tcpdump</code> 别凭嘴争论</a></li><li><a href=#3-core-dump-出现-0--in--不要顺着假栈硬猜>3. Core Dump 出现 <code>#0 ... in ?? ()</code>：不要顺着假栈硬猜</a></li></ol></li><li><a href=#windows-线上-dump-缺符号用-chkmatch-强行对齐-pdb>Windows 线上 Dump 缺符号：用 <code>ChkMatch</code> 强行对齐 PDB</a></li><li><a href=#本章动手练习>本章动手练习</a></li></ol></nav></details><div class="learning-chapter__content article-content"><p>线上服务一旦出事，最忌讳两件事：一是还没拿到现场证据就匆忙重启，把唯一的堆栈和内存状态洗得干干净净；二是盲目改代码重新发版碰运气。</p><p>把前四章涉及的 Linux 与 Windows 真实事故收拢到一起，你会发现绝大多数棘手故障都可以先靠症状快速分诊，再拿对应的一两个工具直接拿到铁证。</p><h2 id=五类常见线上症状的分诊树>五类常见线上症状的分诊树</h2><pre tabindex=0><code class=language-mermaid data-lang=mermaid>flowchart TD
   accTitle: C++ 线上五类典型症状排障分诊树
   accDescr: 按进程假死、跨机耗时异常、Release 崩溃栈帧损坏、容器命中串号、Windows dump 无符号五类现象对应首选定位工具。
   S[&#34;收到线上异常告警&#34;] --&gt; C{&#34;先看第一现场症状&#34;}
@@ -429,190 +79,31 @@
   C --&gt;|Release 崩且 bt 显示 ?? ()| T3[&#34;反查被屏蔽的 -Wreturn-type 等 UB 警告&lt;br/&gt;核对静态库 .a 与头文件 ABI 版本&#34;]:::note
   C --&gt;|容器查得到 key 但字段错乱| T4[&#34;埋身份 assert 排除容器损坏&lt;br/&gt;测试环境开 ASan/UBSan 查悬空引用&#34;]
   C --&gt;|Windows dump 报无匹配符号| T5[&#34;拉同源码重编后用 ChkMatch 校/对齐签名&lt;br/&gt;或 WinDbg .reload /f /i 强载&#34;]
-</code></pre><h2 id="linux-现场三板斧pstacktcpdump-与辨识损坏堆栈">Linux 现场三板斧：<wbr><code>pstack</code>、<code>tcpdump</code> 与辨识损坏堆栈</h2>
-<h3 id="1-进程假死或严重卡顿先留两三份-pstack-快照">1. 进程假死或严重卡顿：<wbr>先留两三份 <code>pstack</code> 快照</h3>
-<p><a class="link" href="/p/pstack-troubleshooting-process-hangs/" >《pstack排查进程假死》</a> 演示了最快的无侵入现场取证办法：风控子服务没有退出，但所有请求全部超时。先 <code>ps</code> 拿到进程 PID，连续间隔几秒执行两三次 <code>pstack &lt;PID&gt;</code>（随 <code>gdb</code> 附带安装），把所有线程当时的调用栈完整导出来。</p>
-<p>在那个案例里，一次输出就把真相摆上了桌：<code>Thread 1</code> 阻塞在 <code>std::thread::join()</code>（<code>__pthread_timedjoin_ex</code>），而 <code>Thread 2</code> 死死停在 <code>infiniteLoop()</code> 内部的死循环里。第四章提到的日志字符串拼接卡顿，同样是用 <code>pstack</code> 连抓几份栈，发现日志线程每次都停在 <code>std::string</code> 拷贝和内存分配上，瞬间锁定热点。</p>
-<h3 id="2-跨机通讯与耗时异常分段-tcpdump-别凭嘴争论">2. 跨机通讯与耗时异常：<wbr>分段 <code>tcpdump</code> 别凭嘴争论</h3>
-<p>当上下游互相怀疑“是不是你那边发错了”时，抓包是最省口舌的裁判。参考<a class="link" href="/p/cross-machine-computation-time-difference/" >《跨机器计算时间差》</a> 的现场命令，在本机和代理节点分别抓包落盘，再拉回本地用 Wireshark 核对源 IP 和载荷字节：</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">sudo tcpdump -nni any -B <span class="m">4096</span> -s <span class="m">0</span> -w tmp.pcap port <span class="m">13100</span>
-</span></span></code></pre></div><p>其中 <code>-nn</code> 禁用域名和端口解析避免抓包丢包，<code>-B 4096</code> 调大缓冲区，<code>-s 0</code> 保留完整包体不截断。</p>
-<h3 id="3-core-dump-出现-0--in--不要顺着假栈硬猜">3. Core Dump 出现 <code>#0 ... in ?? ()</code>：<wbr>不要顺着假栈硬猜</h3>
-<p>第二章的 GCC 8.5 缺 <code>return</code> 崩溃，以及第一章的静态库 <code>.a</code> 头文件布局错位，都有一个共同特征：<strong><code>gdb bt</code> 打出的崩溃栈已经损坏，地址落在了 <code>?? ()</code> 甚至毫不相干的函数里</strong>。遇到不可信堆栈时，立刻把思路从“看崩在谁头上”切换到“找谁踩坏了栈帧或触发了优化 UB”——优先核对三件事：近期升级的编译器与被屏蔽警告、所有静态/动态库与头文件构建版本是否一致、以及用 ASan/UBSan 复现同路径输入。</p>
-<h2 id="windows-线上-dump-缺符号用-chkmatch-强行对齐-pdb">Windows 线上 Dump 缺符号：<wbr>用 <code>ChkMatch</code> 强行对齐 PDB</h2>
-<p>在 Windows 上维护原生 C++ 服务，最让人崩溃的瞬间莫过于拿到了一份线上 <code>.dmp</code> 崩溃转储，结果发布流水线忘了归档那一次构建的 <code>.pdb</code> 符号文件。即使你从 Git 切回完全相同的 commit 重新编译一份 PDB，Visual Studio 打开 dump 时仍然会拒绝加载——因为每次编译生成的 CodeView RSDS <code>Signature</code> GUID 都不一样。</p>
-<p><a class="link" href="/p/visual-studio-load-unmatched-pdb/" >《visual studio 加载“不配套”的 pdb 文件》</a> 给出了两条救急通道：</p>
-<ul>
-<li><strong>WinDbg 通道</strong>：在确认源码与编译选项一致的前提下，使用 <code>.reload /f /i</code> 忽略签名校验强制加载符号。</li>
-<li><strong>Visual Studio + <code>ChkMatch</code> 通道</strong>：先对比签名差异，再用 <code>ChkMatch</code> 将重编 PDB 的签名元数据同步成与线上可执行文件一致，随后 VS 就能正常挂接并展开调用栈与局部变量。</li>
-</ul>
-<section class="rich-widget rich-workflow" aria-labelledby="workflow-9d598b595876f6ca305c2ca7ac1e0091-3-title">
-    <header class="rich-workflow__header">
-        <div class="rich-workflow__heading">
-            <h3 id="workflow-9d598b595876f6ca305c2ca7ac1e0091-3-title">Windows 无归档符号 Dump 应急恢复流程</h3>
-            <p>ChkMatch 对齐 PDB · 教学演示快照</p>
-        </div>
-        <span class="rich-workflow__status rich-workflow__status--success">已完成</span>
-    </header>
-    <dl class="rich-workflow__metrics">
-        <div><dt>步骤总数</dt><dd>5 步</dd></div>
-        <div><dt>核心工具</dt><dd>ChkMatch</dd></div>
-        <div><dt>前置约束</dt><dd>同源码同编译选项</dd></div>
-    </dl>
-    <div class="rich-workflow__progress">
-        <div class="rich-workflow__progress-heading">
-            <span>符号还原验证</span>
-            <span>100.0%</span>
-        </div>
-        <div class="rich-workflow__track" role="progressbar" aria-label="符号还原验证" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
-            <span style="width: 100%;"></span>
-        </div>
-        <div class="rich-workflow__progress-meta">
-            <span>当前阶段：Visual Studio 已展开线上调用栈</span><span>Windows · 仅限应急，治本靠 CI 归档</span>
-        </div>
-    </div>
-    <div class="rich-workflow__tasks">
-        <h4>任务流水</h4>
-        <ol>
-            <li data-state="done">
-                <span class="rich-workflow__indicator" aria-hidden="true"></span>
-                <span class="rich-workflow__step-label">保留线上 .dmp 与同版本 .exe 二进制现场</span>
-                <span class="rich-workflow__step-status">已完成</span>
-            </li>
-            <li data-state="done">
-                <span class="rich-workflow__indicator" aria-hidden="true"></span>
-                <span class="rich-workflow__step-label">按线上 commit 与原 Release 参数重编本地 .pdb</span>
-                <span class="rich-workflow__step-status">已完成</span>
-            </li>
-            <li data-state="done">
-                <span class="rich-workflow__indicator" aria-hidden="true"></span>
-                <span class="rich-workflow__step-label">执行 chkmatch -c 确认 RSDS Signature GUID 差异</span>
-                <span class="rich-workflow__step-status">已完成</span>
-            </li>
-            <li data-state="done">
-                <span class="rich-workflow__indicator" aria-hidden="true"></span>
-                <span class="rich-workflow__step-label">执行 chkmatch -m 同步 PDB 签名元数据</span>
-                <span class="rich-workflow__step-status">已完成</span>
-            </li>
-            <li data-state="done">
-                <span class="rich-workflow__indicator" aria-hidden="true"></span>
-                <span class="rich-workflow__step-label">在 VS 加载 .dmp 核对栈帧与关键上下文合理性</span>
-                <span class="rich-workflow__step-status">已完成</span>
-            </li>
-        </ol>
-    </div>
-    <p class="rich-workflow__note">教学演示快照（整理自《visual studio 加载“不配套”的 pdb 文件》），非实时故障记录；若源码或编译选项有差异，符号行号将失真。</p>
-</section>
-<aside class="rich-callout rich-callout--warning">
-    <strong>强行匹配 PDB 的前提边界</strong>
-    <p><code>chkmatch -m</code> 只修改 PDB 里的签名元数据，<strong>绝不会凭空修正代码偏移</strong>。如果重编时用的源码版本、编译器版本、宏定义或优化选项与线上二进制有哪怕一点不同，挂出来的行号和变量名都会错位误导你。长期治本的办法只有一个：<strong>CI 每次发布 Release 二进制时，同步把对应 <code>.pdb</code>（Linux 则是带调试信息的 unstripped 二进制或分离 <code>.debug</code> 符号）归档进符号库。</strong></p>
-
-</aside>
-
-<details class="rich-details rich-details--prose">
-    <summary>现场排障高频命令速查</summary>
-    <div><ul>
-<li><strong>Linux 查全线程栈（不杀进程）</strong>：<code>pstack &lt;PID&gt; &gt; stack_$(date +%H%M%S).txt</code></li>
-<li><strong>Linux 完整抓包落盘</strong>：<code>sudo tcpdump -nni any -B 4096 -s 0 -w tmp.pcap port &lt;PORT&gt;</code></li>
-<li><strong>Linux 解读 Core Dump</strong>：<code>gdb ./app core.&lt;PID&gt;</code>，进入后执行 <code>thread apply all bt</code></li>
-<li><strong>Windows 核对 EXE 与 PDB 签名</strong>：<code>chkmatch -c app.exe app.pdb</code></li>
-<li><strong>Windows 同步 PDB 签名（源码与编译选项须完全一致）</strong>：<code>chkmatch -m app.exe app.pdb</code></li>
-<li><strong>WinDbg 忽略签名强载符号</strong>：<code>.reload /f /i</code></li>
-</ul>
-</div>
-</details>
-
-<h2 id="本章动手练习">本章动手练习</h2>
-<ol>
-<li>在一台 Linux 测试环境里写一个 15 行的双线程死循环/互等小程序，不借助 IDE，只用 <code>ps</code> 和 <code>pstack &lt;PID&gt;</code> 在 1 分钟内定位出卡死线程和具体函数名。</li>
-<li>检查你当前项目的发布流水线：确认线上每一版 Release 可执行文件对应的调试符号（<code>.pdb</code> 或 Linux 调试符号文件）是否随版本号一起归档保存，而不是发完包就被构建机清空。</li>
-</ol>
-
-            </div>
-
-            
-            
-
-            
-                <nav class="learning-chapter-nav" aria-label="章节导航">
-                    <a class="learning-chapter-nav__previous" href="/learning/cpp-systems-debugging/04-performance-benchmarks-and-hardware/"><span>上一章</span><strong>← 性能实测方法论：从语法抽象到硬件上限</strong></a>
-                    <a class="learning-chapter-nav__next" href="/learning/cpp-systems-debugging/06-modern-cpp-debugging-and-architecture/"><span>下一章</span><strong>日常调试闭环与可维护的 C&#43;&#43; 模块组织 →</strong></a>
-                    
-                </nav>
-            
-        </article>
-        
-    <aside class="learning-page-outline" data-learning-outline aria-label="本页大纲">
-        <p>本文目录</p>
-        <nav id="learning-outline-desktop">
-  <ol>
-    <li><a href="#五类常见线上症状的分诊树">五类常见线上症状的分诊树</a></li>
-    <li><a href="#linux-现场三板斧pstacktcpdump-与辨识损坏堆栈">Linux 现场三板斧：<code>pstack</code>、<code>tcpdump</code> 与辨识损坏堆栈</a>
-      <ol>
-        <li><a href="#1-进程假死或严重卡顿先留两三份-pstack-快照">1. 进程假死或严重卡顿：先留两三份 <code>pstack</code> 快照</a></li>
-        <li><a href="#2-跨机通讯与耗时异常分段-tcpdump-别凭嘴争论">2. 跨机通讯与耗时异常：分段 <code>tcpdump</code> 别凭嘴争论</a></li>
-        <li><a href="#3-core-dump-出现-0--in--不要顺着假栈硬猜">3. Core Dump 出现 <code>#0 ... in ?? ()</code>：不要顺着假栈硬猜</a></li>
-      </ol>
-    </li>
-    <li><a href="#windows-线上-dump-缺符号用-chkmatch-强行对齐-pdb">Windows 线上 Dump 缺符号：用 <code>ChkMatch</code> 强行对齐 PDB</a></li>
-    <li><a href="#本章动手练习">本章动手练习</a></li>
-  </ol>
-</nav>
-    </aside>
-    
-    </div>
-
-    <script src="/ts/learning-navigation.0f692d0c940380a3e4a838bff900ffe13a0311bdd06919acab36e8f50b1e7a81.js" integrity="sha256-D2ktDJQDgKPkqDi/&#43;QD/4ToDEb3QaRmsqzbo9QseeoE=" defer></script>
-
-</main>
-    <span hidden data-mermaid-runtime="/ts/mermaid-render.36c5997a2146ea20ff52d5244dd8a64e4880c9656860ff63ec26fe84b461c24d.js"></span><script src="/ts/diagram-viewer.21078f6815de61bbb6ecd936514f403cb1adfcf0a3f6786bf06631f0e201bc1f.js" integrity="sha256-IQePaBXeYbu27Nk2UU9APLGt/PCj9nhr8GYx8OIBvB8=" defer></script>
-<button
-    class="back-to-top"
-    type="button"
-    data-back-to-top
-    aria-label="回到顶部"
-    title="回到顶部"
-    hidden
-><svg class="ui-icon ui-icon--up" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
-
-</button>
-<footer class="site-footer">
-    <nav class="site-footer__nav" aria-label="导航">
-        <a href="/">首页</a>
-        <a href="/archives/">归档</a>
-        <a href="/categories/">分类</a>
-        <a href="/tags/">标签</a>
-        <a href="/search/">搜索</a>
-        <a href="/learning/">学习区</a>
-        <a href="/projects/">项目</a>
-        <a href="/books/">书架</a>
-        <a href="/devices/">设备</a>
-    </nav>
-
-    <section class="copyright">
-        &copy;
-        
-            2019 -
-        
-        2026 向叔记事簿
-    </section>
-
-    <section class="powerby">
-        
-            金融IT程序员的瞎折腾、日常生活的碎碎念 <br/>
-        使用 <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> 构建 <br />
-        主题 <b><a href="https://github.com/CaiJimmy/hugo-theme-stack" target="_blank" rel="noopener" data-version="3.30.0">Stack</a></b> 由 <a href="https://jimmycai.com" target="_blank" rel="noopener">Jimmy</a> 设计
-    </section>
-</footer>
-<script type="text/javascript" src="/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js" integrity="sha256-&#43;yj9fWoZXct3dFZpMIHX38N12he8VuTIGJ8cr2mBL50=" defer></script>
-
-<script src="/ts/site-shell.4031da190e3d2dfccd9d32788abd1e9d7fc41e2f28aded09c552e0af1f589242.js" integrity="sha256-QDHaGQ49LfzNnTJ4ir0enX/EHi8ore0JxVLgrx9YkkI=" defer></script>
-<template data-ui-icon="copy"><svg class="ui-icon ui-icon--copy" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"></path><path d="M5 15H4V4h11v1"></path></svg>
-</template>
-<template data-ui-icon="check"><svg class="ui-icon ui-icon--check" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 13l4 4 10-10"></path></svg>
-</template>
-<template data-ui-icon="wrap"><svg class="ui-icon ui-icon--wrap" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"></path><path d="M4 12h12a3 3 0 0 1 0 6h-2"></path><path d="M4 18h8"></path><path d="m8 15-3 3 3 3"></path></svg>
-</template>
-<script src="/ts/code-blocks.dbba04541b66fe8e6e2fedfeb7f25a6a6e0ab576c4944d7cbcc9e10af294b2af.js" integrity="sha256-27oEVBtm/o5uL&#43;3&#43;t/Jaam4KtXbElE18vMnhCvKUsq8=" defer></script>
-</body>
-</html>
+</code></pre><h2 id=linux-现场三板斧pstacktcpdump-与辨识损坏堆栈>Linux 现场三板斧：<wbr><code>pstack</code>、<code>tcpdump</code> 与辨识损坏堆栈</h2><h3 id=1-进程假死或严重卡顿先留两三份-pstack-快照>1. 进程假死或严重卡顿：<wbr>先留两三份 <code>pstack</code> 快照</h3><p><a class=link href=/p/pstack-troubleshooting-process-hangs/>《pstack排查进程假死》</a> 演示了最快的无侵入现场取证办法：风控子服务没有退出，但所有请求全部超时。先 <code>ps</code> 拿到进程 PID，连续间隔几秒执行两三次 <code>pstack &lt;PID></code>（随 <code>gdb</code> 附带安装），把所有线程当时的调用栈完整导出来。</p><p>在那个案例里，一次输出就把真相摆上了桌：<code>Thread 1</code> 阻塞在 <code>std::thread::join()</code>（<code>__pthread_timedjoin_ex</code>），而 <code>Thread 2</code> 死死停在 <code>infiniteLoop()</code> 内部的死循环里。第四章提到的日志字符串拼接卡顿，同样是用 <code>pstack</code> 连抓几份栈，发现日志线程每次都停在 <code>std::string</code> 拷贝和内存分配上，瞬间锁定热点。</p><h3 id=2-跨机通讯与耗时异常分段-tcpdump-别凭嘴争论>2. 跨机通讯与耗时异常：<wbr>分段 <code>tcpdump</code> 别凭嘴争论</h3><p>当上下游互相怀疑“是不是你那边发错了”时，抓包是最省口舌的裁判。参考<a class=link href=/p/cross-machine-computation-time-difference/>《跨机器计算时间差》</a> 的现场命令，在本机和代理节点分别抓包落盘，再拉回本地用 Wireshark 核对源 IP 和载荷字节：</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>sudo tcpdump -nni any -B <span class=m>4096</span> -s <span class=m>0</span> -w tmp.pcap port <span class=m>13100</span>
+</span></span></code></pre></div><p>其中 <code>-nn</code> 禁用域名和端口解析避免抓包丢包，<code>-B 4096</code> 调大缓冲区，<code>-s 0</code> 保留完整包体不截断。</p><h3 id=3-core-dump-出现-0--in--不要顺着假栈硬猜>3. Core Dump 出现 <code>#0 ... in ?? ()</code>：<wbr>不要顺着假栈硬猜</h3><p>第二章的 GCC 8.5 缺 <code>return</code> 崩溃，以及第一章的静态库 <code>.a</code> 头文件布局错位，都有一个共同特征：<strong><code>gdb bt</code> 打出的崩溃栈已经损坏，地址落在了 <code>?? ()</code> 甚至毫不相干的函数里</strong>。遇到不可信堆栈时，立刻把思路从“看崩在谁头上”切换到“找谁踩坏了栈帧或触发了优化 UB”——优先核对三件事：近期升级的编译器与被屏蔽警告、所有静态/动态库与头文件构建版本是否一致、以及用 ASan/UBSan 复现同路径输入。</p><h2 id=windows-线上-dump-缺符号用-chkmatch-强行对齐-pdb>Windows 线上 Dump 缺符号：<wbr>用 <code>ChkMatch</code> 强行对齐 PDB</h2><p>在 Windows 上维护原生 C++ 服务，最让人崩溃的瞬间莫过于拿到了一份线上 <code>.dmp</code> 崩溃转储，结果发布流水线忘了归档那一次构建的 <code>.pdb</code> 符号文件。即使你从 Git 切回完全相同的 commit 重新编译一份 PDB，Visual Studio 打开 dump 时仍然会拒绝加载——因为每次编译生成的 CodeView RSDS <code>Signature</code> GUID 都不一样。</p><p><a class=link href=/p/visual-studio-load-unmatched-pdb/>《visual studio 加载“不配套”的 pdb 文件》</a> 给出了两条救急通道：</p><ul><li><strong>WinDbg 通道</strong>：在确认源码与编译选项一致的前提下，使用 <code>.reload /f /i</code> 忽略签名校验强制加载符号。</li><li><strong>Visual Studio + <code>ChkMatch</code> 通道</strong>：先对比签名差异，再用 <code>ChkMatch</code> 将重编 PDB 的签名元数据同步成与线上可执行文件一致，随后 VS 就能正常挂接并展开调用栈与局部变量。</li></ul><section class="rich-widget rich-workflow" aria-labelledby=workflow-9d598b595876f6ca305c2ca7ac1e0091-3-title><header class=rich-workflow__header><div class=rich-workflow__heading><h3 id=workflow-9d598b595876f6ca305c2ca7ac1e0091-3-title>Windows 无归档符号 Dump 应急恢复流程</h3><p>ChkMatch 对齐 PDB · 教学演示快照</p></div><span class="rich-workflow__status rich-workflow__status--success">已完成</span></header><dl class=rich-workflow__metrics><div><dt>步骤总数</dt><dd>5 步</dd></div><div><dt>核心工具</dt><dd>ChkMatch</dd></div><div><dt>前置约束</dt><dd>同源码同编译选项</dd></div></dl><div class=rich-workflow__progress><div class=rich-workflow__progress-heading><span>符号还原验证</span>
+<span>100.0%</span></div><div class=rich-workflow__track role=progressbar aria-label=符号还原验证 aria-valuemin=0 aria-valuemax=100 aria-valuenow=100><span style=width:100%></span></div><div class=rich-workflow__progress-meta><span>当前阶段：Visual Studio 已展开线上调用栈</span><span>Windows · 仅限应急，治本靠 CI 归档</span></div></div><div class=rich-workflow__tasks><h4>任务流水</h4><ol><li data-state=done><span class=rich-workflow__indicator aria-hidden=true></span>
+<span class=rich-workflow__step-label>保留线上 .dmp 与同版本 .exe 二进制现场</span>
+<span class=rich-workflow__step-status>已完成</span></li><li data-state=done><span class=rich-workflow__indicator aria-hidden=true></span>
+<span class=rich-workflow__step-label>按线上 commit 与原 Release 参数重编本地 .pdb</span>
+<span class=rich-workflow__step-status>已完成</span></li><li data-state=done><span class=rich-workflow__indicator aria-hidden=true></span>
+<span class=rich-workflow__step-label>执行 chkmatch -c 确认 RSDS Signature GUID 差异</span>
+<span class=rich-workflow__step-status>已完成</span></li><li data-state=done><span class=rich-workflow__indicator aria-hidden=true></span>
+<span class=rich-workflow__step-label>执行 chkmatch -m 同步 PDB 签名元数据</span>
+<span class=rich-workflow__step-status>已完成</span></li><li data-state=done><span class=rich-workflow__indicator aria-hidden=true></span>
+<span class=rich-workflow__step-label>在 VS 加载 .dmp 核对栈帧与关键上下文合理性</span>
+<span class=rich-workflow__step-status>已完成</span></li></ol></div><p class=rich-workflow__note>教学演示快照（整理自《visual studio 加载“不配套”的 pdb 文件》），非实时故障记录；若源码或编译选项有差异，符号行号将失真。</p></section><aside class="rich-callout rich-callout--warning"><strong>强行匹配 PDB 的前提边界</strong><p><code>chkmatch -m</code> 只修改 PDB 里的签名元数据，<strong>绝不会凭空修正代码偏移</strong>。如果重编时用的源码版本、编译器版本、宏定义或优化选项与线上二进制有哪怕一点不同，挂出来的行号和变量名都会错位误导你。长期治本的办法只有一个：<strong>CI 每次发布 Release 二进制时，同步把对应 <code>.pdb</code>（Linux 则是带调试信息的 unstripped 二进制或分离 <code>.debug</code> 符号）归档进符号库。</strong></p></aside><details class="rich-details rich-details--prose"><summary>现场排障高频命令速查</summary><div><ul><li><strong>Linux 查全线程栈（不杀进程）</strong>：<code>pstack &lt;PID> > stack_$(date +%H%M%S).txt</code></li><li><strong>Linux 完整抓包落盘</strong>：<code>sudo tcpdump -nni any -B 4096 -s 0 -w tmp.pcap port &lt;PORT></code></li><li><strong>Linux 解读 Core Dump</strong>：<code>gdb ./app core.&lt;PID></code>，进入后执行 <code>thread apply all bt</code></li><li><strong>Windows 核对 EXE 与 PDB 签名</strong>：<code>chkmatch -c app.exe app.pdb</code></li><li><strong>Windows 同步 PDB 签名（源码与编译选项须完全一致）</strong>：<code>chkmatch -m app.exe app.pdb</code></li><li><strong>WinDbg 忽略签名强载符号</strong>：<code>.reload /f /i</code></li></ul></div></details><h2 id=本章动手练习>本章动手练习</h2><ol><li>在一台 Linux 测试环境里写一个 15 行的双线程死循环/互等小程序，不借助 IDE，只用 <code>ps</code> 和 <code>pstack &lt;PID></code> 在 1 分钟内定位出卡死线程和具体函数名。</li><li>检查你当前项目的发布流水线：确认线上每一版 Release 可执行文件对应的调试符号（<code>.pdb</code> 或 Linux 调试符号文件）是否随版本号一起归档保存，而不是发完包就被构建机清空。</li></ol></div><nav class=learning-chapter-nav aria-label=章节导航><a class=learning-chapter-nav__previous href=/learning/cpp-systems-debugging/04-performance-benchmarks-and-hardware/><span>上一章</span><strong>← 性能实测方法论：从语法抽象到硬件上限</strong></a>
+<a class=learning-chapter-nav__next href=/learning/cpp-systems-debugging/06-modern-cpp-debugging-and-architecture/><span>下一章</span><strong>日常调试闭环与可维护的 C++ 模块组织 →</strong></a></nav></article><aside class=learning-page-outline data-learning-outline aria-label=本页大纲><p>本文目录</p><nav id=learning-outline-desktop><ol><li><a href=#五类常见线上症状的分诊树>五类常见线上症状的分诊树</a></li><li><a href=#linux-现场三板斧pstacktcpdump-与辨识损坏堆栈>Linux 现场三板斧：<code>pstack</code>、<code>tcpdump</code> 与辨识损坏堆栈</a><ol><li><a href=#1-进程假死或严重卡顿先留两三份-pstack-快照>1. 进程假死或严重卡顿：先留两三份 <code>pstack</code> 快照</a></li><li><a href=#2-跨机通讯与耗时异常分段-tcpdump-别凭嘴争论>2. 跨机通讯与耗时异常：分段 <code>tcpdump</code> 别凭嘴争论</a></li><li><a href=#3-core-dump-出现-0--in--不要顺着假栈硬猜>3. Core Dump 出现 <code>#0 ... in ?? ()</code>：不要顺着假栈硬猜</a></li></ol></li><li><a href=#windows-线上-dump-缺符号用-chkmatch-强行对齐-pdb>Windows 线上 Dump 缺符号：用 <code>ChkMatch</code> 强行对齐 PDB</a></li><li><a href=#本章动手练习>本章动手练习</a></li></ol></nav></aside></div><script src=/ts/learning-navigation.0f692d0c940380a3e4a838bff900ffe13a0311bdd06919acab36e8f50b1e7a81.js integrity="sha256-D2ktDJQDgKPkqDi/+QD/4ToDEb3QaRmsqzbo9QseeoE=" defer></script></main><span hidden data-mermaid-runtime=/ts/mermaid-render.36c5997a2146ea20ff52d5244dd8a64e4880c9656860ff63ec26fe84b461c24d.js></span><script src=/ts/diagram-viewer.21078f6815de61bbb6ecd936514f403cb1adfcf0a3f6786bf06631f0e201bc1f.js integrity="sha256-IQePaBXeYbu27Nk2UU9APLGt/PCj9nhr8GYx8OIBvB8=" defer></script>
+<button class=back-to-top type=button data-back-to-top aria-label=回到顶部 title=回到顶部 hidden><svg class="ui-icon ui-icon--up" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button><footer class=site-footer><nav class=site-footer__nav aria-label=导航><a href=/>首页</a>
+<a href=/archives/>归档</a>
+<a href=/categories/>分类</a>
+<a href=/tags/>标签</a>
+<a href=/search/>搜索</a>
+<a href=/learning/>学习区</a>
+<a href=/projects/>项目</a>
+<a href=/books/>书架</a>
+<a href=/devices/>设备</a></nav><section class=copyright>&copy;
+2019 -
+2026 向叔记事簿</section><section class=powerby>金融IT程序员的瞎折腾、日常生活的碎碎念<br>使用 <a href=https://gohugo.io/ target=_blank rel=noopener>Hugo</a> 构建<br>主题 <b><a href=https://github.com/CaiJimmy/hugo-theme-stack target=_blank rel=noopener data-version=3.30.0>Stack</a></b> 由 <a href=https://jimmycai.com target=_blank rel=noopener>Jimmy</a> 设计</section></footer><script type=text/javascript src=/ts/main.fb28fd7d6a195dcb777456693081d7dfc375da17bc56e4c8189f1caf69812f9d.js integrity="sha256-+yj9fWoZXct3dFZpMIHX38N12he8VuTIGJ8cr2mBL50=" defer></script><script src=/ts/site-shell.4031da190e3d2dfccd9d32788abd1e9d7fc41e2f28aded09c552e0af1f589242.js integrity="sha256-QDHaGQ49LfzNnTJ4ir0enX/EHi8ore0JxVLgrx9YkkI=" defer></script><template data-ui-icon=copy><svg class="ui-icon ui-icon--copy" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9z"/><path d="M5 15H4V4h11v1"/></svg>
+</template><template data-ui-icon=check><svg class="ui-icon ui-icon--check" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 13l4 4L19 7"/></svg>
+</template><template data-ui-icon=wrap><svg class="ui-icon ui-icon--wrap" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16"/><path d="M4 12h12a3 3 0 010 6h-2"/><path d="M4 18h8"/><path d="m8 15-3 3 3 3"/></svg>
+</template><script src=/ts/code-blocks.dbba04541b66fe8e6e2fedfeb7f25a6a6e0ab576c4944d7cbcc9e10af294b2af.js integrity="sha256-27oEVBtm/o5uL+3+t/Jaam4KtXbElE18vMnhCvKUsq8=" defer></script></body></html>
