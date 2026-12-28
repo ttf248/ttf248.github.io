@@ -43,32 +43,43 @@
       --bad: #f87171;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 14px/1.6 system-ui, -apple-system, sans-serif; }
-    h1 { margin: 0 0 6px; font-size: 17px; }
-    .hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    body { margin: 0; padding: 14px 16px 16px; background: var(--bg); color: var(--fg); font: 14px/1.6 system-ui, -apple-system, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 17px; }
+    .hint { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
     .tab {
-      min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px;
+      min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px;
       background: var(--soft); color: var(--fg); font: inherit; cursor: pointer;
     }
     .tab[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
-    .panel { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--soft); }
-    .panel h2 { margin: 0 0 8px; font-size: 14px; }
-    .item { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; cursor: pointer; }
-    .item input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
-    .bar-wrap { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; margin: 8px 0; }
+    /* 顶部紧凑状态条：窄屏吸顶，勾选清单时无需滚到底即可看到实时分数与风险变化 */
+    .status-strip {
+      position: sticky; top: 0; z-index: 2;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+      padding: 8px 12px; margin-bottom: 10px;
+      border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+    }
+    .score { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 0; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid currentColor; }
+    .bar-wrap { flex: 1 1 120px; height: 8px; background: var(--line); border-radius: 999px; overflow: hidden; }
     .bar { height: 100%; width: 20%; background: var(--bad); transition: width .2s ease; }
-    .score { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 0; }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid currentColor; margin-top: 4px; }
+    @media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
     .ok { color: var(--ok); }
     .warn { color: var(--warn); }
     .bad { color: var(--bad); }
-    ul { margin: 8px 0 0; padding-left: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .panel { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--soft); }
+    .panel h2 { margin: 0 0 8px; font-size: 14px; }
+    .item { display: flex; align-items: flex-start; gap: 8px; min-height: 36px; padding: 3px 0; margin: 4px 0; cursor: pointer; }
+    .item input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+    .req-tag { font-size: 11px; color: var(--accent); font-weight: 600; margin-left: 4px; }
+    .summary { margin: 0 0 6px; }
+    .gap-heading { margin: 8px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+    ul { margin: 0; padding-left: 18px; }
     li { margin: 4px 0; }
     .actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
     button.action {
-      min-height: 36px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+      min-height: 44px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px;
       background: var(--bg); color: var(--fg); font: inherit; cursor: pointer;
     }
     :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -77,7 +88,7 @@
 </head>
 <body>
   <h1>需求规格诊断器</h1>
-  <p class="hint">按任务类型勾选你提供给 Agent 的约束项，观察搜索空间收敛情况（教学权重模型，非实测准确率）。</p>
+  <p class="hint">按任务类型勾选你提供给 Agent 的约束项，观察核心必选项、得分与返工风险变化（教学权重模型，非实测准确率）。</p>
 
   <div id="app" hidden>
     <div class="tabs" role="group" aria-label="选择任务场景">
@@ -86,23 +97,27 @@
       <button type="button" class="tab" data-scene="unknown" aria-pressed="false">陌生技术栈选型</button>
     </div>
 
+    <div class="status-strip" role="status" aria-live="polite" aria-atomic="true">
+      <p class="score" id="score-text">20 / 100</p>
+      <span class="badge bad" id="risk-badge">高返工风险</span>
+      <div class="bar-wrap" aria-hidden="true"><div class="bar" id="score-bar"></div></div>
+    </div>
+
     <div class="grid">
       <section class="panel" aria-labelledby="chk-title">
         <h2 id="chk-title">输入清单</h2>
         <div id="checklist"></div>
         <div class="actions">
           <button type="button" class="action" id="btn-all">一键补齐</button>
-          <button type="button" class="action" id="btn-reset">恢复初始</button>
+          <button type="button" class="action" id="btn-reset">重置当前场景</button>
         </div>
       </section>
 
-      <section class="panel" aria-labelledby="res-title" aria-live="polite">
+      <section class="panel" aria-labelledby="res-title">
         <h2 id="res-title">诊断结果</h2>
-        <p class="score" id="score-text">20 / 100</p>
-        <span class="badge bad" id="risk-badge">高返工风险</span>
-        <div class="bar-wrap"><div class="bar" id="score-bar"></div></div>
-        <p id="summary" style="margin:6px 0 4px;"></p>
-        <ul id="gaps"></ul>
+        <p class="summary" id="summary"></p>
+        <p class="gap-heading" id="gap-heading" hidden></p>
+        <ul id="gaps" hidden></ul>
       </section>
     </div>
   </div>
@@ -112,35 +127,36 @@
   </noscript>
 
   <script>
+    // 每个场景区分核心必选项（required）与可选加固项：缺失核心必选项时，即使总分达到 85 也不允许亮绿灯。
     const SCENES = {
       repo: {
         name: '已知仓库改逻辑',
         items: [
-          { id: 'goal', label: '明确目标行为（如：请求中禁用按钮并提示提交中）', weight: 20, checked: true, gap: '缺少可判定的目标行为，模型只能猜测交互细节。' },
-          { id: 'anchor', label: '给出仓库代码锚点（如：LoginForm、handleSubmit、.login-submit）', weight: 30, checked: false, gap: '缺少代码锚点，Agent 需要全库猜测，容易改错相似组件。' },
-          { id: 'keep', label: '写清保持项（不改表单校验顺序与回车提交逻辑）', weight: 20, checked: false, gap: '未声明保持项，重构时容易顺手破坏既有行为。' },
-          { id: 'verify', label: '绑定可执行验收命令（单测、构建、防重复点击断言）', weight: 20, checked: false, gap: '缺少可执行验收，无法确认改动真正生效。' },
-          { id: 'verify-name', label: '附带界面可见文案或“先搜再改”防过期锚点', weight: 10, checked: false, gap: '若锚点曾被重命名，缺乏交叉核对容易改到废弃文件。' }
+          { id: 'goal', label: '明确目标行为（如：请求中禁用按钮并提示提交中）', weight: 20, required: true, checked: true, gap: '缺少可判定的目标行为，模型只能猜测交互细节。' },
+          { id: 'anchor', label: '给出仓库代码锚点（如：LoginForm、handleSubmit、.login-submit）', weight: 30, required: true, checked: false, gap: '缺少代码锚点，Agent 需要全库猜测，容易改错相似组件。' },
+          { id: 'keep', label: '写清保持项（不改表单校验顺序与回车提交逻辑）', weight: 20, required: false, checked: false, gap: '未声明保持项，重构时容易顺手破坏既有行为。' },
+          { id: 'verify', label: '绑定可执行验收命令（单测、构建、防重复点击断言）', weight: 20, required: true, checked: false, gap: '缺少可执行验收，无法确认改动真正生效。' },
+          { id: 'verify-name', label: '附带界面可见文案或“先搜再改”防过期锚点', weight: 10, required: false, checked: false, gap: '若锚点曾被重命名，缺乏交叉核对容易改到废弃文件。' }
         ]
       },
       ui: {
         name: '前端界面重构',
         items: [
-          { id: 'goal', label: '列出要改的页面范围与终端宽度（如 24/32 寸桌面 + 手机）', weight: 15, checked: true, gap: '未划定页面与视口范围，布局容易顾此失彼。' },
-          { id: 'visual', label: '提供分页面视觉目标稿与统一色板（多模态先出图）', weight: 35, checked: false, gap: '缺少视觉中间产物，纯文字很难推翻旧代码布局惯性。' },
-          { id: 'keep', label: '写明不动后端 API、路由与数据结构', weight: 20, checked: false, gap: '未隔离后端与数据层，容易把界面改版变成全栈大改。' },
-          { id: 'verify', label: '要求跑通 lint / build 并按视口截图对比', weight: 20, checked: false, gap: '缺少构建与截图对照，视觉偏差只能靠人眼逐页翻。' },
-          { id: 'batch', label: '按页面分批交付而非一次性全站重画', weight: 10, checked: false, gap: '整站一把改容易超上下文，返工半径过大。' }
+          { id: 'goal', label: '列出要改的页面范围与终端宽度（如 24/32 寸桌面 + 手机）', weight: 15, required: true, checked: true, gap: '未划定页面与视口范围，布局容易顾此失彼。' },
+          { id: 'visual', label: '提供分页面视觉目标稿与统一色板（多模态先出图）', weight: 35, required: true, checked: false, gap: '缺少视觉中间产物，纯文字很难推翻旧代码布局惯性。' },
+          { id: 'keep', label: '写明不动后端 API、路由与数据结构', weight: 20, required: false, checked: false, gap: '未隔离后端与数据层，容易把界面改版变成全栈大改。' },
+          { id: 'verify', label: '要求跑通 lint / build 并按视口截图对比', weight: 20, required: true, checked: false, gap: '缺少构建与截图对照，视觉偏差只能靠人眼逐页翻。' },
+          { id: 'batch', label: '按页面分批交付而非一次性全站重画', weight: 10, required: false, checked: false, gap: '整站一把改容易超上下文，返工半径过大。' }
         ]
       },
       unknown: {
         name: '陌生技术栈选型',
         items: [
-          { id: 'goal', label: '用业务语言列出核心能力（如文搜图、人脸聚类、增量扫描）', weight: 20, checked: true, gap: '缺少具体能力清单，模型无法反推出准确技术词。' },
-          { id: 'env', label: '写明真实运行环境与硬件红线（如 Windows + RTX 3060 12GB）', weight: 25, checked: false, gap: '不写系统与显存红线，容易选到 WSL2/GPU 退回 CPU 的方案。' },
-          { id: 'research', label: '要求联网查 GitHub 文档与 Issue 核对平台实测坑', weight: 25, checked: false, gap: '只靠模型记忆选库，容易踩版本过时或平台不兼容的坑。' },
-          { id: 'redline', label: '写死数据与隐私红线（不改原片、索引落盘与清理边界）', weight: 20, checked: false, gap: '未声明数据红线，工具默认行为可能覆盖原文件或留存明文。' },
-          { id: 'obs', label: '要求后台任务输出进度与失败明细', weight: 10, checked: false, gap: '缺少失败明细设计，长任务跑一半出问题难以排查。' }
+          { id: 'goal', label: '用业务语言列出核心能力（如文搜图、人脸聚类、增量扫描）', weight: 20, required: true, checked: true, gap: '缺少具体能力清单，模型无法反推出准确技术词。' },
+          { id: 'env', label: '写明真实运行环境与硬件红线（如 Windows + RTX 3060 12GB）', weight: 25, required: true, checked: false, gap: '不写系统与显存红线，容易选到 WSL2/GPU 退回 CPU 的方案。' },
+          { id: 'research', label: '要求联网查 GitHub 文档与 Issue 核对平台实测坑', weight: 25, required: true, checked: false, gap: '只靠模型记忆选库，容易踩版本过时或平台不兼容的坑。' },
+          { id: 'redline', label: '写死数据与隐私红线（不改原片、索引落盘与清理边界）', weight: 20, required: true, checked: false, gap: '未声明数据红线，工具默认行为可能覆盖原文件或留存明文。' },
+          { id: 'obs', label: '要求后台任务输出进度与失败明细', weight: 10, required: false, checked: false, gap: '缺少失败明细设计，长任务跑一半出问题难以排查。' }
         ]
       }
     };
@@ -156,6 +172,7 @@
     const scoreBar = document.getElementById('score-bar');
     const riskBadge = document.getElementById('risk-badge');
     const summaryEl = document.getElementById('summary');
+    const gapHeadingEl = document.getElementById('gap-heading');
     const gapsEl = document.getElementById('gaps');
 
     function renderList() {
@@ -173,6 +190,12 @@
         });
         const span = document.createElement('span');
         span.textContent = `${item.label}（+${item.weight}）`;
+        if (item.required) {
+          const req = document.createElement('span');
+          req.className = 'req-tag';
+          req.textContent = '[必选]';
+          span.append(req);
+        }
         label.append(input, span);
         checklistEl.append(label);
       });
@@ -182,35 +205,60 @@
     function renderResult() {
       const scene = SCENES[currentScene];
       let score = 0;
-      const missing = [];
+      const missingReq = [];
+      const missingOpt = [];
       scene.items.forEach((item, idx) => {
-        if (state[currentScene][idx]) score += item.weight;
-        else missing.push(item.gap);
+        if (state[currentScene][idx]) {
+          score += item.weight;
+        } else if (item.required) {
+          missingReq.push(item.gap);
+        } else {
+          missingOpt.push(item.gap);
+        }
       });
+
       scoreText.textContent = `${score} / 100`;
       scoreBar.style.width = `${score}%`;
-      if (score >= 85) {
+
+      if (score >= 85 && missingReq.length === 0) {
         scoreBar.style.background = 'var(--ok)';
         riskBadge.className = 'badge ok';
         riskBadge.textContent = '可直接交给 Agent 推进';
-        summaryEl.textContent = `「${scene.name}」关键坐标与验收边界已齐备，可以进入小检查点实现。`;
+        summaryEl.textContent = missingOpt.length === 0
+          ? `「${scene.name}」全部核心坐标与加固项已齐备，可以直接进入小检查点实现。`
+          : `「${scene.name}」核心必选项已齐备，可以先开工；建议顺手补齐下方可选加固项。`;
       } else if (score >= 55) {
         scoreBar.style.background = 'var(--warn)';
         riskBadge.className = 'badge warn';
-        riskBadge.textContent = '中等返工风险';
-        summaryEl.textContent = `「${scene.name}」已有主方向，但仍有关键缺口，建议先补齐再动代码：`;
+        riskBadge.textContent = missingReq.length > 0 ? '缺核心必选项' : '中等返工风险';
+        summaryEl.textContent = missingReq.length > 0
+          ? `「${scene.name}」虽已达到 ${score} 分，但仍缺少核心必选项，建议补齐后再动代码。`
+          : `「${scene.name}」已有主方向，但仍有关键缺口，建议先补齐再动代码。`;
       } else {
         scoreBar.style.background = 'var(--bad)';
         riskBadge.className = 'badge bad';
         riskBadge.textContent = '高返工风险';
-        summaryEl.textContent = `「${scene.name}」输入过于宽泛，直接编码极易跑偏：`;
+        summaryEl.textContent = `「${scene.name}」输入过于宽泛，直接编码极易跑偏。`;
       }
+
+      const allMissing = [
+        ...missingReq.map(t => `[必选缺口] ${t}`),
+        ...missingOpt.map(t => `[可选加固] ${t}`)
+      ];
       gapsEl.innerHTML = '';
-      missing.forEach(text => {
-        const li = document.createElement('li');
-        li.textContent = text;
-        gapsEl.append(li);
-      });
+      if (allMissing.length === 0) {
+        gapHeadingEl.hidden = true;
+        gapsEl.hidden = true;
+      } else {
+        gapHeadingEl.textContent = missingReq.length > 0 ? '建议先补齐以下缺口：' : '可选加固建议：';
+        gapHeadingEl.hidden = false;
+        gapsEl.hidden = false;
+        allMissing.forEach(text => {
+          const li = document.createElement('li');
+          li.textContent = text;
+          gapsEl.append(li);
+        });
+      }
     }
 
     document.querySelectorAll('.tab').forEach(btn => {
